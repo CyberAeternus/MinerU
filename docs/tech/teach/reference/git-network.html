@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>参考：Git 网络与凭据 — MinerU 4.x</title>
+<link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+<div class="page">
+
+<nav class="topnav">
+  <a href="../index.html">课程目录</a>
+  <a href="study-plan.html">学习路线</a>
+  <a href="faq.html">常见问题</a>
+  <a href="env-setup.html">环境准备</a>
+  <a href="git-network.html">Git 网络</a>
+  <a href="commands.html">命令速查</a>
+  <a href="glossary.html">术语表</a>
+</nav>
+
+<p class="eyebrow">Reference · Git network &amp; credentials</p>
+<h1>Git 网络与凭据（受限网络工作流）</h1>
+<p class="lede">在 GitHub 直连被阻断、本地代理不稳定的 Windows 机器上维护这个 fork 的完整工作流：怎么分层诊断网络、怎么组织远端拓扑、怎么用 PAT + Git Credential Manager 安全推送。本页把 2026-11-07 的完整排障过程压缩为可迁移的知识，并更新到 <strong>2026-12-05</strong> 的实测状态；机制部分保留全部细节。</p>
+
+<h2 id="topology">1. 本机远端拓扑（现状）</h2>
+<table>
+  <thead><tr><th style="width:16%">远端</th><th>URL</th><th style="width:26%">职责</th></tr></thead>
+  <tbody>
+    <tr><td><code>origin</code></td><td><code>https://Odin@github.com/CyberAeternus/MinerU.git</code></td><td>推送 + 代理可用时拉取。URL 内嵌 <code>Odin@</code> 强制账号选择</td></tr>
+    <tr><td><code>mirror</code></td><td><code>https://gh-proxy.com/https://github.com/CyberAeternus/MinerU.git</code></td><td>只读加速拉取，不承载推送</td></tr>
+    <tr><td>仓库级代理</td><td><code>http.https://github.com.proxy = http://127.0.0.1:7892</code></td><td>仅 <code>https://github.com</code> 的请求走本地代理，镜像域名不走</td></tr>
+  </tbody>
+</table>
+<p class="small">2026-12-05 实测：mirror <code>ls-remote</code> 秒回；origin 经代理 <code>ls-remote</code> 成功；当天两次推送（<code>1efe6d24</code>、<code>f2bd6d66</code>、<code>07310e0f</code>）均成功。fork 已从 <code>biule/MinerU</code> 迁移到 <code>CyberAeternus/MinerU</code>，upstream 仍为 <code>opendatalab/MinerU</code>。</p>
+<div class="callout">
+  <strong>为什么读写分离：</strong>gh-proxy 类镜像只反向代理读路径（<code>git-upload-pack</code>），不转发写路径（<code>git-receive-pack</code>）。把 origin 留给真实 GitHub、mirror 留给拉取，排障时一眼就能看出「这次操作走的是哪条路」。另一种做法是单远端 + <code>set-url --push</code>，但部分工具对 pushurl 支持不完整，且语义不如双远端直白。
+</div>
+<pre><code># 拉取（走镜像，稳定）
+git fetch mirror &amp;&amp; git merge --ff-only mirror/master
+
+# 推送（走 origin + 仓库级代理 + GCM 凭据）
+git push origin &lt;branch&gt;
+
+# 不动远端的链路自检
+GIT_TERMINAL_PROMPT=0 git push --dry-run origin &lt;branch&gt;</code></pre>
+
+<h2 id="layers">2. 四层约束模型（排障前先分层）</h2>
+<p>「网不好」不是一种故障，是四种。每层有独立的判断依据与独立的对策：</p>
+<table>
+  <thead><tr><th style="width:14%">层</th><th style="width:30%">约束 / 故障</th><th style="width:28%">观测证据</th><th>对策</th></tr></thead>
+  <tbody>
+    <tr><td>① DNS</td><td>代理软件 TUN + fake-IP 接管解析，返回假地址</td><td><code>nslookup github.com</code> → <code>198.18.0.11</code>（RFC 2544 保留段）</td><td>识别后不把它当真实主机测；直接进入 TCP 层测试</td></tr>
+    <tr><td>② 传输</td><td>GitHub 直连 443 被阻断；代理 CONNECT 间歇失败</td><td>真实 GitHub IP 的 443 全部 <code>False</code>；<code>223.5.5.5:443</code> 为 <code>True</code></td><td>证明是目标级阻断而非断网 → 换路径（代理/镜像）而非修本机网络</td></tr>
+    <tr><td>③ Git 协议</td><td>镜像只支持读（smart HTTP 的 upload-pack）</td><td>镜像 <code>ls-remote</code> 成功、push 失败</td><td>读写分离：origin 推送，mirror 拉取</td></tr>
+    <tr><td>④ 认证</td><td>密码认证被 GitHub 禁用；缓存凭据可能是别的账号</td><td><code>Password authentication is not supported</code>；<code>denied to &lt;user&gt;</code></td><td>PAT + GCM 持久化；先隔离凭据来源再排障</td></tr>
+  </tbody>
+</table>
+<div class="callout">
+  <strong>两种 403 不要混淆：</strong><code>Permission to &lt;repo&gt; denied to &lt;user&gt;</code> 是<strong>权限</strong>问题（账号对仓库没有写权限，认证本身通过了）；<code>Password authentication is not supported</code> 是<strong>认证方式</strong>问题（GitHub 自 2021-08-13 起不再接受密码做 Git 传输认证）。前者找仓库所有者加 Collaborator 或换账号，后者换 PAT。
+</div>
+
+<h2 id="diagnose">3. 诊断决策树</h2>
+<pre><code>症状：git clone / push 失败
+│
+├─ nslookup 目标域名
+│   ├─ 返回 198.18.x.x → TUN+fake-IP 接管，流量依赖代理核心（假地址不可直连）
+│   ├─ 返回真实公网 IP → 继续
+│   └─ 解析失败 → DNS 故障，查解析器 / hosts
+│
+├─ TCP 443 连通性（PowerShell Test-NetConnection -Port 443）
+│   ├─ 公共 IP 可达 + GitHub IP 不可达 → 目标级阻断 → 走代理/镜像
+│   ├─ 全部不可达 → 本机网络问题
+│   └─ 可达 → 继续
+│
+├─ TLS 握手（curl -v https://github.com）
+│   ├─ schannel: failed to receive handshake → 隧道被中断（代理/中间设备）
+│   └─ 成功 → 继续
+│
+├─ 代理端口行为（curl -x http://127.0.0.1:7892 ...）
+│   ├─ HTTP 204 正常但 HTTPS CONNECT 忽 200/000/refused 反复
+│   │   → 代理核心过载/假死：端口 LISTENING 但不接受连接
+│   │   → 代理链路不能当唯一路径，必须备好镜像路径
+│   └─ 稳定 → 配置 http.proxy 重试
+│
+└─ 镜像探测（git ls-remote "https://gh-proxy.com/https://github.com/&lt;owner&gt;/&lt;repo&gt;.git"）
+    ├─ ls-remote 成功 → 镜像能转发 smart HTTP，可克隆
+    └─ 失败 → 换候选镜像 / 修代理 / 换网络
+</code></pre>
+<p class="small">镜像探测要用 <code>git ls-remote</code> 而不是 HTTP 首页状态码：排障当天 <code>ghproxy.net</code>、<code>gitclone.com</code> 首页都返回 200 但 Git 协议连不上，<code>gh-proxy.com</code> 是 <code>ls-remote</code> 验证过的决定性可用。</p>
+
+<h2 id="auth">4. 认证：PAT 与凭据持久化</h2>
+<h3 id="pat">4.1 为什么是 PAT</h3>
+<p>GitHub 2021-08-13 起禁止密码做 Git 传输认证。HTTPS 推送可选：classic PAT（<code>repo</code> scope）、fine-grained PAT（按仓库 <code>Contents: Read and write</code>，最小权限优先）、SSH key（本机 SSH 22/443 经代理未打通）、OAuth（需交互浏览器）。本机采用 PAT。</p>
+<h3 id="gcm">4.2 GCM + Windows 凭据管理器</h3>
+<table>
+  <thead><tr><th style="width:34%">不采用的方案</th><th>问题</th></tr></thead>
+  <tbody>
+    <tr><td>Token 写进 URL <code>user:token@github.com</code></td><td>明文落 <code>.git/config</code>、日志、截图；轮换要改配置</td></tr>
+    <tr><td><code>credential.helper store</code></td><td>明文保存到 <code>~/.git-credentials</code></td></tr>
+    <tr><td>环境变量</td><td>仅会话有效，适合脚本不适合日常</td></tr>
+  </tbody>
+</table>
+<pre><code># 写入（approve = store，不经网络操作）
+printf "protocol=https\nhost=github.com\nusername=&lt;user&gt;\npassword=$GITHUB_TOKEN\n\n" \
+  | git credential approve
+
+# 校验（fill = get；只看 username，别把 token 打进终端）
+printf "protocol=https\nhost=github.com\n\n" | git credential fill | grep '^username='
+
+# 删除（reject = erase；换账号前必做）
+printf "protocol=https\nhost=github.com\n\n" | git credential reject</code></pre>
+<ul>
+  <li>GCM 2.7.3 把条目以 <strong>DPAPI 按当前 Windows 用户加密</strong>存进凭据管理器（典型条目 <code>git:https://github.com</code>）。其他用户读不到；同一用户下的程序理论上可请求同一凭据——这是所有本机凭据存储的共性。</li>
+  <li><strong>凭据按主机维度缓存</strong>：同主机多账号会互相干扰。历史上曾因缓存了无写权限的 <code>EvanQuCN</code> 而第一次推送 403。现在 origin URL 内嵌 <code>Odin@</code> 就是为了锁定账号。</li>
+</ul>
+<h3 id="isolate">4.3 排障时隔离凭据来源</h3>
+<pre><code># 置空继承的 helper 列表 + 注入一次性 helper（不落盘）
+# -c credential.helper= 里的空字符串是 Git 规定的「重置列表」语义
+git -c credential.helper= \
+    -c credential.helper='!f() { test "$1" = get &amp;&amp; printf "%s\n" "username=$GIT_USER" "password=$GIT_TOKEN"; }; f' \
+    -c http.https://github.com.proxy=http://127.0.0.1:7892 \
+    push origin &lt;branch&gt;</code></pre>
+<p class="small"><code>!</code> 开头的 helper 由 <code>sh -c</code> 执行，<code>$1</code> 是操作名（get/store/erase）；只在 <code>get</code> 时输出 <code>key=value</code> 行，store/erase 静默成功。凭据从环境变量取，避免进命令历史。</p>
+
+<h2 id="mechanism">5. 机制详解（为什么这样工作）</h2>
+<h3 id="stack">5.1 Git 的 HTTPS 传输栈</h3>
+<pre><code>git push
+  └─ git-remote-https（Git 的 HTTP(S) transport helper）
+      └─ libcurl（TLS 后端：Schannel 或 OpenSSL）
+          └─ TCP → [HTTP CONNECT 隧道] → TLS → GitHub</code></pre>
+<ul>
+  <li><strong>Git 不读 Windows 系统代理注册表</strong>。浏览器能上 GitHub 不代表 <code>git</code> 能上——必须显式 <code>http.proxy</code> 或 <code>HTTPS_PROXY</code>。</li>
+  <li><strong>URL 级配置</strong>：<code>http.&lt;url&gt;.*</code> 按 scheme/host/port/path 逐段匹配。<code>http.https://github.com.proxy</code> 只作用于指向 <code>https://github.com</code> 的请求，镜像域名因此不走代理。</li>
+  <li><strong>TLS 后端</strong>：Schannel（默认，用系统证书库）与 OpenSSL（用 Git 自带 CA bundle）在本次故障中报错不同（<code>schannel: failed to receive handshake</code> vs <code>error:0A000126 unexpected eof</code>），但证书校验都正常（<code>verify result: 0</code>）——失败在网络路径而非证书，换后端不是解药。</li>
+</ul>
+<h3 id="credential-proto">5.2 credential helper 协议</h3>
+<table>
+  <thead><tr><th>操作</th><th>触发时机</th><th>输入</th><th>期望输出</th></tr></thead>
+  <tbody>
+    <tr><td><code>get</code></td><td>需要凭据时</td><td><code>protocol</code>、<code>host</code>（可能含 <code>path</code>/<code>username</code>）</td><td><code>username=</code>、<code>password=</code>（每行一个 key=value）</td></tr>
+    <tr><td><code>store</code></td><td>认证成功后</td><td>完整凭据</td><td>无</td></tr>
+    <tr><td><code>erase</code></td><td>认证失败/被拒后</td><td>完整凭据</td><td>无</td></tr>
+  </tbody>
+</table>
+<p>Git 内置的 <code>git credential approve/fill/reject</code> 就是 store/get/erase 的直接入口，可在不触发真实网络操作的情况下管理凭据。</p>
+<h3 id="fakeip">5.3 TUN + fake-IP</h3>
+<pre><code>应用解析 github.com
+  → 代理 DNS 劫持，返回 198.18.0.11（保留段假地址）
+  → 应用连接 198.18.0.11:443
+  → 路由表把该段流量导入 TUN 网卡
+  → 代理核心按映射表还原域名，经上游节点访问真实 GitHub</code></pre>
+<p>推论：DNS 解析「成功」不代表链路可用——它可能只是核心给的假地址。<strong>判断链路可用必须继续做 TCP/TLS 层测试</strong>；核心故障时假地址无真实主机，表现为超时或拒绝。</p>
+<h3 id="mirror-principle">5.4 gh-proxy 类镜像的转发原理（示意）</h3>
+<pre><code>请求 https://gh-proxy.com/https://github.com/&lt;owner&gt;/&lt;repo&gt;.git/info/refs?service=git-upload-pack
+  1. 取路径中 "https://" 之后的部分作为上游 URL
+  2. 校验上游主机在白名单（github.com 等）
+  3. GET 转发（支持 Range 断点续传），原样回传状态码/头/体</code></pre>
+<p>因此它兼容 Git smart HTTP（clone/ls-remote 可用），但本质是<strong>读路径加速</strong>，通常不代理 <code>git-receive-pack</code>（push 目标不适用）。公共仓库无需凭据；私有仓库多数镜像不支持凭据透传。</p>
+<h3 id="retry">5.5 重试语义</h3>
+<table>
+  <thead><tr><th style="width:26%">操作</th><th style="width:34%">幂等性</th><th>重试策略</th></tr></thead>
+  <tbody>
+    <tr><td><code>clone &lt;url&gt; &lt;dir&gt;</code></td><td>对非空目录不幂等（直接拒绝）</td><td>每次全新目录；成功后一次性发布</td></tr>
+    <tr><td><code>fetch</code></td><td>幂等（只更新 refs 与对象库）</td><td>可直接重试</td></tr>
+    <tr><td><code>push</code></td><td>对 ref 更新幂等（远端比较新旧值）</td><td>可直接重试；并发推送会造成 non-fast-forward，先 fetch 再处理</td></tr>
+  </tbody>
+</table>
+
+<h2 id="checklist">6. 推送前自检清单</h2>
+<pre><code>[ ] 当前分支是目标分支              git status -sb
+[ ] 没有预期外的未提交/未跟踪文件    git status --porcelain
+[ ] 远端没有新提交（避免 non-FF）    git fetch mirror &amp;&amp; git log --oneline HEAD..mirror/master
+[ ] 凭据是目标账号                  git credential fill（只看 username）
+[ ] 链路可用                        GIT_TERMINAL_PROMPT=0 git push --dry-run origin &lt;branch&gt;</code></pre>
+<p class="small">提交规范：精确路径 <code>git add &lt;file&gt;</code>（不用 <code>git add -A</code> 防误收产物）；Conventional Commits（本工作区用 <code>docs:</code> 前缀）；推送后用 <code>git ls-remote</code> 或 GitHub 页面独立确认。Token 安全：设过期时间、不落明文、疑似泄露立即吊销重建。</p>
+
+<h2 id="trouble">7. 故障排查矩阵</h2>
+<table>
+  <thead><tr><th style="width:36%">现象</th><th style="width:30%">原因</th><th>处理</th></tr></thead>
+  <tbody>
+    <tr><td><code>schannel: failed to receive handshake</code></td><td>目标被阻断 / 代理隧道异常</td><td>测 TCP 443；换代理或镜像</td></tr>
+    <tr><td><code>SSL routines::unexpected eof while reading</code></td><td>TLS 被中断（代理/中间设备）</td><td>同上；先确认证书没问题（<code>verify result: 0</code>）</td></tr>
+    <tr><td><code>Failed to connect ... 127.0.0.1 ... Could not connect</code></td><td>代理核心异常/节点不可用</td><td>重启代理客户端；检查 7892；改用镜像</td></tr>
+    <tr><td><code>Connection refused</code> 但端口在 LISTENING</td><td>代理接受队列异常/核心假死</td><td>重启代理；<code>Test-NetConnection</code> 复测</td></tr>
+    <tr><td><code>Permission to &lt;repo&gt; denied to &lt;user&gt;</code></td><td>账号无写权限</td><td>确认账号；让所有者加 Collaborator；或 URL 内嵌正确用户名</td></tr>
+    <tr><td><code>Password authentication is not supported</code></td><td>用了密码而非 PAT</td><td>生成 PAT（fine-grained 的 Contents 写权限）</td></tr>
+    <tr><td><code>non-fast-forward</code></td><td>远端有新提交</td><td>先 <code>fetch</code> 再 <code>merge --ff-only</code> / rebase</td></tr>
+    <tr><td>镜像 <code>ls-remote</code> 失败</td><td>镜像失效/被限流</td><td>换候选镜像；重试；回退代理路径</td></tr>
+    <tr><td>GCM 取到错误账号</td><td>同主机多账号缓存</td><td><code>git credential reject</code> 后重新 <code>approve</code>；或 URL 内嵌 <code>user@</code></td></tr>
+    <tr><td>推送成功但镜像看不到新提交</td><td>镜像缓存/同步延迟</td><td>以 origin 的 <code>ls-remote</code> 或 GitHub 页面为准</td></tr>
+  </tbody>
+</table>
+
+<h2 id="sync">8. 与上游同步 &amp; 扩展方案</h2>
+<pre><code># fork 的上游同步（upstream 可配镜像地址，仅 fetch）
+git remote add upstream "https://gh-proxy.com/https://github.com/opendatalab/MinerU.git"
+git fetch upstream &amp;&amp; git merge --ff-only upstream/master &amp;&amp; git push origin &lt;branch&gt;
+
+# 代理端口变化：只改仓库级一项
+git config --local http.https://github.com.proxy http://127.0.0.1:&lt;new-port&gt;
+git config --local --unset http.https://github.com.proxy   # 不再需要代理时
+
+# 离线迁移（网络长期不可用 / 多机隔离传输）
+git bundle create MinerU.bundle --all
+git clone MinerU.bundle MinerU</code></pre>
+<p class="small">SSH over 443 备选（<code>ssh -o ProxyCommand="connect -H 127.0.0.1:7892 %h %p" -p 443 -T git@ssh.github.com</code>）当时未打通，代理恢复后可再试；SSH 的好处是不需要 PAT。多账号切换流程：<code>reject</code> 当前 → <code>approve</code> 新账号，或 URL 内嵌用户名。</p>
+
+<h2 id="relate">9. 与课程的关系</h2>
+<ul>
+  <li>本页是 <a href="env-setup.html">环境准备</a>
+  <a href="git-network.html">Git 网络</a> 的姊妹篇：env-setup 管「解释器与依赖」，本页管「代码的取与送」。两者都是进入课程的前置条件。</li>
+  <li>排障思想同源：<a href="faq.html">常见问题</a> 的提问模板（现象/预期/实际/已排除）与本页的四层分层诊断是同一方法在不同层的应用。</li>
+  <li>完整的一次性排障日志（2026-11-07 时间线、临时观测、当时的提交号）已从仓库退役；本页保留了其中可迁移的全部知识。</li>
+</ul>
+<div class="callout">
+  <strong>遇到网络/推送问题？</strong>按 §3 决策树先自己定位到层，再把「现象 + 所在层 + 已排除假设」贴给教师（agent）。历史教训：先隔离凭据来源再谈认证，先测 TCP 再谈 TLS。
+</div>
+
+<p class="footer">MinerU 4.3.0 · 参考文档 · 实操快照 2026-12-05 · 凭据安全规则：不落明文、最小权限、设过期、泄露即吊销。</p>
+
+</div>
+</body>
+</html>

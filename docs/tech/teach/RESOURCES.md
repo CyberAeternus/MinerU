@@ -6,6 +6,8 @@
 
 - [Internal reference: `docs/tech/teach/reference/env-setup.html`](reference/env-setup.html)
   The workspace environment cheat sheet: conda + uv setup, editable repointing/version sync, Git Bash activation, troubleshooting table. Use for: all environment questions before starting lessons.
+- [Internal reference: `docs/tech/teach/reference/git-network.html`](reference/git-network.html)
+  Restricted-network Git workflow: four-layer diagnosis model, read/write remote topology (origin + gh-proxy mirror), PAT + Git Credential Manager, troubleshooting matrix, and transport mechanics (proxy config, credential helper protocol, TUN/fake-IP, mirror forwarding). Use for: fetch/push/auth questions and failures.
 - [Internal doc: `docs/next/architecture.md`](../../next/architecture.md)
   The authoritative short description of current call relationships and ownership boundaries. Use for: DocVortex vs MinerU split, service responsibilities, local document-library chain.
 - [Internal doc: `docs/next/code-map.md`](../../next/code-map.md)
