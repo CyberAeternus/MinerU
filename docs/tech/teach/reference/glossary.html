@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>参考：术语表 — MinerU 4.1</title>
+<title>参考：术语表 — MinerU 4.x</title>
 <link rel="stylesheet" href="../assets/styles.css">
 </head>
 <body>
@@ -41,7 +41,7 @@
     <tr id="window"><td><strong>window</strong></td><td>PDF 处理窗口，默认 64 页；控制单文档内存上界。</td><td><code>backend/analysis/pdf/window.py</code></td></tr>
     <tr id="managed"><td><strong>managed / self_hosted / remote</strong></td><td>Doclib 的三种质量解析来源：托管本地服务 / 自托管服务 / 远端服务。</td><td><a href="../../../next/config.md">docs/next/config.md</a></td></tr>
     <tr id="runtime-owner"><td><strong>RuntimeOwner</strong></td><td>运行时资源所有者，用于显式获取/释放模型与服务资源，避免泄漏。</td><td><code>model/runtime/ownership.py</code></td></tr>
-    <tr id="docvortex"><td><strong>DocVortex</strong></td><td>共享文档层：原生格式解析、PDF 访问与分类、schema、确定性后处理、七种通用 renderer、export。</td><td><a href="../../../../CLAUDE.md">CLAUDE.md</a></td></tr>
+    <tr id="docvortex"><td><strong>DocVortex</strong></td><td>共享文档层：原生格式解析、PDF 访问与分类、schema、确定性后处理、七种通用 renderer、export。</td><td><a href="../../../../AGENTS.md">AGENTS.md</a></td></tr>
     <tr id="fts"><td><strong>FTS</strong></td><td>SQLite 全文搜索：<code>fts_contents</code>（正文）与 <code>fts_filenames</code>（文件名）。</td><td><code>doclib/core/fts.py</code></td></tr>
     <tr id="structured-content"><td><strong>Structured Content</strong></td><td>派生的内容字典，没有独立 schema 身份；不是 MiddleJson 协议。</td><td><code>mineru/render/structured_content.py</code></td></tr>
     <tr id="content-list"><td><strong>Content List V1 / V2</strong></td><td>MinerU 专属的扁平/按页内容列表输出；与通用 renderer 分开维护。</td><td><code>mineru/render/content_list*.py</code></td></tr>
@@ -62,6 +62,11 @@
     <tr id="parse-batch"><td><strong>parse batch</strong></td><td>Doclib 的解析批次；按页范围与档位记录状态、错误与产物，不等同于 HTTP 父任务。</td><td><code>doclib/services/parse_queue_svc.py</code></td></tr>
     <tr id="server-tier"><td><strong>server tier</strong></td><td>服务部署的能力上限（<code>--tier</code>），包含较低档位；不是单次请求档位。</td><td><a href="../../../next/cli/mineru-kit-api-server.md">api-server</a></td></tr>
     <tr id="content-list-bbox"><td><strong>Content List bbox</strong></td><td>Content List 输出的 0–1000 整数框；MiddleJson 是 0–1，OCR 原子模型是输入图像像素。</td><td><code>render/_internal/content_list/</code></td></tr>
+    <tr id="runtime-device"><td><strong>RuntimeDevice / 进程设备快照</strong></td><td>首次选型后固定的后端、CPU/GPU 模式与具体设备；由 <code>resolve_runtime_device()</code> 提供，配置写回不改变当前进程。</td><td><code>model/runtime/device_state.py</code></td></tr>
+    <tr id="layout-confidence"><td><strong>layout_confidence_threshold</strong></td><td>Flash TXT 的逐页版面回落阈值，默认 0.90；页置信度 &lt; 1 且严格小于阈值时补跑 PP-DocLayoutV2。</td><td><code>mineru/config.py</code></td></tr>
+    <tr id="task-timeout"><td><strong>task timeout</strong></td><td><code>--task-timeout</code> 控制的单文件执行期限，默认 3600 秒；从取得执行名额开始计，超时返回 <code>task_timeout</code>。</td><td><code>parser/execution_limits.py</code></td></tr>
+    <tr id="resource-limit"><td><strong>resource_limit</strong></td><td>解压或结构展开超过安全预算的请求错误；缩减输入后重试，批量中保留逐文件错误码。</td><td><code>mineru/errors.py</code></td></tr>
+    <tr id="engine-health"><td><strong>engine_dead / engine_unavailable</strong></td><td>引擎健康探测的两种 503：前者锁存为永久失效，后者为可恢复的暂时不可用；都不自动重建或降档。</td><td><code>parser/api_server.py</code></td></tr>
   </tbody>
 </table>
 
@@ -69,7 +74,7 @@
   <strong>3.x 术语避坑：</strong>旧 3.x 资料里的 <code>pipeline</code> / <code>vlm-engine</code> / <code>hybrid-engine</code> 是 3.x 的后端名称，不是 4.x 的产品概念。4.x 用 <strong>tier</strong>（flash/basic/standard/advanced）表达质量，用 <strong>small backend</strong>（ONNX/Torch）与 <strong>VLM engine</strong>（llama.cpp/vLLM/LMDeploy/MLX）表达实现。看到旧文章时先做这个映射，不要把旧名当参数传。
 </div>
 
-<p class="footer">MinerU 4.1.7 · 参考文档 · 术语以本表为准；发现冲突请向教师（agent）反馈。</p>
+<p class="footer">MinerU 4.3.0 · 参考文档 · 术语以本表为准；发现冲突请向教师（agent）反馈。</p>
 
 </div>
 </body>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>参考：架构地图 — MinerU 4.1</title>
+<title>参考：架构地图 — MinerU 4.x</title>
 <link rel="stylesheet" href="../assets/styles.css">
 </head>
 <body>
@@ -19,7 +19,7 @@
 
 <p class="eyebrow">Reference · Architecture</p>
 <h1>架构地图</h1>
-<p class="lede">MinerU 4.1.7 的分层、调用链与模块职责。用于在改动前快速定位“应该改哪里”。</p>
+<p class="lede">MinerU 4.3.0 的分层、调用链与模块职责。用于在改动前快速定位“应该改哪里”。</p>
 
 <h2 id="layers">1. 分层</h2>
 
@@ -33,7 +33,7 @@
 
 <div class="callout">
   <strong>边界：</strong>依赖单向。MinerU 可以使用 DocVortex 的公开接口，但不得导入其私有实现；DocVortex 也不得反向依赖 MinerU。
-  依据：<code>CLAUDE.md</code>「DocVortex 与 MinerU 的文档架构」。
+  依据：<code>AGENTS.md</code>「DocVortex 与 MinerU 的文档架构」。
 </div>
 
 <h2 id="chains">2. 三条调用链</h2>
@@ -71,12 +71,14 @@
 
 <h3 id="chain-vlm">2.4 VLM 运行时</h3>
 <pre><code>backend/analysis/pdf/window.py            # high / xhigh 的 VLM 阶段
+  → resolve_runtime_device()              # 进程设备快照（后端 / CPU-GPU / 具体设备）
   → get_vlm_predictor()                   # 读配置、校验环境
       → server_url 非空 → http-client
       → 否则 → resolve_vlm_engine() → 本地引擎
   → ModelSingleton.get_model()            # 按缓存键复用、初始化屏障
   → VlmPredictor                          # 抽取 / 两步 / 文本切片（含 aio 版本）
-  → RuntimeOwner 释放                     # 最后一个引用关闭</code></pre>
+  → RuntimeOwner 释放                     # 最后一个引用关闭
+  → 引擎健康探测（5s）                     # engine_dead / engine_unavailable 传播到健康与任务入口</code></pre>
 
 <h2 id="modules">3. 模块职责</h2>
 
@@ -120,10 +122,10 @@
   <li><a href="../../../next/architecture.md">docs/next/architecture.md</a> — 当前调用关系与归属</li>
   <li><a href="../../../next/code-map.md">docs/next/code-map.md</a> — 模块地图</li>
   <li><a href="../../../../mineru/parser/mineru_parser.py">mineru/parser/mineru_parser.py</a>、<a href="../../../../mineru/backend/analyze.py">mineru/backend/analyze.py</a></li>
-  <li><a href="../../../../CLAUDE.md">CLAUDE.md</a> — DocVortex 边界与工程约束</li>
+  <li><a href="../../../../AGENTS.md">AGENTS.md</a> — DocVortex 边界与工程约束</li>
 </ul>
 
-<p class="footer">MinerU 4.1.7 · 参考文档 · 有任何不清楚的地方，直接向你的教师（agent）提问。</p>
+<p class="footer">MinerU 4.3.0 · 参考文档 · 有任何不清楚的地方，直接向你的教师（agent）提问。</p>
 
 </div>
 </body>

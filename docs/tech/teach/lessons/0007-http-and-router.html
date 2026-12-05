@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>课程 07：HTTP 服务与 Router — MinerU 4.1</title>
+<title>课程 07：HTTP 服务与 Router — MinerU 4.x</title>
 <link rel="stylesheet" href="../assets/styles.css">
 </head>
 <body>
@@ -77,7 +77,15 @@ html    → document.html（图片内嵌）
 latex   → document.tex
 多格式  → result.zip（default/latex 附 images/ 目录）</code></pre>
 
-<h2 id="siblings">5. 兄弟服务</h2>
+<h2 id="runtime">5. 运行边界（4.3）</h2>
+<ul>
+  <li><strong>健康与设备</strong>：<code>/v1/health</code> 返回 <code>status</code>、<code>version</code>、<code>features</code>；完成设备选型后附加 <code>runtime: {"device": "cpu"|"gpu"}</code>。它来自不可变进程快照，只表示默认本地推理模式；字段缺失表示尚未选型，客户端应接受缺失。Router 不返回单一 <code>runtime.device</code>（worker 可能混合 CPU/GPU）。</li>
+  <li><strong>执行超时</strong>：<code>--task-timeout</code> 默认 <code>3600</code> 秒，从取得执行名额开始计时，含解析与产物打包，不含上传、排队、下载和启动预加载。超时文件返回 <code>task_timeout</code>；同一 worker 上其他未完成请求返回 <code>worker_restarted</code>，服务随后拒绝新任务。独立 API 不自行杀死宿主，由部署方重建；Router 托管模式会回收并重建 worker，问题文件不自动重试。</li>
+  <li><strong>URL 来源</strong>：只允许公网单播目标；内网、回环、链路本地、云元数据和特殊地址返回逐文件 <code>unsupported_source</code>。URL 下载直连并拒绝重定向，<code>--allow-http-source</code> 只放行公网 HTTP，不放宽地址范围。</li>
+  <li><strong>引擎健康</strong>：已加载的 LMDeploy 运行时每 5 秒探测一次；确认死亡锁存 <code>engine_dead</code> 并让健康/能力/新任务入口返回 503，暂时不可用返回 <code>engine_unavailable</code>（可恢复）。故障请求不会静默重试、重建或降档。</li>
+</ul>
+
+<h2 id="siblings">6. 兄弟服务</h2>
 <table>
   <thead><tr><th>服务</th><th>入口</th><th>存在理由</th></tr></thead>
   <tbody>
@@ -88,7 +96,7 @@ latex   → document.tex
 </table>
 <p class="small">file-parse 先持久化源文件与 <code>request_id</code>，再创建/上传/等待上游 Tasks；等待超时可继续查询；客户端断连不自动取消。</p>
 
-<h2 id="quiz">6. 检索练习</h2>
+<h2 id="quiz">7. 检索练习</h2>
 
 <div class="quiz" data-explanation="父任务状态是逐文件聚合：部分成功记 partial，客户端不必等父任务终结。">
   <h3>Q1. 部分文件成功、部分失败时，父任务状态是？</h3>
@@ -126,7 +134,7 @@ latex   → document.tex
   <p class="quiz-feedback" aria-live="polite"></p>
 </div>
 
-<h2 id="practice">7. 源码练习</h2>
+<h2 id="practice">8. 源码练习</h2>
 <ol>
   <li>在 <code>mineru/tasks/http.py</code> 找到四个路由函数，说出创建任务的成功状态码。</li>
   <li>在 <code>mineru/tasks/service.py</code> 找到 <code>resolve_task_tier</code>，说出“只有 Advanced 可用”时的选择结果。</li>
@@ -134,7 +142,7 @@ latex   → document.tex
 </ol>
 <p class="small muted">核对：任务 1 期望 <code>202</code>；任务 2 会选中 <code>advanced</code>。</p>
 
-<h2 id="source">8. 主源</h2>
+<h2 id="source">9. 主源</h2>
 <ul>
   <li><strong>首选：</strong><a href="../../../next/api/README.md">docs/next/api/README.md</a> — 端点地图、资源模型、认证与错误约定。</li>
   <li>配合阅读：<a href="../../../../mineru/tasks/http.py">tasks/http.py</a>、<a href="../../../../mineru/parser/task_backend.py">parser/task_backend.py</a>（Tasks 与文件存储的适配）。</li>
@@ -150,7 +158,7 @@ latex   → document.tex
   <a class="next" href="0008-extend-safely.html">课程 08 · 安全扩展清单 →</a>
 </nav>
 
-<p class="footer">MinerU 4.1.7 · 课程 07 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.3.0 · 课程 07 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

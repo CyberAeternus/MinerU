@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>参考：档位矩阵 — MinerU 4.1</title>
+<title>参考：档位矩阵 — MinerU 4.x</title>
 <link rel="stylesheet" href="../assets/styles.css">
 </head>
 <body>
@@ -55,8 +55,9 @@
     <tr><td>Python <code>parse()</code> / <code>MinerUParser</code></td><td>默认 <code>standard</code>；不接受 <code>tier=None/auto</code>；原生格式实际输出 flash/txt</td></tr>
     <tr><td><code>mineru-kit parse</code></td><td>PDF/图片默认 <code>standard</code>；原生单文件未指定 tier 时用 <code>flash</code>，显式质量档位报错；批量中的原生文件归一为 <code>flash</code></td></tr>
     <tr><td>Tasks / HTTP SDK / file-parse</td><td>按 <code>standard → basic → flash → advanced</code>；只有 Advanced 时选中它；原生文件固定 <code>flash</code></td></tr>
+    <tr><td>WebUI / Router 托管 worker</td><td>请求默认同上；worker 的 <code>--tier</code> 上限默认 <code>auto</code>，由每个 worker 按硬件与有效后端推荐（显式档位可覆盖）</td></tr>
     <tr><td>Gradio 初始档位</td><td>与 Tasks 使用同一选择函数；外部 API 依据 <code>/v1/tiers</code></td></tr>
-    <tr><td>Doclib 主动质量解析</td><td>PDF/图片按 <code>standard → basic</code>；缺少可用默认档位则报错</td></tr>
+    <tr><td>Doclib 主动质量解析</td><td>PDF/图片按 <code>standard → basic</code>；缺少可用默认档位则报错；<code>managed_tier</code> 默认 <code>standard</code></td></tr>
     <tr><td>Doclib 已缓存读取</td><td>未指定 tier 时选可读的 <code>advanced → standard → basic</code>；不自动新建解析</td></tr>
     <tr><td>Doclib parsing rule</td><td><code>standard → basic → flash</code></td></tr>
   </tbody>
@@ -82,6 +83,10 @@
     <tr><td>standard / advanced</td><td>PyTorch + vLLM/LMDeploy/MLX</td><td>~3 GB</td><td>16 GB</td><td>需要 GPU/MPS，8 GB+ 显存</td></tr>
   </tbody>
 </table>
+<div class="callout">
+  <strong>4.3 的 ONNX 自动选型：</strong><code>model.onnx_device=auto</code> 只在确认独显的总显存按 <code>1024**3</code> 字节四舍五入后 ≥ <strong>6 GB</strong> 时才直接使用 GPU；不足或读取失败直接 CPU，不下载校准模型、不再尝试集显。5.49 GB 判为 CPU，5.50 GB 判为 GPU；同型号多卡取最小总容量。显式或已保存的 <code>cpu/gpu</code> 不受此门槛影响。
+</div>
+<p class="small">设备决策在进程内固定：自动 tier、llama.cpp 自动模式与默认小模型加载共享 <code>resolve_runtime_device()</code> 的不可变快照；修改默认设备或配置写回不会改变当前进程，需重启。依赖口径：Windows x64 使用 <code>onnxruntime-directml&gt;=1.24.4,&lt;2</code>，其他平台 <code>onnxruntime&gt;=1.24.4,&lt;2</code>；Linux x86_64/aarch64 另装 <code>onnxruntime-ep-webgpu</code>。</p>
 
 <h2 id="service-tier">5. 服务档位上限</h2>
 <p><code>api-server --tier</code> 与 WebUI 的 <code>--tier</code> 控制<strong>最高开放档位</strong>，并包含较低档位：</p>
@@ -94,7 +99,7 @@
     <tr><td><code>advanced</code></td><td>flash, basic, standard, advanced</td></tr>
   </tbody>
 </table>
-<p class="small">注意：服务档位是<strong>部署能力上限</strong>，不是单次请求选择的档位；<code>auto</code> 是启动模式，不是第五个解析档位。</p>
+<p class="small">注意：服务档位是<strong>部署能力上限</strong>，不是单次请求选择的档位；<code>auto</code> 是启动模式，不是第五个解析档位。WebUI 与 Router 托管 worker 默认 <code>--tier auto</code>；Doclib 的 <code>managed_tier</code> 默认 <code>standard</code>。自动模式只影响上限推荐，单次请求省略 tier 时仍按 Tasks 的默认顺序选择。</p>
 
 <h2 id="pitfalls">6. 常见误区</h2>
 <ul>
@@ -113,7 +118,7 @@
   <li><a href="../../../../mineru/backend/analysis/pdf/ocr.py">mineru/backend/analysis/pdf/ocr.py</a> — OCR/MFR 启用规则</li>
 </ul>
 
-<p class="footer">MinerU 4.1.7 · 参考文档 · 有疑问随时向教师（agent）提问。</p>
+<p class="footer">MinerU 4.3.0 · 参考文档 · 有疑问随时向教师（agent）提问。</p>
 
 </div>
 </body>

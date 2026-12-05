@@ -225,7 +225,7 @@ def wrap_page(title: str, eyebrow: str, body: str, nav: str, source_name: str, f
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title)} — MinerU 4.1</title>
+<title>{html.escape(title)} — MinerU 4.x</title>
 <link rel="stylesheet" href="{footer_link}assets/styles.css">
 </head>
 <body>
@@ -236,7 +236,7 @@ def wrap_page(title: str, eyebrow: str, body: str, nav: str, source_name: str, f
 <p class="eyebrow">{html.escape(eyebrow)}</p>
 {body}
 
-<p class="footer">MinerU 4.1.7 · 教学文档 · <a href="{source_name}">Markdown 源</a> · <a href="{footer_link}index.html">课程目录</a></p>
+<p class="footer">MinerU 4.3.0 · 教学文档 · <a href="{source_name}">Markdown 源</a> · <a href="{footer_link}index.html">课程目录</a></p>
 
 </div>
 </body>

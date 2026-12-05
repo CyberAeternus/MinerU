@@ -1,6 +1,6 @@
 # MinerU Teaching Resources
 
-> Version baseline: MinerU 4.1.7 (repository `master`). Prefer the repository's own docs and source over external summaries.
+> Version baseline: MinerU 4.3.0 (repository `master`). Prefer the repository's own docs and source over external summaries.
 
 ## Knowledge
 
@@ -17,7 +17,7 @@
 - [Internal doc: `docs/next/invariants.md`](../../next/invariants.md)
   Non-negotiable implementation invariants (privacy, ownership, protocol, locators). Use for: judging whether a proposed change is safe.
 - [Internal doc: `docs/next/pitfalls.md`](../../next/pitfalls.md)
-  Current 4.1 traps: per-entry default tiers, backend vs tier, compatibility boundary, error/cancel semantics. Use for: avoiding 3.x habits.
+  Current 4.x traps: per-entry default tiers, backend vs tier, compatibility boundary, error/cancel semantics. Use for: avoiding 3.x habits.
 - [Internal doc: `docs/next/model-assets.md`](../../next/model-assets.md)
   Model repos, required files, GGUF main/mmproj, backend selection, offline runs. Use for: engine/weights/deployment questions.
 - [Internal docs: `docs/next/cli/`](../../next/cli/)
@@ -40,7 +40,7 @@
   Stateful library: SQLite, ingest, queue, execution, content read, locators, background workers. Use for: caching, reading, and library services.
 - [Source: `mineru/tasks/`](../../../mineru/tasks/) and [`mineru/kit/`](../../../mineru/kit/)
   HTTP task protocol, Router, file-parse wrapper, Gradio UI. Use for: service integration.
-- [Project constraints: `CLAUDE.md`](../../../CLAUDE.md)
+- [Project constraints: `AGENTS.md`](../../../AGENTS.md)
   Import rules, lazy loading, determinism, DocVortex boundary, lint/format policy. Use for: making changes that fit the codebase.
 - [User-facing README (Chinese)](../../../README_zh-CN.md)
   Tiers, model-engine matrix, install paths, agent guidance. Use for: product-level framing and tier trade-offs.

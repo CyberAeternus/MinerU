@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>课程 13：模型运行时与 VLM 引擎调用链 — MinerU 4.1</title>
+<title>课程 13：模型运行时与 VLM 引擎调用链 — MinerU 4.x</title>
 <link rel="stylesheet" href="../assets/styles.css">
 </head>
 <body>
@@ -204,6 +204,8 @@ result = parse("report.pdf", vlm_config=VlmConfig(
   <li>最后一个 owner 释放且模型未被 <code>pinned</code> 时才关闭；关闭期间同键获取会被拒绝（关闭屏障），避免“刚关掉又被复用”。</li>
   <li><code>atexit</code> 注册缓存清理；显式 <code>shutdown()</code> 用于测试或长期宿主进程。</li>
   <li>进程退出、服务重启或显式更换引擎后，旧缓存不会跨进程复用。</li>
+  <li><strong>引擎健康（4.3）</strong>：解析服务每 5 秒探测本应用已创建的 LMDeploy 运行时，单次探测 5 秒、后端最多一个在途探测；探测不会初始化惰性模型或为 Flash 下载 VLM。确认死亡后锁存 <code>engine_dead</code>，健康/能力/新任务入口返回 503；超时或暂时不可用返回 <code>engine_unavailable</code>，恢复后解除。同一运行时实例的所有 owner 都收到失效状态，缓存命中不能继续交付死亡实例；原实例不会在同一次请求中重建或降级。</li>
+  <li><strong>设备快照（4.3）</strong>：自动 tier、llama.cpp 自动模式与默认小模型加载统一调用 <code>resolve_runtime_device()</code>，首次选型后固定本进程的后端、CPU/GPU 模式与具体设备；修改配置或环境不会创建第二份决策，换默认设备需新进程。</li>
 </ul>
 <pre><code># 每份文档一个 document scope：模型缓存仍留在进程内
 from mineru.model.runtime.ownership import runtime_document_scope
@@ -222,7 +224,7 @@ with runtime_document_scope():
     <tr><td>启动即报找不到 GGUF 文件</td><td><code>ModelRepo.paths</code> 的 main / mmproj</td><td><code>mineru-kit models download --tier standard</code></td></tr>
     <tr><td>远程 401 / 404</td><td><code>server_url</code>、<code>api_key</code>、上游 <code>/v1/models</code></td><td>多模型服务必须显式 <code>model</code></td></tr>
     <tr><td>远程超时 / 不可达</td><td>网络、上游日志、<code>http_timeout</code></td><td>没有本地回退；修复上游或改回本地</td></tr>
-    <tr><td><code>engine_dead</code> / 503</td><td>引擎是否崩溃</td><td>重启引擎；托管 worker 按退避重建</td></tr>
+    <tr><td><code>engine_dead</code> / <code>engine_unavailable</code> / 503</td><td>引擎是否确认死亡或被探测为暂时不可用</td><td>死亡需释放旧实例由宿主重建；暂时不可用等探测恢复，不自动降档</td></tr>
     <tr><td>并发上不去</td><td><code>max_concurrency</code> 与上游 batch</td><td>两者独立；按显存与输出长度调</td></tr>
   </tbody>
 </table>
@@ -305,7 +307,7 @@ MINERU_LOG_LEVEL=debug mineru-kit parse sample.pdf -o out.md --tier standard</co
   <a class="next" href="0014-batch-pipeline-and-field-extraction.html">课程 14 · 批量流水线与字段提取 →</a>
 </nav>
 
-<p class="footer">MinerU 4.1.7 · 课程 13 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
+<p class="footer">MinerU 4.3.0 · 课程 13 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

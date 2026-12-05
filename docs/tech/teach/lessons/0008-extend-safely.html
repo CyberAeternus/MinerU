@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>课程 08：安全扩展清单 — MinerU 4.1</title>
+<title>课程 08：安全扩展清单 — MinerU 4.x</title>
 <link rel="stylesheet" href="../assets/styles.css">
 </head>
 <body>
@@ -78,8 +78,8 @@
 <table>
   <thead><tr><th>#</th><th>检查</th><th>依据</th></tr></thead>
   <tbody>
-    <tr><td>1</td><td>无隐式副作用：<code>import</code> 不读环境、不建目录、不注册、不加载重依赖</td><td><code>CLAUDE.md</code> 确定性优先 / 惰性加载</td></tr>
-    <tr><td>2</td><td>相对导入 + 显式 <code>__all__</code>；分派用显式映射</td><td><code>CLAUDE.md</code></td></tr>
+    <tr><td>1</td><td>无隐式副作用：<code>import</code> 不读环境、不建目录、不注册、不加载重依赖</td><td><code>AGENTS.md</code> 确定性优先 / 惰性加载</td></tr>
+    <tr><td>2</td><td>相对导入 + 显式 <code>__all__</code>；分派用显式映射</td><td><code>AGENTS.md</code></td></tr>
     <tr><td>3</td><td>隐私：<code>--remote</code> 上传必须有显式许可；存在配置 ≠ 许可</td><td><code>docs/next/invariants.md</code></td></tr>
     <tr><td>4</td><td>协议：公开字段只走 MiddleJson；错误码不换含义；locator 保持可解析</td><td><code>invariants.md</code></td></tr>
     <tr><td>5</td><td>生命周期：取消后迟到结果不改终态；启动失败也要清理已获资源</td><td><code>invariants.md</code></td></tr>
@@ -140,7 +140,7 @@
 
 <h2 id="source">10. 主源</h2>
 <ul>
-  <li><strong>首选：</strong><a href="../../../../CLAUDE.md">CLAUDE.md</a> — 工程约束与 DocVortex 边界的唯一说明。</li>
+  <li><strong>首选：</strong><a href="../../../../AGENTS.md">AGENTS.md</a> — 工程约束与 DocVortex 边界的唯一说明。</li>
   <li>配合阅读：<a href="../../../next/invariants.md">docs/next/invariants.md</a>、<a href="../../../next/code-map.md">docs/next/code-map.md</a>（改动落点定位）。</li>
 </ul>
 
@@ -154,7 +154,7 @@
   <a class="next" href="0009-debugging.html">课程 09 · 排障手册：错误码 → 根因 → 动作 →</a>
 </nav>
 
-<p class="footer">MinerU 4.1.7 · 课程 08 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/tier-matrix.html">档位矩阵</a></p>
+<p class="footer">MinerU 4.3.0 · 课程 08 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/tier-matrix.html">档位矩阵</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

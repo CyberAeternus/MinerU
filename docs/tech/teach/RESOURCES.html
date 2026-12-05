@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MinerU Teaching Resources — MinerU 4.1</title>
+<title>MinerU Teaching Resources — MinerU 4.x</title>
 <link rel="stylesheet" href="assets/styles.css">
 </head>
 <body>
@@ -26,7 +26,7 @@
 
 <p class="eyebrow">Teaching workspace · Resources</p>
 <h1>MinerU Teaching Resources</h1>
-<blockquote><p>Version baseline: MinerU 4.1.7 (repository <code>master</code>). Prefer the repository's own docs and source over external summaries.</p></blockquote>
+<blockquote><p>Version baseline: MinerU 4.3.0 (repository <code>master</code>). Prefer the repository's own docs and source over external summaries.</p></blockquote>
 <h2>Knowledge</h2>
 <ul>
 <li><a href="../../next/architecture.md">Internal doc: <code>docs/next/architecture.md</code></a> The authoritative short description of current call relationships and ownership boundaries. Use for: DocVortex vs MinerU split, service responsibilities, local document-library chain.</li>
@@ -35,7 +35,7 @@
 <li><a href="../../next/workflows.md">Internal doc: <code>docs/next/workflows.md</code></a> End-to-end workflows for stateless parsing, HTTP Tasks, Doclib, scan/watch, and rendering. Use for: entry-point behaviour and lifecycle.</li>
 <li><a href="../../next/config.md">Internal doc: <code>docs/next/config.md</code></a> Two-phase configuration model, precedence, runtime KV keys, remote VLM, LLM-aided postprocess. Use for: configuration and deployment questions.</li>
 <li><a href="../../next/invariants.md">Internal doc: <code>docs/next/invariants.md</code></a> Non-negotiable implementation invariants (privacy, ownership, protocol, locators). Use for: judging whether a proposed change is safe.</li>
-<li><a href="../../next/pitfalls.md">Internal doc: <code>docs/next/pitfalls.md</code></a> Current 4.1 traps: per-entry default tiers, backend vs tier, compatibility boundary, error/cancel semantics. Use for: avoiding 3.x habits.</li>
+<li><a href="../../next/pitfalls.md">Internal doc: <code>docs/next/pitfalls.md</code></a> Current 4.x traps: per-entry default tiers, backend vs tier, compatibility boundary, error/cancel semantics. Use for: avoiding 3.x habits.</li>
 <li><a href="../../next/model-assets.md">Internal doc: <code>docs/next/model-assets.md</code></a> Model repos, required files, GGUF main/mmproj, backend selection, offline runs. Use for: engine/weights/deployment questions.</li>
 <li><a href="../../next/cli/">Internal docs: <code>docs/next/cli/</code></a> <code>mineru-kit api-server</code>, <code>vlm-server</code>, <code>router</code>, <code>models</code>, <code>mineru server</code>, <code>mineru parse/read</code>. Use for: exact options and lifecycle.</li>
 <li><a href="../../next/api/">Internal docs: <code>docs/next/api/</code></a> Tasks endpoints, responses/errors, Router admin, health/models/tiers. Use for: protocol-level integrations.</li>
@@ -47,7 +47,7 @@
 <li><a href="../../../mineru/render/">Source: <code>mineru/render/</code></a> Nine render targets and option contracts. Use for: output-format changes.</li>
 <li><a href="../../../mineru/doclib/">Source: <code>mineru/doclib/</code></a> Stateful library: SQLite, ingest, queue, execution, content read, locators, background workers. Use for: caching, reading, and library services.</li>
 <li><a href="../../../mineru/tasks/">Source: <code>mineru/tasks/</code></a> and <a href="../../../mineru/kit/"><code>mineru/kit/</code></a> HTTP task protocol, Router, file-parse wrapper, Gradio UI. Use for: service integration.</li>
-<li><a href="../../../CLAUDE.md">Project constraints: <code>CLAUDE.md</code></a> Import rules, lazy loading, determinism, DocVortex boundary, lint/format policy. Use for: making changes that fit the codebase.</li>
+<li><a href="../../../AGENTS.md">Project constraints: <code>AGENTS.md</code></a> Import rules, lazy loading, determinism, DocVortex boundary, lint/format policy. Use for: making changes that fit the codebase.</li>
 <li><a href="../../../README_zh-CN.md">User-facing README (Chinese)</a> Tiers, model-engine matrix, install paths, agent guidance. Use for: product-level framing and tier trade-offs.</li>
 <li><a href="https://opendatalab.github.io/MinerU/">Official documentation</a> Published user docs (quick start, usage, reference, migration). Use for: stable public behaviour.</li>
 <li><a href="https://github.com/myhloli/docvortex">DocVortex repository</a> The shared document layer. Use for: native-format parsers, schema, deterministic postprocess, generic renderers. Do not read its private internals for MinerU product questions.</li>
@@ -71,7 +71,7 @@
 <li>DocVortex's internal implementation is out of scope until the public boundary is insufficient.</li>
 </ul>
 
-<p class="footer">MinerU 4.1.7 · 教学文档 · <a href="RESOURCES.md">Markdown 源</a> · <a href="index.html">课程目录</a></p>
+<p class="footer">MinerU 4.3.0 · 教学文档 · <a href="RESOURCES.md">Markdown 源</a> · <a href="index.html">课程目录</a></p>
 
 </div>
 </body>

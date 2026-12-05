@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>参考：命令速查 — MinerU 4.1</title>
+<title>参考：命令速查 — MinerU 4.x</title>
 <link rel="stylesheet" href="../assets/styles.css">
 </head>
 <body>
@@ -19,7 +19,7 @@
 
 <p class="eyebrow">Reference · Commands</p>
 <h1>命令速查</h1>
-<p class="lede">安装、解析、文档库、服务、配置与诊断的常用命令。所有示例基于 MinerU 4.1.7。</p>
+<p class="lede">安装、解析、文档库、服务、配置与诊断的常用命令。所有示例基于 MinerU 4.3.0。</p>
 
 <h2 id="install">1. 安装与版本</h2>
 <pre><code># 基础：ONNX + llama.cpp，CPU 可运行
@@ -56,7 +56,7 @@ mineru-kit parse scan.pdf -o scan.md --ocr-mode ocr --disable-image-analysis
 # 远程服务
 mineru-kit parse report.pdf -o out.md --remote
 mineru-kit parse report.pdf -o out.md --remote-url http://host:8000 --api-key KEY</code></pre>
-<p class="small">默认 tier：PDF/图片 <code>standard</code>；原生格式（Office/EPUB/OFD/HTML/CSV）使用 <code>flash</code>，显式质量档位会报错。</p>
+<p class="small">默认 tier：PDF/图片 <code>standard</code>；原生格式（Office/EPUB/OFD/HTML/CSV）使用 <code>flash</code>，显式质量档位会报错。多文件或目录输入固定按批处理执行，<code>--output</code> 必须是目录；有失败/中止或没有成功文档时退出码为 1。损坏、加密、<code>resource_limit</code> 等记为逐文件失败并继续，引擎失效、连接/认证故障则停止后续工作。</p>
 
 <h2 id="doclib">3. 文档库（mineru）</h2>
 <pre><code># 首次阅读（默认前 10 页；输出 Markdown 到 stdout）
@@ -79,6 +79,10 @@ mineru read "doc:ab12cd3/tier:standard/page:4" --format image
 mineru search "revenue recognition"
 mineru find "annual report" --ext pdf
 
+# 续读与图片
+mineru read "doc:ab12cd3/tier:standard/page:4" --after doc:ab12cd3/tier:standard/page:4/block:2
+mineru read "doc:ab12cd3/tier:standard/page:4" --format image -o page4.png
+
 # 发现与监听
 mineru scan ~/Documents/project
 mineru watch add ~/Documents
@@ -99,9 +103,10 @@ mineru list parses --status parsing</code></pre>
 <pre><code># 自托管解析 API（默认 127.0.0.1:8000）
 mineru-kit api-server --host 127.0.0.1 --port 8000 --tier standard
 
-# 预加载模型 / 设置鉴权 / 保留期
+# 预加载模型 / 设置鉴权 / 保留期 / 单文件执行期限
 mineru-kit api-server --preload-models --api-key $MINERU_API_KEY
 mineru-kit api-server --retention-seconds 172800 --upload-dir /data/mineru-uploads
+mineru-kit api-server --task-timeout 3600 --allow-http-source
 
 # 远程 VLM（分离部署）
 mineru-kit api-server --tier standard --vlm-server-url http://127.0.0.1:30000/v1 \
@@ -111,16 +116,18 @@ mineru-kit api-server --tier standard --vlm-server-url http://127.0.0.1:30000/v1
 mineru-kit vlm-server --engine auto
 mineru-kit vlm-server --engine vllm --port 30000
 
-# 多 worker Router
-mineru-kit router --host 127.0.0.1 --port 8002 --worker-tier standard --worker-concurrency 1
+# 多 worker Router（worker 上限默认 auto）
+mineru-kit router --host 127.0.0.1 --port 8002 --worker-tier auto --worker-concurrency 1
+mineru-kit router --host 127.0.0.1 --port 8002 --local-gpus 0,1 --task-timeout 3600
 mineru-kit router --upstream-url http://10.0.0.11:8000 --upstream-url http://10.0.0.12:8000
 mineru-kit router --admin-api-key $ROUTER_ADMIN_KEY
 
 # 单文件同步包装
 mineru-kit file-parse-server
 
-# Web UI
+# Web UI（托管 worker 默认 auto）
 mineru-kit webui
+mineru-kit webui --worker-tier auto --task-timeout 600 --local-gpus none
 
 # Doclib 服务
 mineru server start
@@ -190,7 +197,13 @@ mineru parse report.pdf --remote
 # 解析规则
 mineru config parsing-rules add "*/papers/*" --tier standard --pages all
 mineru config parsing-rules list
-mineru config exclude-rules add "*/node_modules/*"</code></pre>
+mineru config exclude-rules add "*/node_modules/*"
+
+# 4.3 启动前键（config.yaml / 环境变量）
+# flash.layout_confidence_threshold: 0.90      MINERU_FLASH_LAYOUT_CONFIDENCE_THRESHOLD
+# model.onnx_device: auto|cpu|gpu              MINERU_MODEL_ONNX_DEVICE
+# update_check.enabled: auto|true|false        MINERU_UPDATE_CHECK_ENABLED
+# llm_aided.allow_partial_title_leveling       MINERU_LLM_AIDED_ALLOW_PARTIAL_TITLE_LEVELING</code></pre>
 
 <h2 id="env">8. 常用环境变量</h2>
 <table>
@@ -205,6 +218,9 @@ mineru config exclude-rules add "*/node_modules/*"</code></pre>
     <tr><td><code>MINERU_MODEL_SOURCE</code></td><td>模型来源：<code>auto</code> / <code>huggingface</code> / <code>modelscope</code> / <code>local</code></td></tr>
     <tr><td><code>MINERU_MODEL_VLM_SERVER_URL</code></td><td>远程 VLM 地址</td></tr>
     <tr><td><code>MINERU_MODEL_VLM_API_KEY</code></td><td>远程 VLM Key</td></tr>
+    <tr><td><code>MINERU_MODEL_ONNX_DEVICE</code></td><td>ONNX 小模型设备偏好：<code>auto</code> / <code>cpu</code> / <code>gpu</code>；进程内决策固定</td></tr>
+    <tr><td><code>MINERU_FLASH_LAYOUT_CONFIDENCE_THRESHOLD</code></td><td>Flash TXT 逐页版面回落阈值，默认 <code>0.90</code></td></tr>
+    <tr><td><code>MINERU_UPDATE_CHECK_ENABLED</code></td><td>CLI 更新检查：<code>auto</code> / <code>true</code> / <code>false</code></td>
     <tr><td><code>MINERU_LOG_LEVEL</code></td><td>全局日志级别</td></tr>
     <tr><td><code>MINERU_PROCESSING_WINDOW_SIZE</code></td><td>PDF 处理窗口大小，默认 64</td></tr>
   </tbody>
@@ -214,7 +230,9 @@ mineru config exclude-rules add "*/node_modules/*"</code></pre>
 <pre><code>mineru-kit hardware info       # 只读硬件诊断
 mineru-kit hardware detect     # 推荐档位
 mineru-kit models list
+mineru-kit models show         # 有效后端、VLM 引擎、仓库状态
 mineru-kit models download --tier standard
+mineru-kit models download &lt;repo&gt;   # 重建缺失/损坏的文件清单
 mineru-kit models verify
 
 # 日志
@@ -230,7 +248,7 @@ mineru-kit models verify
   <li><a href="../../../next/api/README.md">docs/next/api/README.md</a> — V1 API 端点</li>
 </ul>
 
-<p class="footer">MinerU 4.1.7 · 参考文档 · 命令行为以当前源码为准，有疑问随时向教师（agent）提问。</p>
+<p class="footer">MinerU 4.3.0 · 参考文档 · 命令行为以当前源码为准，有疑问随时向教师（agent）提问。</p>
 
 </div>
 </body>

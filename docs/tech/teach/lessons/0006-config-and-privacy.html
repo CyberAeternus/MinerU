@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>课程 06：配置与隐私边界 — MinerU 4.1</title>
+<title>课程 06：配置与隐私边界 — MinerU 4.x</title>
 <link rel="stylesheet" href="../assets/styles.css">
 </head>
 <body>
@@ -83,7 +83,10 @@ if remote and tier == "flash":
 <ul>
   <li><strong>Doclib 凭证</strong>：<code>doclib.auth.token</code> 首启动时用配置锁写入文件；<code>MINERU_DOCLIB_AUTH_TOKEN</code> 覆盖文件值且不回写秒；以 <code>SecretStr</code> 保存，repr/JSON 脱敏，不进运行时 <code>/configs</code>。</li>
   <li><strong>远程 VLM</strong>：<code>model.vlm.server_url</code> 非空即远程；远程模式不自动回退本地 VLM。</li>
-  <li><strong>LLM 增强</strong>：两个功能默认关；任一启用时连接三项必须非空。</li>
+  <li><strong>LLM 增强</strong>：两个功能默认关；任一启用时连接三项必须非空。默认模型为 <code>qwen3.8-flash</code>；<code>allow_partial_title_leveling</code> 默认 <code>false</code>，设为 <code>true</code> 后抽页结果也能按本次选中的标题建立局部层级（页码仍对应原文件）。</li>
+  <li><strong>Flash 版面回落</strong>：<code>flash.layout_confidence_threshold</code> 默认 <code>0.90</code>，环境变量 <code>MINERU_FLASH_LAYOUT_CONFIDENCE_THRESHOLD</code> 优先。</li>
+  <li><strong>设备与进程</strong>：<code>model.onnx_device</code> 是选型输入和持久化偏好，运行设备由进程快照固定；修改默认设备要重启进程，配置写回不改变当前模型缓存。</li>
+  <li><strong>更新检查</strong>：<code>update_check.enabled</code> 默认 <code>auto</code>（仅交互式、非 CI 启用），<code>update_check.source</code> 默认 <code>auto</code>（PyPI + 清华镜像）。</li>
   <li><strong>日志</strong>：<code>log.level</code> 管 Loguru 默认 sink；<code>doclib.log.level</code> 是 Doclib 进程局部覆盖；api-server <code>--log-level</code> 只覆盖服务侧 stdlib 日志。</li>
 </ul>
 
@@ -125,6 +128,15 @@ if remote and tier == "flash":
   <p class="quiz-feedback" aria-live="polite"></p>
 </div>
 
+<div class="quiz" data-explanation="运行设备固定在不可变进程快照中；改写 model.onnx_device 只是保存偏好，当前进程不会重新选型，需要重启。">
+  <h3>Q5. 修改 <code>model.onnx_device</code> 后何时生效？</h3>
+  <button class="quiz-option">立即生效</button>
+  <button class="quiz-option" data-correct="true">重启进程</button>
+  <button class="quiz-option">下次解析</button>
+  <button class="quiz-option">下次下载</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
 <h2 id="practice">7. 场景练习</h2>
 <ol>
   <li>用户说“我配了 API Key，为什么解析还是本地跑的？”——用不变量解释，并给出正确的远程使用命令。</li>
@@ -149,7 +161,7 @@ if remote and tier == "flash":
   <a class="next" href="0007-http-and-router.html">课程 07 · HTTP 服务与 Router →</a>
 </nav>
 
-<p class="footer">MinerU 4.1.7 · 课程 06 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.3.0 · 课程 06 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

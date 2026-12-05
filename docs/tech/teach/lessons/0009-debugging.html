@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>课程 09：排障手册 — MinerU 4.1</title>
+<title>课程 09：排障手册 — MinerU 4.x</title>
 <link rel="stylesheet" href="../assets/styles.css">
 </head>
 <body>
@@ -34,6 +34,8 @@
     <tr><td><code>tier_unsupported_for_file_type</code></td><td>invalid_request_error / 400</td><td>对原生格式请求质量档位</td><td>用 <code>flash</code></td></tr>
     <tr><td><code>file_type_unsupported</code></td><td>invalid_request_error / 400</td><td>扩展名不在边界内</td><td>转格式或扩展 DocVortex</td></tr>
     <tr><td><code>page_range_invalid</code></td><td>invalid_request_error / 400</td><td>非 PDF 页范围 / 语法错</td><td>用 <code>1-5</code>、<code>r1</code>、<code>all</code></td></tr>
+    <tr><td><code>resource_limit</code></td><td>invalid_request_error / 400</td><td>解压或结构展开超过安全预算</td><td>缩减输入后重试；Tasks 保留逐文件错误码</td></tr>
+    <tr><td><code>unsupported_source</code></td><td>invalid_request_error / 400</td><td>URL 指向内网/回环/云元数据等非公网单播</td><td>改用公网 URL 或客户端上传</td></tr>
     <tr><td><code>parse_wait_timeout</code></td><td>timeout_error / 408</td><td>等待超时（解析仍在进行）</td><td>增大 <code>--wait</code> 或稍后 <code>read</code> 缓存</td></tr>
     <tr><td><code>remote_timeout</code> / <code>remote_unreachable</code></td><td>api_error / 503</td><td>远端不可达</td><td>查网络/URL/Key；或回本地</td></tr>
     <tr><td><code>invalid_api_key</code></td><td>authentication_error / 401</td><td>远端或自托管 Key 错误</td><td>更新 <code>parse_server.*.api_key</code></td></tr>
@@ -41,9 +43,10 @@
     <tr><td><code>parse_server_model_not_ready</code></td><td>invalid_request_error / 400</td><td>模型未就绪</td><td><code>mineru-kit models download --tier standard</code></td></tr>
     <tr><td><code>not_cached</code> / <code>tier_not_cached</code></td><td>invalid_request_error / 404</td><td>读取无缓存且不新建解析</td><td>先 <code>parse</code></td></tr>
     <tr><td><code>parse_failed</code></td><td>engine_error / 503</td><td>解析内部异常</td><td>看日志的阶段计时与告警</td></tr>
+    <tr><td><code>engine_dead</code> / <code>engine_unavailable</code></td><td>engine_error / 503</td><td>已加载引擎确认死亡 / 暂时不可用</td><td>前者释放旧实例并由宿主重建；后者等探测恢复</td></tr>
   </tbody>
 </table>
-<p class="small">公开 Tasks 错误结构只有 <code>error.code / message / param</code>（<strong>不输出 type</strong>）；内部 CLI/Doclib 异常另有 type 分类。按 <strong>HTTP 状态 + code</strong> 分支，不要解析 message，也不要把 <code>retryable</code> / <code>user_action</code> 当成现有响应字段。file_parse 使用自己的错误结构。</p>
+<p class="small">公开 Tasks 错误结构只有 <code>error.code / message / param</code>（<strong>不输出 type</strong>）；内部 CLI/Doclib 异常另有 type 分类。按 <strong>HTTP 状态 + code</strong> 分支，不要解析 message，也不要把 <code>retryable</code> / <code>user_action</code> 当成现有响应字段。file_parse 使用自己的错误结构。执行超时路径另有 <code>task_timeout</code>（超时文件）与 <code>worker_restarted</code>（同一 worker 上其他未完成请求），二者都会让服务停止接单。</p>
 
 <h2 id="stages">2. 从现象反推阶段</h2>
 <table>
@@ -55,6 +58,7 @@
     <tr><td>GPU 未使用</td><td><code>resolve_small_model_backend</code></td><td>Torch 未装或设备不可用 → 回落 ONNX/CPU</td></tr>
     <tr><td>内存暴涨</td><td>窗口大小</td><td><code>MINERU_PROCESSING_WINDOW_SIZE</code> 被调大；大页图</td></tr>
     <tr><td>首个请求很慢</td><td>模型加载</td><td>未 <code>--preload-models</code>；模型首下载</td></tr>
+    <tr><td>服务 503 但进程还在</td><td>引擎健康探测</td><td><code>engine_dead</code> 锁存或 <code>engine_unavailable</code> 暂时不可用</td></tr>
     <tr><td>Doclib 读取报错</td><td>缓存状态</td><td><code>list parses</code> 查批次状态与档位</td></tr>
     <tr><td>搜索搜不到</td><td>FTS 更新门槛</td><td>内容只在质量档位后建索引；flash 片段不足以回答</td></tr>
   </tbody>
@@ -138,7 +142,7 @@
   <a class="next" href="0010-finetune-overview.html">课程 10 · 微调总览：VLM 在哪里、能改什么 →</a>
 </nav>
 
-<p class="footer">MinerU 4.1.7 · 课程 09 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.3.0 · 课程 09 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

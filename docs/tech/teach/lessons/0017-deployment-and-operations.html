@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>课程 17：部署与运维 — MinerU 4.1</title>
+<title>课程 17：部署与运维 — MinerU 4.x</title>
 <link rel="stylesheet" href="../assets/styles.css">
 </head>
 <body>
@@ -72,8 +72,8 @@ mineru-kit vlm-server --engine vllm --port 30000
 mineru-kit api-server --host 127.0.0.1 --port 8000 --tier standard \
   --vlm-server-url http://127.0.0.1:30000/v1 --vlm-max-concurrency 32 --preload-models
 
-# 多 worker：Router 拉起本地 worker（auto 按 GPU 数）
-mineru-kit router --host 127.0.0.1 --port 8002 --worker-tier standard --worker-concurrency 1
+# 多 worker：Router 拉起本地 worker（--worker-tier auto 按硬件推荐上限）
+mineru-kit router --host 127.0.0.1 --port 8002 --worker-tier auto --worker-concurrency 1 --task-timeout 3600
 # 或接外部 worker
 mineru-kit router --upstream-url http://10.0.0.11:8000 --upstream-url http://10.0.0.12:8000</code></pre>
 
@@ -106,8 +106,11 @@ mineru-kit router --upstream-url http://10.0.0.11:8000 --upstream-url http://10.
     <tr><td><code>--api-key</code></td><td>空</td><td>设置后除 health/models/tiers 外均需 Bearer</td></tr>
     <tr><td><code>--upload-dir</code></td><td>自动</td><td>一个目录只能由一个 API 实例占用</td></tr>
     <tr><td><code>--retention-seconds</code></td><td>86400</td><td>终态资源保留；0 关闭自动回收</td></tr>
+    <tr><td><code>--task-timeout</code></td><td>3600</td><td>单文件取得执行名额后的执行期限（秒），含解析与产物打包；不含上传、排队、下载与预加载</td></tr>
+    <tr><td><code>--allow-http-source</code></td><td>关</td><td>只额外放行公网 HTTP；不改变“仅公网单播”的地址限制</td></tr>
     <tr><td><code>--vlm-max-concurrency</code></td><td>100</td><td>上游 VLM 请求并发</td></tr>
-    <tr><td><code>--worker-tier</code></td><td>standard</td><td>Router 托管 worker 的能力上限</td></tr>
+    <tr><td><code>--worker-tier</code></td><td>auto</td><td>Router 托管 worker 的能力上限；auto 由各 worker 按硬件推荐，显式档位可覆盖</td></tr>
+    <tr><td><code>--local-gpus</code> / <code>--admin-api-key</code></td><td>auto / 空</td><td>Router 本地 GPU 分配（auto/inherit/none/CSV）与管理接口鉴权</td></tr>
   </tbody>
 </table>
 
@@ -174,7 +177,7 @@ server {
     <tr><td>Doclib</td><td>UDS/TCP + 持久 token；<code>MINERU_DOCLIB_AUTH_TOKEN</code> 覆盖</td><td>把 token 写进镜像或日志</td></tr>
     <tr><td>远程 VLM</td><td><code>--vlm-api-key</code> 独立于解析 API Key</td><td>两个 Key 混用</td></tr>
     <tr><td>远端解析</td><td>必须显式 <code>--remote</code> 或规则允许</td><td>“配了 Key 就以为会上传”</td></tr>
-    <tr><td>上传来源</td><td>URL 输入默认只允许 HTTPS；<code>--allow-http-source</code> 才放开</td><td>内网明文源被 SSRF 利用</td></tr>
+    <tr><td>上传来源</td><td>URL 只允许公网单播；<code>--allow-http-source</code> 只放开公网 HTTP</td><td>内网/回环/云元数据被拒为 <code>unsupported_source</code>；重定向被拒绝</td></tr>
   </tbody>
 </table>
 
@@ -196,6 +199,8 @@ mineru server status --json
 # 阶段计时：pdf.layout / pdf.ocr_detection / pdf.formulas
 #           / pdf.table_recognition / pdf.inline_vlm / pdf.image_assets</code></pre>
 <ul>
+  <li><code>/v1/health</code> 完成设备选型后附加 <code>runtime.device</code>（<code>cpu</code>/<code>gpu</code>），来自不可变进程快照；缺失表示尚未选型，不要当故障。Router 不聚合单一设备字段。</li>
+  <li>已加载 LMDeploy 运行时每 5 秒探测：<code>engine_dead</code> 锁存 503，<code>engine_unavailable</code> 为可恢复的暂时不可用；两者都拒绝新推理，不自动重建或降档。</li>
   <li>API server 的 <code>--log-level</code> 只管服务侧（Uvicorn/访问日志）；模型日志跟随 <code>MINERU_LOG_LEVEL</code>。</li>
   <li>托管 worker 默认用 <code>--log-level warning</code>，避免访问日志刷屏；排障时调 <code>MINERU_LOG_LEVEL</code>。</li>
   <li>仓库不内置 Prometheus 指标；用 Nginx 访问日志、请求 ID、<code>server status</code> 与阶段计时做基础观测。</li>
@@ -223,7 +228,8 @@ mineru server status --json
     <tr><td><code>server_not_running</code></td><td>Doclib 未启动</td><td><code>mineru server start</code></td></tr>
     <tr><td><code>server_busy</code> / <code>service_unavailable</code></td><td>同 home 已被另一个进程持有</td><td>查 <code>doclib.lock</code> 与 PID；不要抢占</td></tr>
     <tr><td><code>quality_tier_unavailable</code></td><td>没有 basic/standard 引擎</td><td>起本地服务 / <code>--remote</code> / 显式 <code>flash</code></td></tr>
-    <tr><td><code>engine_dead</code> / 503</td><td>vLLM 等引擎死亡</td><td>重启引擎；Router 剔除 worker</td></tr>
+    <tr><td><code>engine_dead</code> / <code>engine_unavailable</code> / 503</td><td>引擎确认死亡 / 暂时不可用</td><td>死亡时释放实例并由 Router 重建；暂时不可用等探测恢复</td></tr>
+    <tr><td><code>task_timeout</code> / <code>worker_restarted</code></td><td>单文件超过 <code>--task-timeout</code>；同 worker 其他未完成请求被标记</td><td>问题文件不自动重试；调大期限或拆分文档，由部署方/Router 重建服务</td></tr>
     <tr><td>首个请求很慢</td><td>模型未预加载</td><td><code>--preload-models</code> / 预热</td></tr>
     <tr><td>上传 413</td><td>Nginx 或服务端大小限制</td><td>调 <code>client_max_body_size</code> / 分片</td></tr>
     <tr><td>401</td><td>API Key 缺失或 VLM Key 混用</td><td>分别检查 <code>--api-key</code> 与 <code>--vlm-api-key</code></td></tr>
@@ -307,7 +313,7 @@ mineru server status --json
   <span></span>
 </nav>
 
-<p class="footer">MinerU 4.1.7 · 课程 17 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.3.0 · 课程 17 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

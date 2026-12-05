@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>课程 03：PDF 流水线阶段 — MinerU 4.1</title>
+<title>课程 03：PDF 流水线阶段 — MinerU 4.x</title>
 <link rel="stylesheet" href="../assets/styles.css">
 </head>
 <body>
@@ -52,6 +52,9 @@
   <li>输出每块的 <code>label</code>、<code>bbox</code>、<code>score</code>；label 与内部块类型的映射是<strong>显式表</strong>（<code>VLM_LAYOUT_LABEL_MAP</code>）。</li>
   <li>layout 结果还要经过标题拆分、表格方向检测、原生表格优先，才会成为最终块。</li>
 </ul>
+<div class="callout">
+  <strong>Flash TXT 的逐页版面回落（4.3）：</strong>Flash 文本模式默认使用 DocVortex 原生 PDF 模型；DocVortex 会给每页一个版面伪置信度。MinerU 只在分数 <strong>小于 1 且严格小于阈值</strong>时对该页额外运行 PP-DocLayoutV2，满分页始终保留原生版面。阈值来自 <code>flash.layout_confidence_threshold</code>（默认 <code>0.90</code>，范围 0–1），环境变量 <code>MINERU_FLASH_LAYOUT_CONFIDENCE_THRESHOLD</code> 优先；调高会纳入更多结构冲突页。
+</div>
 
 <h2 id="native-text">4. 原生文本 vs OCR</h2>
 <pre><code># backend/analysis/pdf/text/content.py —— txt 模式优先用 PDF 文本层
@@ -180,7 +183,7 @@ def raise_unrecoverable_text_error(error: Exception) -> None:
   <a class="next" href="0004-results-and-rendering.html">课程 04 · 结果协议与九种渲染 →</a>
 </nav>
 
-<p class="footer">MinerU 4.1.7 · 课程 03 · 参考：<a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.3.0 · 课程 03 · 参考：<a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

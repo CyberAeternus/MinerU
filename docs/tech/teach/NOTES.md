@@ -11,7 +11,7 @@
 ## Working environment
 
 - Windows 11, Git Bash.
-- Conda environment `mineru` (Python 3.12.16), MinerU 4.1.7 installed editable from this repository.
+- Conda environment `mineru` (Python 3.12.16), MinerU 4.3.0 installed editable from this repository.
 - GPU optional; CPU-first assumptions for lessons.
 - GitHub network is intermittent through a local proxy. Lessons must work fully offline (no CDN dependencies, no live fetches required).
 - Markdown documents (`MISSION.md`, `RESOURCES.md`, `NOTES.md`, learning records) are rendered to styled HTML with `python docs/tech/teach/build_md_html.py`; edit the `.md` source, then rerun the script.
@@ -29,3 +29,4 @@
 
 - 2026-11-07: Workspace created. Initial course starts with tracing a PDF and choosing a tier.
 - 2026-11-24: Expanded the course to 17 lessons. Added model runtime/VLM engine (13), batch pipeline and field extraction (14), small-image OCR extension (15), finetune evaluation and quantization (16), deployment and operations (17), plus `reference/study-plan.html` and `reference/faq.html`. Fixed error-schema and quiz defects found during the review. All quizzes remain unattempted; no new competency evidence yet.
+- 2026-12-05: Merged upstream 4.3.0 into the docs branch and refreshed the course. Updated version stamps to 4.3.0; documented ONNX auto 6 GB discrete-GPU threshold and the process runtime device snapshot, Router/WebUI managed-worker default `auto`, `/v1/health` `runtime.device`, `--task-timeout` with `task_timeout`/`worker_restarted`, `resource_limit`/`unsupported_source`, Flash TXT per-page layout fallback threshold, LLM partial title leveling, engine health (`engine_dead`/`engine_unavailable`), PDF `PdfLayout` AUTO/ORIGINAL/REFLOW semantics, and new CLI/env/config entries.

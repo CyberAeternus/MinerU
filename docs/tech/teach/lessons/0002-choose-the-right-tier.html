@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>课程 02：选对档位 — MinerU 4.1</title>
+<title>课程 02：选对档位 — MinerU 4.x</title>
 <link rel="stylesheet" href="../assets/styles.css">
 </head>
 <body>
@@ -105,6 +105,9 @@ return "llama-cpp"
     <tr><td>配置了 <code>model.vlm.server_url</code></td><td>远程 HTTP VLM（本地不再加载引擎）</td></tr>
   </tbody>
 </table>
+<div class="callout">
+  <strong>设备决策只做一次：</strong><code>model.onnx_device=auto</code> 下，确认独显的总显存四舍五入后至少 6 GB 才直接用 GPU；不足或无法读取直接 CPU（不下载校准模型、不再试集显）。自动 tier、llama.cpp 自动模式与默认小模型加载共享 <code>resolve_runtime_device()</code> 的进程快照；配置改写不影响当前进程，改默认设备要重启。
+</div>
 
 <h2 id="defaults">4. 默认选择规则</h2>
 <table>
@@ -113,7 +116,8 @@ return "llama-cpp"
     <tr><td>Python <code>parse()</code></td><td><code>standard</code>；不接受 <code>None/auto</code></td></tr>
     <tr><td><code>mineru-kit parse</code></td><td>PDF/图片 <code>standard</code>；原生格式 <code>flash</code></td></tr>
     <tr><td>Tasks / HTTP SDK</td><td><code>standard → basic → flash → advanced</code></td></tr>
-    <tr><td>Doclib 主动质量解析</td><td><code>standard → basic</code>；无可用档位报错</td></tr>
+    <tr><td>WebUI / Router 托管 worker</td><td>请求默认同上；worker 能力上限默认 <code>--tier auto</code>（按硬件推荐，可显式覆盖）</td></tr>
+    <tr><td>Doclib 主动质量解析</td><td><code>standard → basic</code>；无可用档位报错；<code>managed_tier</code> 默认 <code>standard</code></td></tr>
     <tr><td>Doclib 已缓存读取</td><td><code>advanced → standard → basic</code>；不新建解析</td></tr>
     <tr><td>Doclib parsing rule</td><td><code>standard → basic → flash</code></td></tr>
   </tbody>
@@ -176,7 +180,7 @@ return "llama-cpp"
 </ul>
 
 <div class="callout">
-  <strong>下一步：</strong>回到 <a href="0001-trace-a-pdf.html">课程 01</a> 复述调用链，然后进入 Doclib 的状态线（下一课）。有任何不确定，直接问教师（agent）。
+  <strong>下一步：</strong>回到 <a href="0001-trace-a-pdf.html">课程 01</a> 复述调用链，然后进入 PDF 流水线的窗口阶段与回退（下一课）。有任何不确定，直接问教师（agent）。
 </div>
 
 <nav class="lesson-nav">
@@ -185,7 +189,7 @@ return "llama-cpp"
   <a class="next" href="0003-pdf-pipeline-stages.html">课程 03 · PDF 流水线：窗口内的阶段与回退 →</a>
 </nav>
 
-<p class="footer">MinerU 4.1.7 · 课程 02 · 参考：<a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.3.0 · 课程 02 · 参考：<a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>
