@@ -1,14 +1,16 @@
 # Windows 开发环境准备：Miniconda + uv
 
-> 归档日期: 2026-11-07
-> 适用版本: MinerU 4.1.7 / Python 3.12 / Windows 11
+> 初稿日期: 2026-11-07
+> 刷新日期: 2026-12-05
+> 适用版本: MinerU 4.3.0（仓库）/ Python 3.12 / Windows 11
 > 定位: 工程环境记录。本文描述的 conda 环境用于**替代** `CLAUDE.md` 中的 `.venv`，源码仍为 editable 安装。
+> 教学版速查页: `docs/tech/teach/reference/env-setup.html`（内容与本文件同步，含课程导航）。
 
 ## 1. 目标与结论
 
 `CLAUDE.md` 规定的环境流程是 `uv venv .venv` + `uv pip install -e ".[dev,test]"`。本机改用 conda 承载解释器与依赖隔离，uv 仍负责依赖解析和安装，二者不冲突。
 
-最终产物:
+当前状态（2026-12-05 实测）:
 
 | 项 | 值 |
 | --- | --- |
@@ -18,10 +20,12 @@
 | 环境路径 | `C:\Users\Administrator\miniconda3\envs\mineru` |
 | Python | 3.12.16（conda-forge） |
 | uv | 0.13.6（`envs\mineru\Library\bin\uv.exe`） |
-| mineru | 4.1.7（editable，指向 `C:\pro\src\mineru`） |
+| mineru（已装） | 4.1.7（editable，指向 `C:\pro\src\mineru`） |
 | docvortex | 0.6.20 |
 
-Python 版本选择依据: `pyproject.toml` 要求 `>=3.11,<3.15`（4.0.12 时下限为 3.10），CI 覆盖 3.11–3.13，文档构建使用 3.12。选 3.12 兼容面最稳。
+⚠️ **editable 指向问题**: 环境最初在旧目录 `C:\pro\src\mineru` 上以 4.1.7 建 立，而当前开发/教学仓库是 `C:\pro\src\customMineru`（4.3.0）。环境尚未重新指向，需要按 §7 重装；在指向修正前，`import mineru`（仓库目录之外）得到的是 4.1.7，与课程的 4.3.0 现象不一致。
+
+Python 版本选择依据: `pyproject.toml` 要求 `>=3.11,<3.15`，CI 覆盖 3.11–3.13，文档构建使用 3.12。选 3.12 兼容面最稳。
 
 ## 2. 安装 Miniconda
 
@@ -77,20 +81,56 @@ PY="C:/Users/Administrator/miniconda3/envs/mineru/python.exe"
 ```bash
 ENV="$USERPROFILE/miniconda3/envs/mineru"
 
-"$ENV/python.exe" -c "import mineru, docvortex; from mineru.version import __version__; print(__version__)"
 "$ENV/Scripts/mineru.exe" --version
 "$ENV/Library/bin/uv.exe" pip check --python "$ENV/python.exe"
+
+# 确认 editable 指向的目录（离开仓库目录再看，cwd 会遮蔽 import）
+cd ~ && "$ENV/python.exe" -c \
+  "import mineru, docvortex; print(mineru.__file__, docvortex.__version__)"
 ```
 
-预期:
+预期（指向修正、同步到 4.3.0 之后）:
 
 ```
-MinerU version: 4.1.7
+MinerU version: 4.3.0
 Python version: 3.12.16
 All installed packages are compatible
+C:\pro\src\customMineru\mineru\__init__.py <docvortex 版本>
 ```
 
-## 7. 日常使用
+注意: 在仓库根目录里 `import mineru` 会命中 cwd 下的本地包，掩盖 editable 指向错误；验证安装位置务必先离开仓库目录。
+
+## 7. 环境切换仓库 / 版本同步
+
+editable 安装的目标目录记录在 `site-packages/*mineru*.dist-info/direct_url.json` 里，**换目录或升级都必须重装**，`uv pip install -U` 不会改指向。把环境从 `C:/pro/src/mineru` 切到 `C:/pro/src/customMineru`，或 `git pull` 后依赖约束变化时，在目标仓库根目录执行:
+
+```bash
+git pull --ff-only origin master
+
+"$USERPROFILE/miniconda3/envs/mineru/Library/bin/uv.exe" pip install \
+  --python "C:/Users/Administrator/miniconda3/envs/mineru/python.exe" \
+  --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
+  -e ".[dev,test]"
+```
+
+4.1.7 → 4.3.0 的主要依赖约束变化（重装时会自动解析到位）:
+
+| 包 | 4.1.7 | 4.3.0 |
+| --- | --- | --- |
+| docvortex | `>=0.6.13,<0.7`（装 0.6.20） | `>=0.7.2,<0.8` |
+| mineru-vl-utils | `>=2.0.8,<3` | `>=2.0.9,<3` |
+| onnx | `>=1.19,<2` | `>=1.20.1,<2` |
+| onnxruntime-directml（win-amd64） | `>=1.23,<2` | `>=1.24.4,<2` |
+
+历史实例（4.0.12 → 4.1.7）: `docvortex` 从 `>=0.5.16,<1` 收紧为 `>=0.6.13,<0.7`，新增 `onnx>=1.19,<2`，Windows amd64 改用 `onnxruntime-directml`，实际变更: `docvortex 0.6.4→0.6.20`、`mineru 4.0.12→4.1.7`、`mineru-vl-utils 2.0.7→2.0.8`、`+onnx 1.23.2`。
+
+可选后端（本地 pipeline 模型需要时）:
+
+```bash
+"$UV" pip install --python "$PY" --index-url https://pypi.tuna.tsinghua.edu.cn/simple -e ".[torch]"
+```
+
+## 8. 日常使用
 
 ```bash
 conda activate mineru
@@ -111,37 +151,6 @@ uv pip install -i https://pypi.tuna.tsinghua.edu.cn/simple <包名>
   conda config --set auto_activate_base false
   ```
 
-## 8. 代码更新后的环境同步
-
-`git pull` 之后若 `pyproject.toml` 的依赖约束变化，需要按新规格重新同步环境（editable 安装的 mineru 版本号也会随之更新）:
-
-```bash
-git pull --ff-only origin master
-
-"$USERPROFILE/miniconda3/envs/mineru/Library/bin/uv.exe" pip install \
-  --python "C:/Users/Administrator/miniconda3/envs/mineru/python.exe" \
-  --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
-  -e ".[dev,test]"
-```
-
-实例（4.0.12 → 4.1.7）: 该区间把 `docvortex` 约束从 `>=0.5.16,<1` 改为 `>=0.6.13,<0.7`，并新增 `onnx>=1.19,<2`、Windows amd64 改用 `onnxruntime-directml`。重新同步后实际变更:
-
-```
-- docvortex==0.6.4
-+ docvortex==0.6.20
-- mineru==4.0.12
-+ mineru==4.1.7
-- mineru-vl-utils==2.0.7
-+ mineru-vl-utils==2.0.8
-+ onnx==1.23.2
-```
-
-可选后端（本地 pipeline 模型需要时）:
-
-```bash
-"$UV" pip install --python "$PY" --index-url https://pypi.tuna.tsinghua.edu.cn/simple -e ".[torch]"
-```
-
 ## 9. 已知问题
 
 | 现象 | 原因 | 处理 |
@@ -150,5 +159,6 @@ git pull --ff-only origin master
 | `uv pip install` 长时间无输出 | PyPI 官方索引在本机超时 | 加 `--index-url https://pypi.tuna.tsinghua.edu.cn/simple` |
 | `Scripts/uv.exe` 不存在 | conda 包把 uv 放在 `Library/bin` | 使用 `envs/mineru/Library/bin/uv.exe` |
 | Git Bash 中 `conda: command not found` | `conda init` 不写 `.bashrc` | 手动追加 `shell.bash hook` 行 |
+| `import mineru` 版本与预期不符 | cwd 遮蔽，或 editable 指向旧目录 | 离开仓库目录后 `python -c "import mineru; print(mineru.__file__)"` 确认；指向错误时按 §7 重装 |
 | `mineru.__version__` 不存在 | 版本号定义在 `mineru.version` | 使用 `from mineru.version import __version__` |
 | conda 环境与 `.venv` 并存 | 两者独立 | 二者选一；本机使用 conda 环境 `mineru` |

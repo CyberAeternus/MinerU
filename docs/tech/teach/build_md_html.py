@@ -24,6 +24,7 @@ ROOT_NAV = """<nav class="topnav">
   <a href="index.html#lessons">课程</a>
   <a href="reference/study-plan.html">学习路线</a>
   <a href="reference/faq.html">常见问题</a>
+  <a href="reference/env-setup.html">环境准备</a>
   <a href="reference/architecture-map.html">架构地图</a>
   <a href="reference/tier-matrix.html">档位矩阵</a>
   <a href="reference/glossary.html">术语表</a>

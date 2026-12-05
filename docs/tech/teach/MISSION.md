@@ -1,7 +1,7 @@
 # Mission: Understand MinerU 4.x end-to-end to extend it
 
 ## Why
-You maintain a fork of MinerU (`biule/MinerU`) and need to change its parsing pipeline, tier policy, model backends, and services with confidence — not just run it. Architecture knowledge is the prerequisite for shipping a custom capability without breaking existing behavior.
+You maintain a fork of MinerU (`CyberAeternus/MinerU`) and need to change its parsing pipeline, tier policy, model backends, and services with confidence — not just run it. Architecture knowledge is the prerequisite for shipping a custom capability without breaking existing behavior.
 
 ## Success looks like
 - Trace any input file from CLI/SDK/API to `MiddleJson`, naming every decision point and module.

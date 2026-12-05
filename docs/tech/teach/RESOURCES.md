@@ -4,6 +4,10 @@
 
 ## Knowledge
 
+- [Internal reference: `docs/tech/teach/reference/env-setup.html`](reference/env-setup.html)
+  The workspace environment cheat sheet: conda + uv setup, editable repointing/version sync, Git Bash activation, troubleshooting table. Use for: all environment questions before starting lessons.
+- [Internal doc: `docs/tech/windows-env-conda-setup.md`](../../tech/windows-env-conda-setup.md)
+  The engineering environment record the cheat sheet is based on; full command history and sync examples. Use for: reproducing the environment from scratch.
 - [Internal doc: `docs/next/architecture.md`](../../next/architecture.md)
   The authoritative short description of current call relationships and ownership boundaries. Use for: DocVortex vs MinerU split, service responsibilities, local document-library chain.
 - [Internal doc: `docs/next/code-map.md`](../../next/code-map.md)

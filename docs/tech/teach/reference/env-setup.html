@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>参考：环境准备 — MinerU 4.x</title>
+<link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+<div class="page">
+
+<nav class="topnav">
+  <a href="../index.html">课程目录</a>
+  <a href="study-plan.html">学习路线</a>
+  <a href="architecture-map.html">架构地图</a>
+  <a href="tier-matrix.html">档位矩阵</a>
+  <a href="glossary.html">术语表</a>
+  <a href="commands.html">命令速查</a>
+  <a href="faq.html">常见问题</a>
+  <a href="env-setup.html">环境准备</a>
+</nav>
+
+<p class="eyebrow">Reference · Environment setup</p>
+<h1>环境准备（conda + uv）</h1>
+<p class="lede">Windows 11 上用 conda 承载解释器、用 uv 安装 editable 项目依赖的完整流程，以及版本同步和排障。本页记录的实操基于 <strong>2026-12-05</strong> 的真实环境；命令与版本会随上游变化，冲突时以 <code>pyproject.toml</code> 与 <code>CLAUDE.md</code> 为准。</p>
+
+<h2 id="status">1. 本机现状（先看这个）</h2>
+<table>
+  <thead><tr><th style="width:22%">项</th><th>值</th><th style="width:32%">说明</th></tr></thead>
+  <tbody>
+    <tr><td>conda</td><td>26.9.4（Miniconda3 py314_26.9.4-0）</td><td>winget 安装于 <code>C:\Users\Administrator\miniconda3</code></td></tr>
+    <tr><td>环境名</td><td><code>mineru</code></td><td><code>C:\Users\Administrator\miniconda3\envs\mineru</code></td></tr>
+    <tr><td>Python</td><td>3.12.16（conda-forge）</td><td>选 3.12 兼容面最稳，见 §2</td></tr>
+    <tr><td>uv</td><td>0.13.6</td><td>在 <code>envs\mineru\Library\bin\uv.exe</code>，不在 <code>Scripts\</code></td></tr>
+    <tr><td>mineru（已装）</td><td><strong>4.1.7 editable → <code>C:\pro\src\mineru</code></strong></td><td> editable 指向旧目录，<em>不是</em>本仓库；见 §5</td></tr>
+    <tr><td>docvortex</td><td>0.6.20</td><td>满足旧 4.1.7 约束 <code>≥0.6.13,&lt;0.7</code>；4.3.0 要求 <code>≥0.7.2,&lt;0.8</code>，待同步</td></tr>
+    <tr><td>本仓库版本</td><td>4.3.0（<code>C:\pro\src\customMineru</code>）</td><td>环境尚未重新指向与同步，见 §5</td></tr>
+  </tbody>
+</table>
+<div class="callout">
+  <strong>当前状态（2026-12-05）：</strong>conda 环境可用，但 editable 安装指向 <code>C:\pro\src\mineru</code>（4.1.7），而教学与开发用的仓库是 <code>C:\pro\src\customMineru</code>（4.3.0）。要让命令与课程内容一致，先执行 §5 的重新同步。
+</div>
+
+<h2 id="why">2. 设计决策</h2>
+<table>
+  <thead><tr><th style="width:30%">决策</th><th>理由</th></tr></thead>
+  <tbody>
+    <tr><td>conda 管 Python，uv 装依赖</td><td><code>CLAUDE.md</code> 规定 <code>uv venv .venv</code> + <code>uv pip install -e ".[dev,test]"</code>；本机用 conda 替代 <code>.venv</code> 承载解释器，uv 仍负责解析安装，二者不冲突。</td></tr>
+    <tr><td>Python 3.12</td><td><code>requires-python = "&gt;=3.11,&lt;3.15"</code>；CI 覆盖 3.11–3.13，文档构建用 3.12。</td></tr>
+    <tr><td>conda-forge 频道</td><td>绕开 Anaconda 默认源的 ToS（<code>CondaToSNonInteractiveError</code>），见 §7。</td></tr>
+    <tr><td>清华 PyPI 镜像</td><td>本机直连 PyPI 官方索引约 15 秒超时；仅命令级参数，不改全局配置。</td></tr>
+  </tbody>
+</table>
+
+<h2 id="install">3. 安装与建环境</h2>
+<pre><code># 1) Miniconda（winget，静默安装）
+winget install -e --id Anaconda.Miniconda3 --silent \
+  --accept-package-agreements --accept-source-agreements
+
+# 2) 建环境：必须 conda-forge + override-channels，否则触发 ToS 检查
+conda create -n mineru python=3.12 -c conda-forge --override-channels -y
+
+# 3) uv 装进环境内
+conda install -n mineru -c conda-forge --override-channels uv -y</code></pre>
+<p class="small">conda-forge 的 uv 装在 <code>envs\mineru\Library\bin\uv.exe</code>（不是 <code>Scripts\</code>）。后续 <code>conda install</code> 同样要带 <code>-c conda-forge --override-channels</code>。</p>
+
+<h2 id="deps">4. 安装项目依赖</h2>
+<pre><code>UV="$USERPROFILE/miniconda3/envs/mineru/Library/bin/uv.exe"
+PY="C:/Users/Administrator/miniconda3/envs/mineru/python.exe"
+
+"$UV" pip install --python "$PY" \
+  --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
+  -e ".[dev,test]"</code></pre>
+<ul>
+  <li><code>--python "$PY"</code> 显式指定解释器，无需先 <code>conda activate</code>。</li>
+  <li><code>-e</code> editable 安装，改源码即时生效；extras 按 <code>CLAUDE.md</code> 取 <code>dev,test</code>。</li>
+  <li><code>torch</code> 在 Windows 上是可选后端，不在这一步装（需要本地 pipeline 模型时再 <code>-e ".[torch]"</code>）。</li>
+</ul>
+
+<h2 id="repoint">5. 环境切换仓库 / 版本同步（待执行）</h2>
+<p>editable 安装锁定在 <code>direct_url.json</code> 里，指向别的目录时<strong>换目录或升级都要重装</strong>，不能用 <code>uv pip install -U</code> 升级 editable 本身。把环境从 <code>C:/pro/src/mineru</code> 切到本仓库：</p>
+<pre><code>cd /c/pro/src/customMineru
+
+"$USERPROFILE/miniconda3/envs/mineru/Library/bin/uv.exe" pip install \
+  --python "C:/Users/Administrator/miniconda3/envs/mineru/python.exe" \
+  --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
+  -e ".[dev,test]"</code></pre>
+<p>预期主要变更（4.1.7 → 4.3.0 的依赖约束差异）：</p>
+<table>
+  <thead><tr><th style="width:28%">包</th><th>4.1.7 约束（现装）</th><th>4.3.0 约束（目标）</th></tr></thead>
+  <tbody>
+    <tr><td>docvortex</td><td><code>≥0.6.13,&lt;0.7</code> → 装 0.6.20</td><td><code>≥0.7.2,&lt;0.8</code>（主版本线变更）</td></tr>
+    <tr><td>mineru-vl-utils</td><td><code>≥2.0.8,&lt;3</code> → 装 2.0.8</td><td><code>≥2.0.9,&lt;3</code></td></tr>
+    <tr><td>onnx</td><td><code>≥1.19,&lt;2</code></td><td><code>≥1.20.1,&lt;2</code></td></tr>
+    <tr><td>onnxruntime-directml（win-amd64）</td><td><code>≥1.23,&lt;2</code></td><td><code>≥1.24.4,&lt;2</code></td></tr>
+    <tr><td>torch extra</td><td colspan="2"><code>≥2.7.0,&lt;3</code> + torchvision，两版一致</td></tr>
+  </tbody>
+</table>
+<p>日常 <code>git pull</code> 后若 <code>pyproject.toml</code> 依赖约束变化，同样跑上面这条命令重新同步（editable 的版本号随源码更新，依赖按新约束重解析）。</p>
+
+<h2 id="verify">6. 验证</h2>
+<pre><code>ENV="$USERPROFILE/miniconda3/envs/mineru"
+
+# 版本与依赖一致性
+"$ENV/Scripts/mineru.exe" --version
+"$ENV/Library/bin/uv.exe" pip check --python "$ENV/python.exe"
+
+# 确认 editable 指向的目录（重要！cwd 会遮蔽 import）
+cd /c/Users/Administrator   # 离开仓库目录再看真实加载路径
+"$ENV/python.exe" -c "import mineru, docvortex; print(mineru.__file__, docvortex.__version__)"</code></pre>
+<p class="small">在仓库根目录里 <code>import mineru</code> 会命中 cwd 下的本地包而不是 editable 路径——验证安装位置时务必先离开仓库目录。</p>
+
+<h2 id="daily">7. 日常使用</h2>
+<pre><code>conda activate mineru
+
+mineru --version
+python -m pytest tests/unittest
+uv pip install -i https://pypi.tuna.tsinghua.edu.cn/simple &lt;包名&gt;</code></pre>
+<ul>
+  <li><strong>cmd / PowerShell</strong>：安装后 <code>conda init</code> 自动配置（cmd 注册表 AutoRun；PowerShell 写入 profile.ps1），新窗口直接 activate。</li>
+  <li><strong>Git Bash</strong>：<code>conda init</code> 不处理 Git Bash，需在 <code>~/.bashrc</code> 手动加一行：
+    <pre><code>eval "$("$HOME/miniconda3/Scripts/conda.exe" shell.bash hook)"</code></pre></li>
+  <li>关掉 base 自动激活：<code>conda config --set auto_activate_base false</code>。</li>
+</ul>
+
+<h2 id="trouble">8. 已知问题速查</h2>
+<table>
+  <thead><tr><th style="width:34%">现象</th><th style="width:30%">原因</th><th>处理</th></tr></thead>
+  <tbody>
+    <tr><td><code>CondaToSNonInteractiveError</code></td><td>默认频道未接受 Anaconda ToS</td><td>统一 <code>-c conda-forge --override-channels</code>；确需默认源时 <code>conda tos accept --override-channels --channel &lt;url&gt;</code>（商用先评估授权）</td></tr>
+    <tr><td><code>uv pip install</code> 卡住无输出</td><td>PyPI 官方索引在本机超时</td><td>加 <code>--index-url https://pypi.tuna.tsinghua.edu.cn/simple</code></td></tr>
+    <tr><td><code>Scripts/uv.exe</code> 不存在</td><td>conda 包把 uv 放在 <code>Library/bin</code></td><td>用 <code>envs/mineru/Library/bin/uv.exe</code></td></tr>
+    <tr><td>Git Bash <code>conda: command not found</code></td><td><code>conda init</code> 不写 <code>.bashrc</code></td><td>手动追加 <code>shell.bash hook</code> 行（§7）</td></tr>
+    <tr><td>import 的版本和预期不符</td><td>cwd 遮蔽，或 editable 指向旧目录</td><td>离开仓库目录后 <code>python -c "import mineru; print(mineru.__file__)"</code> 确认；指向错误时重跑 §5</td></tr>
+    <tr><td><code>mineru.__version__</code> 不存在</td><td>版本号定义在 <code>mineru.version</code></td><td>用 <code>from mineru.version import __version__</code></td></tr>
+    <tr><td>conda 环境与 <code>.venv</code> 并存</td><td>两者独立</td><td>二选一；本机用 conda 环境 <code>mineru</code></td></tr>
+  </tbody>
+</table>
+
+<h2 id="relate">9. 与课程的关系</h2>
+<ul>
+  <li>环境是所有课程的<strong>前置条件</strong>：先完成本页 §4–§6 再进入 <a href="study-plan.html">学习路线</a>。</li>
+  <li>课程 <a href="../lessons/0001-trace-a-pdf.html">01 追踪 PDF</a> 与 <a href="../lessons/0009-debugging.html">09 排障</a> 都假设命令在本仓库的 4.3.0 editable 环境下执行；版本不一致时现象会对不上。</li>
+  <li>日常命令速查见 <a href="commands.html">命令速查</a>；排障通用方法论见 <a href="faq.html">常见问题</a>。</li>
+</ul>
+<div class="callout">
+  <strong>遇到环境问题？</strong>贴出命令、完整输出和你已排除的假设，向教师（agent）提问；环境类证据（命令输出、<code>pip check</code> 结果）也可写入 <a href="../learning-records/index.html">learning-records/</a> 作为操作证据。
+</div>
+
+<p class="footer">MinerU 4.3.0 · 参考文档 · 实操快照 2026-12-05 · 冲突时以 <code>pyproject.toml</code> 与 <code>CLAUDE.md</code> 为准。</p>
+
+</div>
+</body>
+</html>
