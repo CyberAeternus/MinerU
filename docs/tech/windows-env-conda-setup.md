@@ -20,10 +20,10 @@
 | 环境路径 | `C:\Users\Administrator\miniconda3\envs\mineru` |
 | Python | 3.12.16（conda-forge） |
 | uv | 0.13.6（`envs\mineru\Library\bin\uv.exe`） |
-| mineru（已装） | 4.1.7（editable，指向 `C:\pro\src\mineru`） |
-| docvortex | 0.6.20 |
+| mineru（已装） | 4.3.0（editable，指向 `C:\pro\src\customMineru`） |
+| docvortex | 0.7.2 |
 
-⚠️ **editable 指向问题**: 环境最初在旧目录 `C:\pro\src\mineru` 上以 4.1.7 建 立，而当前开发/教学仓库是 `C:\pro\src\customMineru`（4.3.0）。环境尚未重新指向，需要按 §7 重装；在指向修正前，`import mineru`（仓库目录之外）得到的是 4.1.7，与课程的 4.3.0 现象不一致。
+✅ **已同步（2026-12-05）**: editable 已从旧目录 `C:\pro\src\mineru`（4.1.7）重新指向本仓库并升级到 4.3.0。实际变更: `docvortex 0.6.20→0.7.2`、`mineru-llama-cpp 0.2.0→0.2.3`、`mineru-vl-utils 2.0.8→2.0.9`，`pip check` 全部兼容。
 
 Python 版本选择依据: `pyproject.toml` 要求 `>=3.11,<3.15`，CI 覆盖 3.11–3.13，文档构建使用 3.12。选 3.12 兼容面最稳。
 
@@ -89,20 +89,20 @@ cd ~ && "$ENV/python.exe" -c \
   "import mineru, docvortex; print(mineru.__file__, docvortex.__version__)"
 ```
 
-预期（指向修正、同步到 4.3.0 之后）:
+预期:
 
 ```
 MinerU version: 4.3.0
 Python version: 3.12.16
 All installed packages are compatible
-C:\pro\src\customMineru\mineru\__init__.py <docvortex 版本>
+C:\pro\src\customMineru\mineru\__init__.py 0.7.2
 ```
 
 注意: 在仓库根目录里 `import mineru` 会命中 cwd 下的本地包，掩盖 editable 指向错误；验证安装位置务必先离开仓库目录。
 
 ## 7. 环境切换仓库 / 版本同步
 
-editable 安装的目标目录记录在 `site-packages/*mineru*.dist-info/direct_url.json` 里，**换目录或升级都必须重装**，`uv pip install -U` 不会改指向。把环境从 `C:/pro/src/mineru` 切到 `C:/pro/src/customMineru`，或 `git pull` 后依赖约束变化时，在目标仓库根目录执行:
+editable 安装的目标目录记录在 `site-packages/*mineru*.dist-info/direct_url.json` 里，**换目录或升级都必须重装**，`uv pip install -U` 不会改指向。换仓库目录或 `git pull` 后依赖约束变化时，在目标仓库根目录执行 §5 的同一条命令。
 
 ```bash
 git pull --ff-only origin master
@@ -113,7 +113,7 @@ git pull --ff-only origin master
   -e ".[dev,test]"
 ```
 
-4.1.7 → 4.3.0 的主要依赖约束变化（重装时会自动解析到位）:
+4.1.7 → 4.3.0 同步实例（2026-12-05 执行）: 依赖约束变化见上表，实际变更 `docvortex 0.6.20→0.7.2`、`mineru-llama-cpp 0.2.0→0.2.3`、`mineru-vl-utils 2.0.8→2.0.9`。
 
 | 包 | 4.1.7 | 4.3.0 |
 | --- | --- | --- |

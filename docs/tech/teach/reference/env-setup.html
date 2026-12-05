@@ -32,13 +32,14 @@
     <tr><td>环境名</td><td><code>mineru</code></td><td><code>C:\Users\Administrator\miniconda3\envs\mineru</code></td></tr>
     <tr><td>Python</td><td>3.12.16（conda-forge）</td><td>选 3.12 兼容面最稳，见 §2</td></tr>
     <tr><td>uv</td><td>0.13.6</td><td>在 <code>envs\mineru\Library\bin\uv.exe</code>，不在 <code>Scripts\</code></td></tr>
-    <tr><td>mineru（已装）</td><td><strong>4.1.7 editable → <code>C:\pro\src\mineru</code></strong></td><td> editable 指向旧目录，<em>不是</em>本仓库；见 §5</td></tr>
-    <tr><td>docvortex</td><td>0.6.20</td><td>满足旧 4.1.7 约束 <code>≥0.6.13,&lt;0.7</code>；4.3.0 要求 <code>≥0.7.2,&lt;0.8</code>，待同步</td></tr>
-    <tr><td>本仓库版本</td><td>4.3.0（<code>C:\pro\src\customMineru</code>）</td><td>环境尚未重新指向与同步，见 §5</td></tr>
+    <tr><td>mineru（已装）</td><td>4.3.0 editable → <code>C:\pro\src\customMineru</code></td><td>已重新指向本仓库，见 §5</td></tr>
+    <tr><td>docvortex</td><td>0.7.2</td><td>满足 4.3.0 约束 <code>≥0.7.2,&lt;0.8</code></td></tr>
+    <tr><td>mineru-vl-utils</td><td>2.0.9</td><td>满足 <code>≥2.0.9,&lt;3</code></td></tr>
+    <tr><td>本仓库版本</td><td>4.3.0（<code>C:\pro\src\customMineru</code>）</td><td>与环境一致 ✅</td></tr>
   </tbody>
 </table>
 <div class="callout">
-  <strong>当前状态（2026-12-05）：</strong>conda 环境可用，但 editable 安装指向 <code>C:\pro\src\mineru</code>（4.1.7），而教学与开发用的仓库是 <code>C:\pro\src\customMineru</code>（4.3.0）。要让命令与课程内容一致，先执行 §5 的重新同步。
+  <strong>当前状态（2026-12-05）：</strong>环境已从 <code>C:\pro\src\mineru</code>（4.1.7）重新指向本仓库并同步到 4.3.0，<code>pip check</code> 全部兼容。日常 <code>git pull</code> 后依赖约束变化时按 §5 重跑同步命令即可。
 </div>
 
 <h2 id="why">2. 设计决策</h2>
@@ -77,14 +78,12 @@ PY="C:/Users/Administrator/miniconda3/envs/mineru/python.exe"
   <li><code>torch</code> 在 Windows 上是可选后端，不在这一步装（需要本地 pipeline 模型时再 <code>-e ".[torch]"</code>）。</li>
 </ul>
 
-<h2 id="repoint">5. 环境切换仓库 / 版本同步（待执行）</h2>
-<p>editable 安装锁定在 <code>direct_url.json</code> 里，指向别的目录时<strong>换目录或升级都要重装</strong>，不能用 <code>uv pip install -U</code> 升级 editable 本身。把环境从 <code>C:/pro/src/mineru</code> 切到本仓库：</p>
-<pre><code>cd /c/pro/src/customMineru
-
-"$USERPROFILE/miniconda3/envs/mineru/Library/bin/uv.exe" pip install \
-  --python "C:/Users/Administrator/miniconda3/envs/mineru/python.exe" \
-  --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
-  -e ".[dev,test]"</code></pre>
+<h2 id="repoint">5. 环境切换仓库 / 版本同步</h2>
+<p>editable 安装锁定在 <code>direct_url.json</code> 里，指向别的目录时<strong>换目录或升级都要重装</strong>，不能用 <code>uv pip install -U</code> 升级 editable 本身。换仓库目录或依赖约束变化时，在目标仓库根目录执行 §4 的命令。最近一次同步实例（2026-12-05，4.1.7 → 4.3.0）实际变更:</p>
+<pre><code>- docvortex==0.6.20          + docvortex==0.7.2
+- mineru==4.1.7 (旧目录)     + mineru==4.3.0 (本仓库)
+- mineru-llama-cpp==0.2.0    + mineru-llama-cpp==0.2.3
+- mineru-vl-utils==2.0.8     + mineru-vl-utils==2.0.9</code></pre>
 <p>预期主要变更（4.1.7 → 4.3.0 的依赖约束差异）：</p>
 <table>
   <thead><tr><th style="width:28%">包</th><th>4.1.7 约束（现装）</th><th>4.3.0 约束（目标）</th></tr></thead>
