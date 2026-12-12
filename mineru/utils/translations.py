@@ -64,6 +64,7 @@ ZH_MESSAGES: dict[str, str] = {
     "Parse queued (tier={tier}). Waiting up to {wait}s...": "解析已排队(tier={tier})。最多等待 {wait} 秒…",
     "  Parse status: {status}": "  解析状态: {status}",
     "Parse failed.": "解析失败。",
+    "Source file changed while waiting for parsing.": "等待解析期间，源文件已发生变化。",
     "Parse did not finish within {seconds} seconds.": "解析未在 {seconds} 秒内完成。",
     "Re-run the same command to continue waiting.": "重新运行同一命令可继续等待。",
     "No content returned from parse.": "解析未返回内容。",
@@ -471,7 +472,7 @@ ZH_MESSAGES: dict[str, str] = {
         "Web UI 绑定端口;省略时从 7860 或 GRADIO_SERVER_PORT 自动选择"
     ),
     "Directory for Web UI artifacts": "Web UI 产物目录",
-    "Maximum pages per PDF conversion; omitted: unlimited": "PDF 单次转换的最大页数;省略时不限制",
+    "Maximum pages per PDF or paginated image conversion; omitted: unlimited": "PDF 或拆页图片单次转换的最大页数；省略时不限制",
     "Show local examples": "显示本地示例",
     "Expose the Gradio event API": "开放 Gradio 事件 API",
     "Managed API server tier ceiling: auto, flash, basic, standard, advanced; ignored with --api-url": (

@@ -657,6 +657,7 @@ def build_gradio_app(
         clear_button.add(
             [
                 input_file,
+                page_metadata,
                 page_range,
                 force_ocr,
                 html_output,
@@ -784,6 +785,9 @@ def build_gradio_app(
                     prepared = await conversion_service.sources.prepare(session, Path(file_path), source_id, revision)
                     if prepared.preview_pdf_path:
                         path = str(prepared.preview_pdf_path)
+                        receipt["replace_preview"] = (
+                            prepared.file_suffix in PDF_EXTENSIONS and prepared.parse_path != prepared.source_path
+                        )
                         receipt["pdf"] = {
                             "path": path,
                             "url": f"{_gradio_public_base_url(request)}/gradio_api/file={quote(path, safe='/')}",
@@ -967,6 +971,9 @@ def build_gradio_app(
         range_script = _resource_text("gradio_page_range.js").replace(
             "__MINERU_PAGE_RANGE_MODEL__", _resource_text("gradio_page_range_model.js")
         )
+        range_args = ", ".join(
+            json.dumps(arg) for arg in (tier_choices, sorted(FLASH_ONLY_PARSE_EXTENSIONS), sorted(IMAGE_EXTENSIONS), max_pages)
+        )
         # 共用一个 always_last 事件流，避免文件、元数据、清除与拖动的并行回调互相覆盖。
         gr.on(
             triggers=[
@@ -983,10 +990,7 @@ def build_gradio_app(
             fn=None,
             inputs=range_inputs,
             outputs=range_outputs,
-            js=(
-                f"(...args) => ({range_script})({json.dumps(tier_choices)}, "
-                f"{json.dumps(sorted(FLASH_ONLY_PARSE_EXTENSIONS))}, {json.dumps(max_pages)}, ...args)"
-            ),
+            js=f"(...args) => ({range_script})({range_args}, ...args)",
             trigger_mode="always_last",
             **private_event_kwargs,
         )
@@ -995,20 +999,41 @@ def build_gradio_app(
             fn=None,
             inputs=range_inputs,
             outputs=range_outputs,
-            js=(
-                f"(...args) => ({range_script})({json.dumps(tier_choices)}, "
-                f"{json.dumps(sorted(FLASH_ONLY_PARSE_EXTENSIONS))}, {json.dumps(max_pages)}, ...args, true)"
-            ),
+            js=f"(...args) => ({range_script})({range_args}, ...args, true)",
             **private_event_kwargs,
         )
 
-        def read_page_metadata(file_path: str | None) -> str:
-            """把页数元数据编码为 JSON 文本，保持前端状态输入契约稳定。"""
-            return json.dumps(document_io.pdf_page_metadata(file_path), ensure_ascii=False)
+        def read_page_metadata(file_path: str | None, request: object | None = None) -> str:
+            """用当前上传已准备的 PDF 读取页数，回执仍绑定原上传路径。"""
+            count_path = file_path
+            if request is not None and file_path:
+                # ready 文本只做身份核对；实际读取路径必须来自当前会话已就绪的租约。
+                count_path = None
+                session = getattr(request, "session_hash", "") or ""
+                current = conversion_service.sources.current.get(session)
+                if (
+                    current
+                    and current[1].original_path == Path(file_path).resolve()
+                    and _file_suffix(file_path) in PDF_EXTENSIONS | IMAGE_EXTENSIONS
+                ):
+                    task = current[1].task
+                    if task.done() and not task.cancelled():
+                        error = task.exception()
+                        if error is not None:
+                            return json.dumps({"path": file_path, "page_count": 0, "error": str(error)}, ensure_ascii=False)
+                        prepared = task.result()
+                        if prepared.output_page_count is not None:
+                            return json.dumps(
+                                {"path": file_path, "page_count": prepared.output_page_count, "error": ""}, ensure_ascii=False
+                            )
+                        count_path = str(prepared.parse_path)
+            metadata = document_io.pdf_page_metadata(count_path)
+            return json.dumps({**metadata, "path": file_path or ""}, ensure_ascii=False)
 
-        input_file.change(
+        read_page_metadata.__annotations__["request"] = gr.Request
+        source_ready.change(
             fn=read_page_metadata,
-            inputs=input_file,
+            inputs=source_ready,
             outputs=page_metadata,
             trigger_mode="always_last",
             show_progress="hidden",
