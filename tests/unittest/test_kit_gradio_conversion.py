@@ -361,15 +361,17 @@ def test_native_example_ready_does_not_wait_for_previous_preparation(tmp_path: P
     asyncio.run(scenario())
 
 
-def test_conversion_and_poll_are_full_non_generator_responses(tmp_path: Path) -> None:
+def test_conversion_and_poll_are_full_non_generator_responses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """通过 Gradio process_api 反复序列化，确认结果不会创建生成器差分缓存。"""
     from gradio import Request
     from gradio.data_classes import FileData
     from gradio.state_holder import SessionState
-    from gradio.utils import get_upload_folder
 
-    source = tmp_path / "中文 #1.pdf"
-    source.write_bytes(_pdf_bytes())
+    upload_dir = tmp_path / "uploads"
+    monkeypatch.setenv("GRADIO_TEMP_DIR", str(upload_dir))
+    upload_dir.mkdir()
+    uploaded = upload_dir / "中文 #1.pdf"
+    uploaded.write_bytes(_pdf_bytes())
     client = SimpleNamespace(parse_file=AsyncMock(return_value=ParseResult(middle_json=_middle_json(with_image=False))))
     app = _application(tmp_path, client)
     ui = next(fn for fn in app.fns.values() if fn.name == "convert_ui")
@@ -379,9 +381,6 @@ def test_conversion_and_poll_are_full_non_generator_responses(tmp_path: Path) ->
     assert all(not inspect.isasyncgenfunction(fn.fn) for fn in (ui, public, poll))
     assert poll.queue is False and len(public.inputs) == 4 and len(public.outputs) == 16
     # 模拟已上传的文件，保留 Gradio 实际输入预处理和输出序列化。
-    uploaded = Path(get_upload_folder()) / tmp_path.name / source.name
-    uploaded.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, uploaded)
     file_input = FileData(path=str(uploaded)).model_dump()
     request = Request(session_hash="serial", headers={"host": "localhost:7860"})
     session = SessionState(app)
@@ -478,3 +477,62 @@ def test_cancelled_sync_output_keeps_slot_until_thread_exits(tmp_path: Path, mon
             await asyncio.gather(*pending, return_exceptions=True)
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_public_image_range_uses_prepared_pdf(tmp_path: Path, legacy: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """公开转换入口对已知页数与旧宿主均校验派生 PDF，并传递相同范围给解析和保存。"""
+    from dataclasses import replace
+
+    from mineru.kit.gradio.sources import PreparedSource, prepare_source
+    from test_kit_gradio_document_io import _RecordingDocumentIO
+    from test_long_page_pagination_integration import _image
+
+    source = tmp_path / "long.png"
+    source.write_bytes(_image(5400))
+    monkeypatch.setenv("MINERU_LONG_PAGE_PAGINATION", "auto")
+    monkeypatch.delenv("MINERU_LONG_PAGE_MAX_HEIGHT_PX", raising=False)
+    host = _RecordingDocumentIO()
+    if legacy:
+
+        def legacy_prepare(path: Path, *, source_id: str, output_root: Path) -> PreparedSource:
+            """模拟能生成正确 PDF，但未回传页数的宿主。"""
+            return replace(prepare_source(path, source_id=source_id, output_root=output_root), output_page_count=None)
+
+        monkeypatch.setattr(host, "prepare_source", legacy_prepare)
+    client = SimpleNamespace(parse_file=AsyncMock(return_value=ParseResult(middle_json=_middle_json(with_image=False))))
+    app = gradio_app.build_gradio_app(
+        client,
+        V1ServerCapabilities("http://unused.test", ("flash",), ("zip",), ("file_id",)),
+        output_root=tmp_path,
+        enable_example=False,
+        max_pages=20,
+        document_io=host,
+    )
+    convert = _callback(app, "convert_handler")
+
+    async def scenario() -> None:
+        """先拒绝超限或语法错误的请求，再通过同一入口检查三个合法选区。"""
+        request = SimpleNamespace(session_hash="range-test")
+        for raw in ("all", "1-21"):
+            outputs = await convert(str(source), 0, raw, False, request)
+            assert "单次最多解析 20 页，当前选择了 21 页。" in outputs[0]
+            client.parse_file.assert_not_awaited()
+        outputs = await convert(str(source), 0, "bad range", False, request)
+        assert "page_range_invalid" in outputs[0] and "Invalid page range" in outputs[0]
+        assert "单次最多解析 20 页" not in outputs[0]
+        client.parse_file.assert_not_awaited()
+        for raw, expected in (("", "1-20"), ("2-21", "2-21"), ("21", "21")):
+            outputs = await convert(str(source), 0, raw, True, request)
+            state = outputs[6]["prepared_source"]
+            assert state["output_page_count"] == "21"
+            path = Path(state["parse_path"])
+            call = client.parse_file.await_args
+            assert call.args == (path,) and call.kwargs["page_range"] == expected and call.kwargs["ocr_mode"] == "auto"
+            assert host.calls[-1] == ("persist", source.resolve(), tmp_path, expected)
+            assert (("metadata", str(path)) in host.calls) == legacy
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        app.close()
