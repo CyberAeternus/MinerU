@@ -59,7 +59,7 @@
     <tr><td>02 选档</td><td>按硬件/依赖选档并解释默认与不降级</td><td>四个场景练习全对</td></tr>
     <tr><td>03 窗口阶段</td><td>按顺序复述阶段与启用矩阵</td><td>解释一次公式为空的回退路径</td></tr>
     <tr><td>04 结果与渲染</td><td>区分 ModelJson/MiddleJson/ParseResult；用对 save/render</td><td>写出一次结果包并指出缺素材会怎样</td></tr>
-    <tr><td>05 Doclib</td><td>解释按页缓存、复用、读取不解析</td><td>预测第二次 parse 的行为并验证</td></tr>
+    <tr><td>05 Doclib</td><td>解释按页缓存、复用、读取不解析；说明冻结分页计划与 stale_cache</td><td>预测第二次 parse 的行为并验证；推演一次 page_range 映射</td></tr>
     <tr><td>06 配置隐私</td><td>说清两阶段、优先级、上传许可</td><td>用环境变量启用远程 VLM；解释为何不上传</td></tr>
     <tr><td>07 HTTP/Router</td><td>走完 Tasks 生命周期；解释逐文件完成与 ID 不透明</td><td>用 curl 完成创建→上传→查询→下载</td></tr>
     <tr><td>08 安全扩展</td><td>对四类改动列出完整改动点与护栏</td><td>提交一份改动计划并过五查</td></tr>
@@ -69,7 +69,7 @@
     <tr><td>12 服务化</td><td>把非官方权重接回并端到端验证</td><td>standard 解析命中微调模型</td></tr>
     <tr><td>13 运行时</td><td>解释缓存键、引擎选择、远程无回退、生命周期</td><td>定位一次引擎/连接故障</td></tr>
     <tr><td>14 批量流水线</td><td>按类型选档、批量解析、抽取字段、失败隔离</td><td>summary.csv + 字段命中率</td></tr>
-    <tr><td>15 小图 OCR</td><td>区分 Layout 漏检与识别错；安全直调并封装 API</td><td>210×18 对照实验 + 端点测试</td></tr>
+    <tr><td>15 小图 OCR</td><td>区分 Layout 漏检与识别错；安全直调并封装 API；长图走分页而非 OCR 旁路</td><td>210×18 对照实验 + 端点测试</td></tr>
     <tr><td>16 微调验收</td><td>固定协议、分项指标、配对区间、量化验收</td><td>一页纸验收报告 + 回滚方案</td></tr>
     <tr><td>17 部署运维</td><td>进程拓扑、启动顺序、鉴权、容量、升级回滚</td><td>值班卡片 + 一次故障演练</td></tr>
   </tbody>
@@ -118,7 +118,7 @@
   </tbody>
 </table>
 
-<p class="footer">MinerU 4.3.0 · 参考文档 · 路线可按目标裁剪，但 01–04 与 08–09 是扩展 fork 的共同地基。</p>
+<p class="footer">MinerU 4.4.4 · 参考文档 · 路线可按目标裁剪，但 01–04 与 08–09 是扩展 fork 的共同地基。</p>
 
 </div>
 </body>

@@ -21,7 +21,7 @@
 
 <p class="eyebrow">Reference · Architecture</p>
 <h1>架构地图</h1>
-<p class="lede">MinerU 4.3.0 的分层、调用链与模块职责。用于在改动前快速定位“应该改哪里”。</p>
+<p class="lede">MinerU 4.4.4 的分层、调用链与模块职责。用于在改动前快速定位“应该改哪里”。</p>
 
 <h2 id="layers">1. 分层</h2>
 
@@ -88,6 +88,7 @@
   <thead><tr><th>路径</th><th>职责</th><th>改动入口</th></tr></thead>
   <tbody>
     <tr><td><code>mineru/parser/</code></td><td>输入准备、tier→effort、页范围、本地/远程解析门面</td><td>新增输入类型前置逻辑、SDK 参数</td></tr>
+    <tr><td><code>mineru/parser/pagination.py</code>（4.4）</td><td>长页 PDF/长图分页：<code>PreparedPaginatedPdf</code>、冻结 <code>PaginationPlan</code>（源指纹、页映射、translate/validate）</td><td>分页策略、页号映射、附件校验</td></tr>
     <tr><td><code>mineru/backend/analyze.py</code></td><td>统一分析门面、按后缀路由、构造 ModelJson</td><td>新增格式路由、元数据</td></tr>
     <tr><td><code>mineru/backend/analysis/pdf/</code></td><td>PDF 生命周期、窗口编排、layout/OCR/MFR/表格/VLM</td><td>解析质量、阶段顺序</td></tr>
     <tr><td><code>mineru/backend/analysis/</code></td><td>Office/ODF/EPUB/OFD/HTML/MHTML/CSV 原生分析</td><td>原生格式接入</td></tr>
@@ -127,7 +128,7 @@
   <li><a href="../../../../AGENTS.md">AGENTS.md</a> — DocVortex 边界与工程约束</li>
 </ul>
 
-<p class="footer">MinerU 4.3.0 · 参考文档 · 有任何不清楚的地方，直接向你的教师（agent）提问。</p>
+<p class="footer">MinerU 4.4.4 · 参考文档 · 有任何不清楚的地方，直接向你的教师（agent）提问。</p>
 
 </div>
 </body>

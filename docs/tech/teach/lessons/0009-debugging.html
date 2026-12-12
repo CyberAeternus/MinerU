@@ -42,6 +42,7 @@
     <tr><td><code>parse_server_dependency_missing</code></td><td>invalid_request_error / 400</td><td>档位依赖未安装</td><td><code>mineru[torch]</code> / <code>mineru[full]</code></td></tr>
     <tr><td><code>parse_server_model_not_ready</code></td><td>invalid_request_error / 400</td><td>模型未就绪</td><td><code>mineru-kit models download --tier standard</code></td></tr>
     <tr><td><code>not_cached</code> / <code>tier_not_cached</code></td><td>invalid_request_error / 404</td><td>读取无缓存且不新建解析</td><td>先 <code>parse</code></td></tr>
+    <tr><td><code>stale_cache</code></td><td>invalid_request_error / 404</td><td>（4.4）缓存与源不再匹配：等待期间源文件变化、分页计划/截图附件失效、缓存协议过期</td><td>重新 <code>parse</code>；若发生在重试选页，确认回传了 <code>page_range</code> + <code>coordinate_page_count</code></td></tr>
     <tr><td><code>parse_failed</code></td><td>engine_error / 503</td><td>解析内部异常</td><td>看日志的阶段计时与告警</td></tr>
     <tr><td><code>engine_dead</code> / <code>engine_unavailable</code></td><td>engine_error / 503</td><td>已加载引擎确认死亡 / 暂时不可用</td><td>前者释放旧实例并由宿主重建；后者等探测恢复</td></tr>
   </tbody>
@@ -77,6 +78,8 @@
   <li>全局级别 <code>log.level</code>/<code>MINERU_LOG_LEVEL</code> 管 Loguru 默认 sink。</li>
   <li>诊断配置：<code>mineru config show --json</code>；<code>server status --json</code>（含 managed_tier）。</li>
   <li>环境快照：<code>mineru-kit hardware info</code>（只读，不发错）。</li>
+  <li>（4.4）PDF unicode map 可恢复错误不再淹没日志：<code>pypdf</code> xref 与 <code>fontTools</code> 的可恢复告警已降噪；真正的 unicode map 错误会把对应文本段<strong>路由到后置 OCR</strong>（<code>flash_unicode_repair.py</code>），看到该页文本由 OCR 补出属于预期行为，不是回退失败。</li>
+  <li>（4.4）分页相关日志：长页拆分会记录结构与回退原因；计划附件身份不一致时读取路径报 <code>stale_cache</code>，先看 <code>doclib.log</code> 中分页计划摘要是否变化。</li>
 </ul>
 
 <h2 id="quiz">4. 检索练习</h2>
@@ -142,7 +145,7 @@
   <a class="next" href="0010-finetune-overview.html">课程 10 · 微调总览：VLM 在哪里、能改什么 →</a>
 </nav>
 
-<p class="footer">MinerU 4.3.0 · 课程 09 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.4.4 · 课程 09 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

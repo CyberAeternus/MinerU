@@ -21,7 +21,7 @@
 
 <p class="eyebrow">Reference · Commands</p>
 <h1>命令速查</h1>
-<p class="lede">安装、解析、文档库、服务、配置与诊断的常用命令。所有示例基于 MinerU 4.3.0。</p>
+<p class="lede">安装、解析、文档库、服务、配置与诊断的常用命令。所有示例基于 MinerU 4.4.4。</p>
 
 <h2 id="install">1. 安装与版本</h2>
 <pre><code># 基础：ONNX + llama.cpp，CPU 可运行
@@ -35,6 +35,7 @@ pip install -U "mineru[full]>=4.0,<5"
 
 mineru --version
 mineru-kit --version</code></pre>
+<p class="small">（4.4）<code>mineru[full]</code> 在 Linux 上要求 <code>vllm&gt;=0.29.0,&lt;0.31.0</code>（官方 Docker 基础镜像 v0.30.0）；Windows 仍走 LMDeploy。</p>
 
 <h2 id="stateless">2. 无状态解析（mineru-kit）</h2>
 <pre><code># 单文件 → Markdown（默认全部页）
@@ -72,6 +73,8 @@ mineru parse report.pdf --pages all
 mineru parse report.pdf --pages 1-5,8
 mineru parse report.pdf --tier basic
 
+# （4.4）长页分页后的选页重试：回传上次回执的 page_range + coordinate_page_count
+mineru parse report.pdf --pages 3-6 --json   # 回执含 coordinate_page_count；等待期间被拆分时用它重试
 # 按 locator 读取
 mineru read "doc:ab12cd3/tier:standard/page:11"
 mineru read "doc:ab12cd3/tier:standard/page:4/block:7" --context 2
@@ -134,6 +137,7 @@ mineru-kit webui --worker-tier auto --task-timeout 600 --local-gpus none
 # Doclib 服务
 mineru server start
 mineru server status --json</code></pre>
+<p class="small">（4.4）<code>--max-pages</code> 同时作用于 PDF 与<strong>拆成多页的图片</strong>；单页图片及其他格式不受限制。长图拆分后 WebUI 显示页码双滑块，所有档位（含 Flash）一致；省略页范围时默认解析全部页，设了上限则默认前 <code>min(page_count, max_pages)</code> 页，显式超限返回 <code>page_range_invalid</code>。</p>
 
 <h2 id="http">5. HTTP Tasks</h2>
 <pre><code># 创建任务（JSON 清单）
@@ -156,6 +160,7 @@ curl -X POST http://127.0.0.1:8000/v1/tasks/$TASK_ID/cancel \
 # 能力发现
 curl http://127.0.0.1:8000/v1/health
 curl http://127.0.0.1:8000/v1/tiers</code></pre>
+<p class="small">（4.4）任务载荷不再发送空的 <code>page_range</code> 字段（避免自托管服务端误解析）；SDK 重试选页使用 <code>page_range</code> + <code>coordinate_page_count</code>，不要把 <code>coordinate_page_count</code> 手工加成 HTTP 字段。</p>
 
 <h2 id="sdk">6. Python SDK</h2>
 <pre><code>from mineru.parser import MinerUParser, parse
@@ -222,7 +227,7 @@ mineru config exclude-rules add "*/node_modules/*"
     <tr><td><code>MINERU_MODEL_VLM_API_KEY</code></td><td>远程 VLM Key</td></tr>
     <tr><td><code>MINERU_MODEL_ONNX_DEVICE</code></td><td>ONNX 小模型设备偏好：<code>auto</code> / <code>cpu</code> / <code>gpu</code>；进程内决策固定</td></tr>
     <tr><td><code>MINERU_FLASH_LAYOUT_CONFIDENCE_THRESHOLD</code></td><td>Flash TXT 逐页版面回落阈值，默认 <code>0.90</code></td></tr>
-    <tr><td><code>MINERU_UPDATE_CHECK_ENABLED</code></td><td>CLI 更新检查：<code>auto</code> / <code>true</code> / <code>false</code></td>
+    <tr><td><code>MINERU_UPDATE_CHECK_ENABLED</code></td><td>CLI 更新检查：<code>auto</code> / <code>true</code> / <code>false</code></td></tr>
     <tr><td><code>MINERU_LOG_LEVEL</code></td><td>全局日志级别</td></tr>
     <tr><td><code>MINERU_PROCESSING_WINDOW_SIZE</code></td><td>PDF 处理窗口大小，默认 64</td></tr>
   </tbody>
@@ -250,7 +255,7 @@ mineru-kit models verify
   <li><a href="../../../next/api/README.md">docs/next/api/README.md</a> — V1 API 端点</li>
 </ul>
 
-<p class="footer">MinerU 4.3.0 · 参考文档 · 命令行为以当前源码为准，有疑问随时向教师（agent）提问。</p>
+<p class="footer">MinerU 4.4.4 · 参考文档 · 命令行为以当前源码为准，有疑问随时向教师（agent）提问。</p>
 
 </div>
 </body>

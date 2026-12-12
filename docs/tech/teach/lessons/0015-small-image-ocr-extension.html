@@ -247,6 +247,9 @@ curl -X POST http://127.0.0.1:8010/v1/image-ocr \
   <li><strong>需要 locator/缓存</strong>：应该用 Doclib，而不是自己维护一套文件索引。</li>
   <li><strong>输入是扫描页</strong>：优先用 <code>standard</code> 或 <code>basic</code> 的整页流水线，旁路只处理“页面级模型确实看不见”的极小输入。</li>
 </ul>
+<div class="callout">
+  <strong>（4.4）长图与分页的边界：</strong>与「小图 Layout 看不见」相反的另一端是<strong>超长图片</strong>。4.4 起长图会按高度切点拆成多页 PDF 再解析（<code>parser/pagination.py</code>，见 <a href="0005-doclib-state-line.html#pagination">课程 05 §5</a>）：WebUI 会为拆分后的图片显示页码滑块，<code>--max-pages</code> 对拆页图片同样生效。判断顺序应是：小图先查 Layout 漏检（本课旁路）；长图优先用主流水线的分页能力，而不是把整张长图塞给 OCR 原子模型——那会丢失页级结构与 locator 语义。
+</div>
 
 <h2 id="quiz">8. 检索练习</h2>
 
@@ -323,7 +326,7 @@ curl -X POST http://127.0.0.1:8010/v1/image-ocr \
   <a class="next" href="0016-finetune-evaluation-and-quantization.html">课程 16 · 微调验收：A/B 评测与量化部署 →</a>
 </nav>
 
-<p class="footer">MinerU 4.3.0 · 课程 15 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
+<p class="footer">MinerU 4.4.4 · 课程 15 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

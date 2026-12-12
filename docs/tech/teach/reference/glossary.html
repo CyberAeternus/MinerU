@@ -69,6 +69,10 @@
     <tr id="task-timeout"><td><strong>task timeout</strong></td><td><code>--task-timeout</code> 控制的单文件执行期限，默认 3600 秒；从取得执行名额开始计，超时返回 <code>task_timeout</code>。</td><td><code>parser/execution_limits.py</code></td></tr>
     <tr id="resource-limit"><td><strong>resource_limit</strong></td><td>解压或结构展开超过安全预算的请求错误；缩减输入后重试，批量中保留逐文件错误码。</td><td><code>mineru/errors.py</code></td></tr>
     <tr id="engine-health"><td><strong>engine_dead / engine_unavailable</strong></td><td>引擎健康探测的两种 503：前者锁存为永久失效，后者为可恢复的暂时不可用；都不自动重建或降档。</td><td><code>parser/api_server.py</code></td></tr>
+    <tr id="pagination-plan"><td><strong>分页计划 / PaginationPlan（4.4）</strong></td><td>长页 PDF 或长图拆分后，把派生页号映射回源页号的<strong>冻结</strong>数据结构：源指纹、源/派生页数、一基映射、scope（selection/document）；<code>translate()</code> 换算页范围，<code>validate_pdf()</code> 校验附件。</td><td><code>parser/pagination.py</code></td></tr>
+    <tr id="prepared-paginated-pdf"><td><strong>PreparedPaginatedPdf（4.4）</strong></td><td>输入准备产物：独立 PDF 字节 + 可选冻结计划（<code>plan_json</code>/<code>plan_sha256</code>）+ 源/输出页数；由 <code>prepare_pdf_for_mineru</code> / <code>prepare_image_for_mineru</code> 生成。</td><td><code>parser/pagination.py</code></td></tr>
+    <tr id="coordinate-page-count"><td><strong>coordinate_page_count（4.4）</strong></td><td>SDK <code>ParseRequest</code>/<code>ParseResponse</code> 字段：重试同一 PDF 选页时与 <code>page_range</code> 一起回传，让 Doclib 按冻结计划选取拆分后的全部切片；无法恢复映射时报 <code>stale_cache</code>。</td><td><code>sdk/parser.md</code> · <code>doclib</code></td></tr>
+    <tr id="stale-cache"><td><strong>stale_cache（4.4）</strong></td><td>缓存与源不再匹配的 404：等待期间源文件变化、分页计划/截图附件失效、缓存协议过期；动作是重新 parse，而不是重试读取。</td><td><code>doclib/core/parse_artifacts.py</code></td></tr>
   </tbody>
 </table>
 
@@ -76,7 +80,7 @@
   <strong>3.x 术语避坑：</strong>旧 3.x 资料里的 <code>pipeline</code> / <code>vlm-engine</code> / <code>hybrid-engine</code> 是 3.x 的后端名称，不是 4.x 的产品概念。4.x 用 <strong>tier</strong>（flash/basic/standard/advanced）表达质量，用 <strong>small backend</strong>（ONNX/Torch）与 <strong>VLM engine</strong>（llama.cpp/vLLM/LMDeploy/MLX）表达实现。看到旧文章时先做这个映射，不要把旧名当参数传。
 </div>
 
-<p class="footer">MinerU 4.3.0 · 参考文档 · 术语以本表为准；发现冲突请向教师（agent）反馈。</p>
+<p class="footer">MinerU 4.4.4 · 参考文档 · 术语以本表为准；发现冲突请向教师（agent）反馈。</p>
 
 </div>
 </body>

@@ -36,6 +36,8 @@
     <tr><td><code>mineru read</code> 会触发解析吗？</td><td>不会；只读已有缓存。没有缓存返回 <code>not_cached</code> / <code>tier_not_cached</code>。</td><td><a href="../lessons/0005-doclib-state-line.html">05</a></td></tr>
     <tr><td>图片会单独走一条流水线吗？</td><td>不会；输入准备阶段先转 PDF，之后与普通 PDF 同一条路径。</td><td><a href="../lessons/0001-trace-a-pdf.html">01</a></td></tr>
     <tr><td>为什么页数对不上？</td><td>坏页会以空块占位保留页序；也可能是页范围重写。检查 PageInfo 与日志。</td><td><a href="../lessons/0009-debugging.html">09</a></td></tr>
+    <tr><td>（4.4）长页/长图为什么输出页变多了？</td><td>超长页或长图会在解析前按高度拆成多页；派生页通过冻结分页计划映射回源页，locator 与缓存语义不变。WebUI 对拆页图片显示页码滑块，<code>--max-pages</code> 同样生效。</td><td><a href="../lessons/0005-doclib-state-line.html">05</a> / <a href="../lessons/0015-small-image-ocr-extension.html">15</a></td></tr>
+    <tr><td>（4.4）读取报 <code>stale_cache</code> 怎么办？</td><td>缓存与源不再匹配（等待期间源变化、分页计划/截图附件失效、缓存协议过期）。重新 <code>parse</code>；重试选页时回传上次回执的 <code>page_range</code> 与 <code>coordinate_page_count</code>。</td><td><a href="../lessons/0009-debugging.html">09</a></td></tr>
     <tr><td>公式为空 / 表格乱？</td><td>公式先看 <code>pdf.inline_vlm</code> 切片告警与回退；表格先确认 txt/ocr 模式与原生表格优先，扫描件应走 OCR 档位。</td><td><a href="../lessons/0003-pdf-pipeline-stages.html">03</a></td></tr>
   </tbody>
 </table>
@@ -103,7 +105,7 @@
   <strong>提问模板：</strong>“我在 <code>文件:行</code> 看到 <code>行为</code>，预期是 <code>X</code>，实际是 <code>Y</code>；已排除 <code>Z</code>。” 贴命令、输出、错误码；不要只说“解析不对”。教师（agent）会据此定位到课程或源码。
 </div>
 
-<p class="footer">MinerU 4.3.0 · 参考文档 · 冲突时以源码与 <a href="../../../next/README.md">docs/next</a> 为准。</p>
+<p class="footer">MinerU 4.4.4 · 参考文档 · 冲突时以源码与 <a href="../../../next/README.md">docs/next</a> 为准。</p>
 
 </div>
 </body>

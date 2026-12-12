@@ -226,6 +226,8 @@ with runtime_document_scope():
     <tr><td>远程超时 / 不可达</td><td>网络、上游日志、<code>http_timeout</code></td><td>没有本地回退；修复上游或改回本地</td></tr>
     <tr><td><code>engine_dead</code> / <code>engine_unavailable</code> / 503</td><td>引擎是否确认死亡或被探测为暂时不可用</td><td>死亡需释放旧实例由宿主重建；暂时不可用等探测恢复，不自动降档</td></tr>
     <tr><td>并发上不去</td><td><code>max_concurrency</code> 与上游 batch</td><td>两者独立；按显存与输出长度调</td></tr>
+    <tr><td>（4.4）版面框在小页/长图上位置偏移</td><td>Torch 与 ONNX 的缩放路径是否一致</td><td>4.4 已统一为 Pillow Lanczos；升级后复测，仍有偏移则查输入尺寸</td></tr>
+    <tr><td>（4.4）离线环境启动时尝试访问 Hugging Face hub</td><td>PP-DocLayoutV2 的 hub kernels 加载</td><td>4.4 已默认关闭 transformers hub kernels；确认插件版本与缓存完整</td></tr>
   </tbody>
 </table>
 <pre><code>mineru-kit models show                 # 有效后端、VLM 引擎、仓库状态
@@ -307,7 +309,7 @@ MINERU_LOG_LEVEL=debug mineru-kit parse sample.pdf -o out.md --tier standard</co
   <a class="next" href="0014-batch-pipeline-and-field-extraction.html">课程 14 · 批量流水线与字段提取 →</a>
 </nav>
 
-<p class="footer">MinerU 4.3.0 · 课程 13 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
+<p class="footer">MinerU 4.4.4 · 课程 13 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

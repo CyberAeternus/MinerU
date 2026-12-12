@@ -23,7 +23,7 @@
 
 <p class="eyebrow">Reference · Environment setup</p>
 <h1>环境准备（conda + uv）</h1>
-<p class="lede">Windows 11 上用 conda 承载解释器、用 uv 安装 editable 项目依赖的完整流程，以及版本同步和排障。本页记录的实操基于 <strong>2026-12-05</strong> 的真实环境；命令与版本会随上游变化，冲突时以 <code>pyproject.toml</code> 与 <code>CLAUDE.md</code> 为准。</p>
+<p class="lede">Windows 11 上用 conda 承载解释器、用 uv 安装 editable 项目依赖的完整流程，以及版本同步和排障。本页记录的实操基于 <strong>2026-12-12</strong> 的真实环境（MinerU 4.4.4）；命令与版本会随上游变化，冲突时以 <code>pyproject.toml</code> 与 <code>CLAUDE.md</code> 为准。</p>
 
 <h2 id="status">1. 本机现状（先看这个）</h2>
 <table>
@@ -33,15 +33,14 @@
     <tr><td>环境名</td><td><code>mineru</code></td><td><code>C:\Users\Administrator\miniconda3\envs\mineru</code></td></tr>
     <tr><td>Python</td><td>3.12.16（conda-forge）</td><td>选 3.12 兼容面最稳，见 §2</td></tr>
     <tr><td>uv</td><td>0.13.6</td><td>在 <code>envs\mineru\Library\bin\uv.exe</code>，不在 <code>Scripts\</code></td></tr>
-    <tr><td>mineru（已装）</td><td>4.3.0 editable → <code>C:\pro\src\customMineru</code></td><td>已重新指向本仓库，见 §5</td></tr>
-    <tr><td>docvortex</td><td>0.7.2</td><td>满足 4.3.0 约束 <code>≥0.7.2,&lt;0.8</code></td></tr>
+    <tr><td>mineru（已装）</td><td>4.4.4 editable → <code>C:\pro\src\customMineru</code></td><td>随 master 更新，见 §5</td></tr>
+    <tr><td>docvortex</td><td>0.8.7</td><td>满足 4.4.4 约束 <code>≥0.8.7,&lt;0.9</code></td></tr>
     <tr><td>mineru-vl-utils</td><td>2.0.9</td><td>满足 <code>≥2.0.9,&lt;3</code></td></tr>
-    <tr><td>本仓库版本</td><td>4.3.0（<code>C:\pro\src\customMineru</code>）</td><td>与环境一致 ✅</td></tr>
+    <tr><td>本仓库版本</td><td>4.4.4（<code>C:\pro\src\customMineru</code>）</td><td>与环境一致 ✅</td></tr>
   </tbody>
 </table>
 <div class="callout">
-  <strong>当前状态（2026-12-05）：</strong>环境已从 <code>C:\pro\src\mineru</code>（4.1.7）重新指向本仓库并同步到 4.3.0，<code>pip check</code> 全部兼容。日常 <code>git pull</code> 后依赖约束变化时按 §5 重跑同步命令即可。
-</div>
+  <strong>当前状态（2026-12-12）：</strong>editable 指向本仓库，源码与依赖已同步到 master 的 4.4.4：<code>docvortex 0.7.2→0.8.7</code>、<code>mineru 4.3.0→4.4.4</code>、新增 <code>pytest-xdist</code>/<code>execnet</code>，<code>pip check</code> 全部兼容。日常 <code>git pull</code> 后依赖约束变化时按 §5 重跑同步命令即可。</div>
 
 <h2 id="why">2. 设计决策</h2>
 <table>
@@ -80,19 +79,27 @@ PY="C:/Users/Administrator/miniconda3/envs/mineru/python.exe"
 </ul>
 
 <h2 id="repoint">5. 环境切换仓库 / 版本同步</h2>
-<p>editable 安装锁定在 <code>direct_url.json</code> 里，指向别的目录时<strong>换目录或升级都要重装</strong>，不能用 <code>uv pip install -U</code> 升级 editable 本身。换仓库目录或依赖约束变化时，在目标仓库根目录执行 §4 的命令。最近一次同步实例（2026-12-05，4.1.7 → 4.3.0）实际变更:</p>
-<pre><code>- docvortex==0.6.20          + docvortex==0.7.2
+<p>editable 安装锁定在 <code>direct_url.json</code> 里，指向别的目录时<strong>换目录或升级都要重装</strong>，不能用 <code>uv pip install -U</code> 升级 editable 本身。换仓库目录或依赖约束变化时，在目标仓库根目录执行 §4 的命令。两次同步实例:</p>
+<pre><code># 2026-12-05（4.1.7 → 4.3.0，同时把 editable 从旧目录切到本仓库）
+- docvortex==0.6.20          + docvortex==0.7.2
 - mineru==4.1.7 (旧目录)     + mineru==4.3.0 (本仓库)
 - mineru-llama-cpp==0.2.0    + mineru-llama-cpp==0.2.3
-- mineru-vl-utils==2.0.8     + mineru-vl-utils==2.0.9</code></pre>
-<p>依赖约束差异（4.1.7 → 4.3.0，供下次同步参照）：</p>
+- mineru-vl-utils==2.0.8     + mineru-vl-utils==2.0.9
+
+# 2026-12-12（4.3.0 → 4.4.4，master 合并后）
+- docvortex==0.7.2           + docvortex==0.8.7
+- mineru==4.3.0              + mineru==4.4.4
+                             + pytest-xdist==3.9.0
+                             + execnet==2.1.2</code></pre>
+<p>依赖约束差异（4.3.0 → 4.4.4，供下次同步参照）：</p>
 <table>
-  <thead><tr><th style="width:28%">包</th><th>4.1.7 约束（同步前）</th><th>4.3.0 约束（目标）</th></tr></thead>
+  <thead><tr><th style="width:28%">包</th><th>4.3.0 约束（同步前）</th><th>4.4.4 约束（目标）</th></tr></thead>
   <tbody>
-    <tr><td>docvortex</td><td><code>≥0.6.13,&lt;0.7</code> → 装 0.6.20</td><td><code>≥0.7.2,&lt;0.8</code>（主版本线变更）</td></tr>
-    <tr><td>mineru-vl-utils</td><td><code>≥2.0.8,&lt;3</code> → 装 2.0.8</td><td><code>≥2.0.9,&lt;3</code></td></tr>
-    <tr><td>onnx</td><td><code>≥1.19,&lt;2</code></td><td><code>≥1.20.1,&lt;2</code></td></tr>
-    <tr><td>onnxruntime-directml（win-amd64）</td><td><code>≥1.23,&lt;2</code></td><td><code>≥1.24.4,&lt;2</code></td></tr>
+    <tr><td>docvortex</td><td><code>≥0.7.2,&lt;0.8</code></td><td><code>≥0.8.7,&lt;0.9</code>（分页模块所在版本线）</td></tr>
+    <tr><td>mineru-vl-utils</td><td><code>≥2.0.9,&lt;3</code></td><td>不变</td></tr>
+    <tr><td>onnx / onnxruntime-directml</td><td><code>≥1.20.1</code> / <code>≥1.24.4</code></td><td>不变</td></tr>
+    <tr><td>test extra</td><td>pytest、coverage 等</td><td>新增 <code>pytest-xdist</code></td></tr>
+    <tr><td>full extra（Linux）</td><td><code>vllm≥0.19.1,&lt;0.31</code></td><td><code>vllm≥0.29.0,&lt;0.31</code></td></tr>
     <tr><td>torch extra</td><td colspan="2"><code>≥2.7.0,&lt;3</code> + torchvision，两版一致</td></tr>
   </tbody>
 </table>
@@ -140,14 +147,14 @@ uv pip install -i https://pypi.tuna.tsinghua.edu.cn/simple &lt;包名&gt;</code>
 <h2 id="relate">9. 与课程的关系</h2>
 <ul>
   <li>环境是所有课程的<strong>前置条件</strong>：先完成本页 §4–§6 再进入 <a href="study-plan.html">学习路线</a>。</li>
-  <li>课程 <a href="../lessons/0001-trace-a-pdf.html">01 追踪 PDF</a> 与 <a href="../lessons/0009-debugging.html">09 排障</a> 都假设命令在本仓库的 4.3.0 editable 环境下执行；版本不一致时现象会对不上。</li>
+  <li>课程 <a href="../lessons/0001-trace-a-pdf.html">01 追踪 PDF</a> 与 <a href="../lessons/0009-debugging.html">09 排障</a> 都假设命令在本仓库的 4.4.4 editable 环境下执行；版本不一致时现象会对不上。</li>
   <li>日常命令速查见 <a href="commands.html">命令速查</a>；排障通用方法论见 <a href="faq.html">常见问题</a>。</li>
 </ul>
 <div class="callout">
   <strong>遇到环境问题？</strong>贴出命令、完整输出和你已排除的假设，向教师（agent）提问；环境类证据（命令输出、<code>pip check</code> 结果）也可写入 <a href="../learning-records/index.html">learning-records/</a> 作为操作证据。
 </div>
 
-<p class="footer">MinerU 4.3.0 · 参考文档 · 实操快照 2026-12-05 · 冲突时以 <code>pyproject.toml</code> 与 <code>CLAUDE.md</code> 为准。</p>
+<p class="footer">MinerU 4.4.4 · 参考文档 · 实操快照 2026-12-12 · 冲突时以 <code>pyproject.toml</code> 与 <code>CLAUDE.md</code> 为准。</p>
 
 </div>
 </body>

@@ -1,6 +1,6 @@
 # MinerU Teaching Resources
 
-> Version baseline: MinerU 4.3.0 (repository `master`). Prefer the repository's own docs and source over external summaries.
+> Version baseline: MinerU 4.4.4 (repository `master`). Prefer the repository's own docs and source over external summaries.
 
 ## Knowledge
 

@@ -95,6 +95,7 @@ latex   → document.tex
   </tbody>
 </table>
 <p class="small">file-parse 先持久化源文件与 <code>request_id</code>，再创建/上传/等待上游 Tasks；等待超时可继续查询；客户端断连不自动取消。</p>
+<p class="small">（4.4）Router 韧性修复：任务租约刷新现在带<strong>读期限</strong>（慢响应不再无限挂住）；刷新路径避免 <strong>httpx 连接池耗尽</strong>，健康探测与租约刷新<strong>相互隔离</strong>，单个 worker 的探测故障不会拖垮全局调度。排障见课程 17 的故障速查。</p>
 
 <h2 id="quiz">7. 检索练习</h2>
 
@@ -158,7 +159,7 @@ latex   → document.tex
   <a class="next" href="0008-extend-safely.html">课程 08 · 安全扩展清单 →</a>
 </nav>
 
-<p class="footer">MinerU 4.3.0 · 课程 07 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.4.4 · 课程 07 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

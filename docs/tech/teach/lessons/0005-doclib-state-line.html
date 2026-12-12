@@ -105,7 +105,34 @@ async def process_doc(self, task):
   <li>取消后迟到的结果<strong>不能改写终态</strong>。</li>
 </ul>
 
-<h2 id="read">5. 读取：locator 与续读</h2>
+<h2 id="pagination">5. 4.4 新增：长页分页与冻结计划</h2>
+<p>4.4 引入 DocVortex 0.8.x 的 <strong>PDF/图片分页</strong>：超长页或长图在解析前会被拆成多页。拆分会改变输出页号，因此必须有一份「计划」把派生页号映射回源页号，并在缓存与重试之间保持<strong>冻结</strong>。</p>
+<pre><code># mineru/parser/pagination.py
+prepare_pdf_for_mineru(...)    # 长页 PDF → PreparedPaginatedPdf（bytes + 可选冻结计划）
+prepare_image_for_mineru(...)  # 长图 → 按高度切点拆页
+get_pagination_options()       # 读取分页配置；disable_pdf_pagination() 可关闭
+
+@dataclass(frozen=True)
+class PaginationPlan:
+    source_sha256: str        # 源身份（PDF 哈希或图片 cut 校验）
+    source_count: int         # 源页数（图片恒为 1）
+    output_count: int         # 派生页数
+    source_pages: tuple[int, ...]  # 派生页 → 源页（1 基，有序）
+    scope: str                # selection / document / unknown
+    kind: Literal["image", "pdf"]
+    def translate(page_range)  # 一基源页范围 → 一基派生页范围
+    def validate_pdf(data)     # 校验 PDF 魔数与实际页数</code></pre>
+<ul>
+  <li><strong>Doclib 持久化</strong>：migration <code>004_parse_pagination_plan.sql</code> 给 <code>parses</code> 增加 <code>pagination_plan_sha256</code>；完成状态与计划摘要一同登记，附件丢失后仍可识别计划。</li>
+  <li><strong>重试协议</strong>：等待期间长页被拆分时，客户端把上次回执的 <code>page_range</code> 与 <code>coordinate_page_count</code> 回传（SDK <code>ParseRequest</code>/<code>ParseResponse</code> 字段），Doclib 按冻结计划选取对应的全部切片；映射无法恢复时返回 <code>stale_cache</code>。</li>
+  <li><strong>缓存一致性</strong>：读取与等待都会校验冻结计划的附件身份；源文件变化、计划过期或截图源缺失都报 <code>stale_cache</code>（提示重新 parse），而不是返回错页内容。</li>
+  <li><strong>批次取代</strong>：单页图片批次在分页发生后会被新计划取代（supersede）；冻结分页绑定检测到的源格式，跨重试保留 PDF 源页范围。</li>
+</ul>
+<div class="callout">
+  <strong>设计要点：</strong>没有冻结计划，页号只是「当前这次拆分」的偶然编号；有了它，<code>doc:{id}/page:3</code> 永远指向同一个源页内容的同一切片，缓存命中、续读与重试才能安全。
+</div>
+
+<h2 id="read">6. 读取：locator 与续读</h2>
 <pre><code>doc:{short_id}                                    # 自动选最高已缓存档位
 doc:{short_id}/tier:{tier}
 doc:{short_id}/tier:{tier}/page:{page_no}         # 页码 1 起
@@ -118,7 +145,7 @@ doc:{short_id}/tier:{tier}/page:{page_no}/block:{block_no}/char:{offset}  # 0 �
   <li>markdown 按读取需要从缓存 MiddleJson 现场渲染；缓存里存的是 JSON 与素材，不是 markdown。</li>
 </ul>
 
-<h2 id="quiz">6. 检索练习</h2>
+<h2 id="quiz">7. 检索练习</h2>
 
 <div class="quiz" data-explanation="Doclib 用内容 sha256 作为文档身份；多个路径可以对应同一内容。">
   <h3>Q1. Doclib 的文档身份基于？</h3>
@@ -156,14 +183,24 @@ doc:{short_id}/tier:{tier}/page:{page_no}/block:{block_no}/char:{offset}  # 0 �
   <p class="quiz-feedback" aria-live="polite"></p>
 </div>
 
-<h2 id="practice">7. 源码练习</h2>
+<div class="quiz" data-explanation="冻结计划保存源身份、源/派生页数与派生页→源页的一基映射；页号语义因此稳定，映射失效时报 stale_cache。">
+  <h3>Q5.（4.4）冻结分页计划保存的核心是？</h3>
+  <button class="quiz-option">输出字节</button>
+  <button class="quiz-option" data-correct="true">源页映射</button>
+  <button class="quiz-option">原始路径</button>
+  <button class="quiz-option">渲染文本</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
+<h2 id="practice">8. 源码练习</h2>
 <ol>
   <li>在 <code>doclib/services/parse_policy.py</code> 找到 <code>default_parse_range</code>，说出“未知页数”时返回什么。</li>
   <li>在 <code>doclib/services/parse_execution_svc.py</code> 找到 <code>_resolve_api_target</code>：远端不可达且回退本地也失败时抛什么错误码？</li>
   <li>在 <code>doclib/client.py</code> 找到显式 <code>base_url</code>/<code>socket_path</code> 时的 token 要求，解释为什么默认发现不需要显式 token。</li>
+  <li>（4.4）在 <code>parser/pagination.py</code> 找到 <code>PaginationPlan.translate</code>，用两个源页范围手动推演派生页范围，再对照 <code>tests/unittest/test_long_page_pagination_integration.py</code> 验证。</li>
 </ol>
 
-<h2 id="source">8. 主源</h2>
+<h2 id="source">9. 主源</h2>
 <ul>
   <li><strong>首选：</strong><a href="../../../next/workflows.md">docs/next/workflows.md</a> — Doclib 链路与各入口边界。</li>
   <li>配合阅读：<a href="../../../../mineru/doclib/services/parse_queue_svc.py">parse_queue_svc.py</a>（覆盖算法）、<a href="../../../../mineru/doclib/services/content_read_svc.py">content_read_svc.py</a>（读取与续读）。</li>
@@ -179,7 +216,7 @@ doc:{short_id}/tier:{tier}/page:{page_no}/block:{block_no}/char:{offset}  # 0 �
   <a class="next" href="0006-config-and-privacy.html">课程 06 · 配置与隐私边界 →</a>
 </nav>
 
-<p class="footer">MinerU 4.3.0 · 课程 05 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/architecture-map.html">架构地图</a></p>
+<p class="footer">MinerU 4.4.4 · 课程 05 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/architecture-map.html">架构地图</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

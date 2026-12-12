@@ -124,6 +124,7 @@ mineru-kit router --upstream-url http://10.0.0.11:8000 --upstream-url http://10.
   </tbody>
 </table>
 <p class="small">API server 的 <code>--tier auto</code>：GPU 开放四档；CPU 按可用逻辑核数推荐（≥12 → standard；4–11 → basic；&lt;4 → flash）。显式上限可覆盖推荐，但仍执行依赖预检。</p>
+<p class="small">（4.4）引擎依赖版本：<code>mineru[full]</code> 的 vLLM 附加要求提升到 <code>vllm&gt;=0.29.0,&lt;0.31.0</code>（官方 Docker 基础镜像同步到 v0.30.0）；Windows 上仍是 LMDeploy 路径。升级前先核对本机 CUDA 与 vLLM 版本的兼容矩阵。</p>
 
 <h2 id="systemd">5. 进程守护与反向代理</h2>
 <pre><code># /etc/systemd/system/mineru-api.service
@@ -234,6 +235,8 @@ mineru server status --json
     <tr><td>上传 413</td><td>Nginx 或服务端大小限制</td><td>调 <code>client_max_body_size</code> / 分片</td></tr>
     <tr><td>401</td><td>API Key 缺失或 VLM Key 混用</td><td>分别检查 <code>--api-key</code> 与 <code>--vlm-api-key</code></td></tr>
     <tr><td>磁盘涨满</td><td>保留期过长 / 上传目录未清理</td><td>调 retention；检查 <code>--upload-dir</code> 独占</td></tr>
+    <tr><td>（4.4）Router 报租约刷新超时 / worker 变 unavailable</td><td>租约刷新没有读期限，慢响应拖住连接</td><td>已修复：租约刷新强制读期限，超时按探测失败处理；仍频繁出现时查网络与 worker 负载</td></tr>
+    <tr><td>（4.4）Router 高并发下连接池耗尽</td><td>租约刷新与健康探测抢占 httpx 连接</td><td>已修复：刷新路径防池耗尽，健康探测与租约刷新隔离；升级后观察连接池指标</td></tr>
   </tbody>
 </table>
 
@@ -313,7 +316,7 @@ mineru server status --json
   <span></span>
 </nav>
 
-<p class="footer">MinerU 4.3.0 · 课程 17 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.4.4 · 课程 17 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>
