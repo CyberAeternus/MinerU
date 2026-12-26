@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 
-
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -13,11 +12,13 @@ from docvortex.geometry import normalize_to_int_bbox
 from tqdm import tqdm
 
 from ....model.ocr.geometry import merge_det_boxes, sorted_boxes, update_det_boxes
-from ....model.ocr.image import mask_formula_regions_for_ocr_det, rgb_to_bgr
+from ....model.ocr.image import TEXT_REC_ROTATE_RATIO, mask_formula_regions_for_ocr_det, rgb_to_bgr
 from ....model.ocr.results import OcrConfidence, get_adjusted_mfdetrec_res, get_ocr_result_list
-from ....types import BlockType
+from ....model.runtime.execution import basic_model_lock
+from ....types import RAW_CAPTION, RAW_FOOTNOTE, BlockType
 from .constants import (
     BATCH_RATIO,
+    MODEL_JSON_VISUAL_BLOCK_TYPES,
     OCR_DET_BASE_BATCH_SIZE,
     PIPELINE_DET_TYPE,
     VLM_OCR_DET_TYPE,
@@ -25,10 +26,10 @@ from .constants import (
 )
 from .images import crop_img
 from .model_inputs import _bbox_to_pixel_bbox, _normalize_medium_content
+from .seals import prepare_seal_ocr_image
 
 if TYPE_CHECKING:
     from ....model.runtime.hybrid import HybridLocalModelContext
-
 
 
 @dataclass
@@ -39,6 +40,8 @@ class _OcrDetCrop:
     useful_list: list[Any]
     adjusted_mfdetrec_res: list[Any]
     page_ocr_res_list: list[dict[str, Any]]
+    is_text: bool
+    vertical_clockwise: bool = False
 
 
 def _build_ocr_det_type_and_mfr_enable(
@@ -71,11 +74,39 @@ def _restore_normalized_bbox(res: dict[str, Any]) -> None:
         res["bbox"] = normalized_bbox
 
 
+def _clockwise_table_annotation(block: dict[str, Any], page_blocks: list[dict[str, Any]]) -> bool:
+    """仅当竖长标注紧邻唯一的 270° 表格且位于对应侧时，改用顺时针回正。"""
+    if block["type"] not in {RAW_CAPTION, RAW_FOOTNOTE}:
+        return False
+    x0, y0, x1, y1 = block["bbox"]
+    width = x1 - x0
+    owner = None
+    for visual in page_blocks:
+        if visual["type"] not in MODEL_JSON_VISUAL_BLOCK_TYPES or visual.get("bbox") is None:
+            continue
+        left, top, right, bottom = visual["bbox"]
+        if min(y1, bottom) - max(y0, top) < (y1 - y0) / 2:
+            continue
+        # 以标注宽度限制横向间隔，允许边框略有重叠；两侧都有候选时保留默认方向。
+        gap = max(left - x1, x0 - right)
+        if -width / 2 <= gap <= width:
+            if owner is not None:
+                return False
+            owner = visual
+    if owner is None or owner["type"] != BlockType.TABLE or owner.get("angle") != 270:
+        return False
+    # 顺时针回正前，表题在表左，表注在表右。90° 表格沿用默认的逆时针回正。
+    center_x = (x0 + x1) / 2
+    return center_x <= owner["bbox"][0] if block["type"] == RAW_CAPTION else center_x >= owner["bbox"][2]
+
+
 def _collect_ocr_det_crops(
     np_images: list[Any],
     model_list: list[list[dict[str, Any]]],
     mfd_res: list[Any],
     ocr_det_type: set[str],
+    *,
+    need_rec_img: bool,
 ) -> tuple[list[list[dict[str, Any]]], list[_OcrDetCrop]]:
     """收集 OCR det 需要处理的裁剪图，并为每页预建 sidecar 结果列表。"""
     ocr_res_list: list[list[dict[str, Any]]] = []
@@ -108,6 +139,12 @@ def _collect_ocr_det_crops(
                     useful_list=useful_list,
                     adjusted_mfdetrec_res=adjusted_mfdetrec_res,
                     page_ocr_res_list=page_ocr_res_list,
+                    is_text=res["type"] == BlockType.TEXT,
+                    vertical_clockwise=(
+                        need_rec_img
+                        and y1 - y0 >= TEXT_REC_ROTATE_RATIO * (x1 - x0)
+                        and _clockwise_table_annotation(res, page_results)
+                    ),
                 )
             )
 
@@ -130,6 +167,8 @@ def _append_ocr_det_result(
     crop: _OcrDetCrop,
     ocr_res: Any,
     need_rec_img: bool,
+    *,
+    recovered: bool = False,
 ) -> None:
     """将 OCR det 原始框转换为 Hybrid ocr_text sidecar 并写回对应页。"""
     if not ocr_res:
@@ -139,7 +178,11 @@ def _append_ocr_det_result(
         crop.useful_list,
         need_rec_img,
         crop.bgr_image,
+        vertical_clockwise=crop.vertical_clockwise,
     )
+    if recovered and need_rec_img:
+        for item in ocr_result_list:
+            item["_recovered"] = True
     crop.page_ocr_res_list.extend(ocr_result_list)
 
 
@@ -150,40 +193,38 @@ def _ocr_det(
     mfd_res: list[Any],
     need_rec_img: bool,
     ocr_det_type: set[str],
+    *,
+    rescore_empty: bool = False,
 ) -> list[list[dict[str, Any]]]:
     """执行 Hybrid OCR det sidecar 生成，按运行时配置选择单图或 batch 模式。"""
-    ocr_res_list, crops = _collect_ocr_det_crops(np_images, model_list, mfd_res, ocr_det_type)
+    ocr_res_list, crops = _collect_ocr_det_crops(np_images, model_list, mfd_res, ocr_det_type, need_rec_img=need_rec_img)
 
     if crops:
         batch_images = [crop.bgr_image for crop in crops]
         det_batch_size = min(len(batch_images), BATCH_RATIO * OCR_DET_BASE_BATCH_SIZE)
-        batch_results = local_model_context.ocr_model.text_detector.batch_predict(
-            batch_images,
-            det_batch_size,
-            tqdm_enable=True,
-            tqdm_desc="OCR-det",
-        )
+        # 只补检未遮罩的正文，公式残片和行内图片复核不参与。
+        recovered_boxes: dict[int, np.ndarray | None] = {}
+        if rescore_empty:
+            recovered_boxes = {i: None for i, crop in enumerate(crops) if crop.is_text and not crop.adjusted_mfdetrec_res}
+        # 正文和行内图片遮罩复核共用检测与识别模型，只在实际推理期间互斥。
+        with basic_model_lock("det"):
+            batch_results = local_model_context.ocr_model.text_detector.batch_predict(
+                batch_images,
+                det_batch_size,
+                tqdm_enable=True,
+                tqdm_desc="OCR-det",
+                recovered_boxes=recovered_boxes or None,
+            )
 
-        for crop, (dt_boxes, _) in zip(crops, batch_results):
+        for i, (crop, (dt_boxes, _)) in enumerate(zip(crops, batch_results)):
+            recovered = recovered_boxes.get(i)
+            if recovered is not None:
+                dt_boxes = recovered
             dt_boxes_final = _normalize_batch_ocr_det_boxes(dt_boxes, crop.adjusted_mfdetrec_res)
             if dt_boxes_final:
                 ocr_res = [box.tolist() if hasattr(box, "tolist") else box for box in dt_boxes_final]
-                _append_ocr_det_result(crop, ocr_res, need_rec_img)
+                _append_ocr_det_result(crop, ocr_res, need_rec_img, recovered=recovered is not None)
     return ocr_res_list
-
-
-def _collect_ocr_rec_inputs(
-    ocr_res_list: list[list[dict[str, Any]]],
-) -> tuple[list[tuple[list[dict[str, Any]], dict[str, Any]]], list[Any]]:
-    """收集需要 OCR rec 的裁剪图，同时从 sidecar 中移除临时图像对象。"""
-    need_ocr_list = []
-    img_crop_list = []
-    for page_ocr_res_list in ocr_res_list:
-        for ocr_res in page_ocr_res_list:
-            if "np_img" in ocr_res:
-                need_ocr_list.append((page_ocr_res_list, ocr_res))
-                img_crop_list.append(ocr_res.pop("np_img"))
-    return need_ocr_list, img_crop_list
 
 
 def _should_remove_low_confidence_ocr_text(ocr_text: str, ocr_score: float, ocr_res: dict[str, Any]) -> bool:
@@ -238,24 +279,38 @@ def _apply_ocr_rec_results(
     local_model_context: HybridLocalModelContext,
     ocr_res_list: list[list[dict[str, Any]]],
 ) -> None:
-    """执行 OCR rec 并把文本写回 sidecar，结果数量异常时显式报错。"""
-    need_ocr_list, img_crop_list = _collect_ocr_rec_inputs(ocr_res_list)
-    if not img_crop_list:
-        return
+    """把补检行单独组批，避免改变主批次的宽度、补白和识别结果。"""
+    primary, recovered = [], []
+    for page in ocr_res_list:
+        for item in page:
+            if "np_img" in item:
+                batch = recovered if item.pop("_recovered", False) else primary
+                batch.append((page, item, item.pop("np_img")))
+    for batch in (primary, recovered):
+        if batch:
+            _recognize_ocr_batch(local_model_context, batch)
 
-    ocr_result_list = local_model_context.ocr_model.ocr(
-        img_crop_list,
-        det=False,
-        tqdm_enable=True,
-    )[0]
 
-    if len(ocr_result_list) != len(need_ocr_list):
+def _recognize_ocr_batch(
+    local_model_context: HybridLocalModelContext,
+    batch: list[tuple[list[dict[str, Any]], dict[str, Any], np.ndarray]],
+) -> None:
+    """按批回填 OCR 结果，主批与补检批共用数量校验和低置信度过滤。"""
+    with basic_model_lock("rec"):
+        ocr_result_list = local_model_context.ocr_model.ocr(
+            [image for _, _, image in batch],
+            det=False,
+            tqdm_enable=True,
+            split_wide_batches=True,
+        )[0]
+
+    if len(ocr_result_list) != len(batch):
         raise ValueError(
-            f"Hybrid OCR rec result count mismatch: ocr_result_list={len(ocr_result_list)}, need_ocr_list={len(need_ocr_list)}"
+            f"Hybrid OCR rec result count mismatch: ocr_result_list={len(ocr_result_list)}, need_ocr_list={len(batch)}"
         )
 
     items_to_remove = []
-    for index, (page_ocr_res_list, need_ocr_res) in enumerate(need_ocr_list):
+    for index, (page_ocr_res_list, need_ocr_res, _) in enumerate(batch):
         ocr_text, ocr_score = ocr_result_list[index]
         need_ocr_res["text"] = ocr_text
         need_ocr_res["score"] = float(f"{ocr_score:.3f}")
@@ -272,21 +327,27 @@ def _apply_seal_ocr(
     model_list: list[list[dict[str, Any]]],
     np_images: list[np.ndarray],
 ) -> None:
-    """对 medium/high 最终 seal block 逐张执行专用 OCR，并将多段文本按行写回 content。"""
+    """对本地版面的独立印章逐张执行专用 OCR，并将多段文本按行写回 content。"""
     if len(model_list) != len(np_images):
         raise ValueError(f"Hybrid seal OCR page count mismatch: model_list={len(model_list)}, images={len(np_images)}")
 
     seal_tasks: list[tuple[dict[str, Any], np.ndarray]] = []
     for page_model_list, np_img in zip(model_list, np_images):
+        seals = [b for b in page_model_list if b.get("type") == BlockType.IMAGE and b.get("sub_type") == "seal"]
+        if not seals:
+            continue
         image_h, image_w = np_img.shape[:2]
-        for block_item in page_model_list:
-            if block_item.get("type") != BlockType.IMAGE or block_item.get("sub_type") != "seal":
+        table_boxes = [
+            box
+            for block in page_model_list
+            if block.get("type") == BlockType.TABLE
+            and (box := _bbox_to_pixel_bbox(block.get("bbox"), (image_w, image_h))) is not None
+        ]
+        for block_item in seals:
+            box = _bbox_to_pixel_bbox(block_item.get("bbox"), (image_w, image_h))
+            if box is None:
                 continue
-
-            seal_bbox = normalize_to_int_bbox(
-                _bbox_to_pixel_bbox(block_item.get("bbox"), (image_w, image_h)),
-                image_size=(image_h, image_w),
-            )
+            seal_bbox = normalize_to_int_bbox(box, image_size=(image_h, image_w))
             if seal_bbox is None:
                 continue
 
@@ -295,7 +356,7 @@ def _apply_seal_ocr(
             if seal_crop_rgb.size == 0:
                 continue
 
-            seal_crop_bgr = rgb_to_bgr(seal_crop_rgb)
+            seal_crop_bgr = prepare_seal_ocr_image(rgb_to_bgr(seal_crop_rgb), box, table_boxes)
             seal_tasks.append((block_item, seal_crop_bgr))
 
     if not seal_tasks:

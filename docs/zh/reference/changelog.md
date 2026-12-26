@@ -2,6 +2,85 @@
 
 本文档记录 MinerU 项目的版本更新历史、主要能力演进和重要兼容性变动。
 
+## 4.5.4
+
+带噪点的扫描件现在能更快地生成切图，结果包也更小。本版还修复了文档库并发入库和目录监听恢复时可能遗漏文件的问题。
+
+- **扫描件切图。** 各档位生成的切图统一使用有损 WebP（`quality=90`、`method=0`）。在用户提供的 36 页合成扫描件上，本地测试中切图处理耗时从 2.56 秒降至 0.28 秒，默认结果包合计从 7.12 MB 降至 1.16 MB。实际收益取决于页面内容。有损压缩可能改变细线和色彩边缘的像素。[#5927](https://github.com/opendatalab/MinerU/issues/5927)
+- **文档库。** 多个刷新任务同时发现同一新文件时，文档库会一并保存文件哈希和首次解析任务。目录监听因错误中断后会自动重连，恢复时补扫一次，找回中断期间的变更。[#5935](https://github.com/opendatalab/MinerU/pull/5935) [#5934](https://github.com/opendatalab/MinerU/pull/5934)
+- **Word 和网页。** 保留 Word 注音对应的正文和 HTML 中直接嵌套的子列表。表格中的空链接或无效链接不再中断 DOCX 导出。本版要求 `docvortex>=0.9.5,<0.10`。[DocVortex 0.9.5](https://github.com/myhloli/DocVortex/releases/tag/v0.9.5)
+
+[完整变更](https://github.com/opendatalab/MinerU/compare/mineru-4.5.3-released...mineru-4.5.4-released)
+
+## 4.5.3
+
+修复 Basic 和 Standard 解析盖章表格时，印章所在区域的文字被图片替换、格线被遮掉的问题。
+
+- **盖章表格。** 印章位于表内或压住表格边缘时，MinerU 会将检测到的印章单独输出，保留原始裁图和印章识别结果。对于能与正文区分的红章，表格识别时会淡化印色，减少章文混入单元格的情况。[#5926](https://github.com/opendatalab/MinerU/issues/5926)
+- **跨页续表。** 与表格重叠的印章不再打断原本可以合并的续表。阅读版合并表格，逐页结果保留印章的原始位置和顺序。此版本要求 `docvortex>=0.9.3,<0.10`。
+- **公式识别。** 嵌套的 LaTeX 环境在公式首尾被截断时，按嵌套顺序补齐缺失的标签，并正确区分 `align` 和 `align*`。[#5924](https://github.com/opendatalab/MinerU/pull/5924)
+
+[完整变更](https://github.com/opendatalab/MinerU/compare/mineru-4.5.2-released...mineru-4.5.3-released)
+
+## 4.5.2
+
+改进命令行表格显示，方便在窄终端中区分文件，也方便将完整路径保存到文件。
+
+- **终端显示。** 资源列表和服务状态等表格统一采用无边框布局，改善中英文混排时的列对齐。列表中的长路径从左侧省略，优先显示文件名。详情、监控目录和规则中的长字段会换行显示。
+- **管道与重定向。** 将表格传给其他命令或写入文件时，保留完整路径，去掉行尾多余的空格。`--json` 输出格式保持不变。
+
+[完整变更](https://github.com/opendatalab/MinerU/compare/mineru-4.5.1-released...mineru-4.5.2-released)
+
+## 4.5.1
+
+改进 Advanced 档的 PDF 版面识别。
+
+- **标题。** 使用 PDF 文本层解析时，如果标题被拆成多个页眉片段，MinerU 会核对每个片段的可见文字和位置，确认后将它们合并为标题。
+- **脚注。** 在文本层和 OCR 模式下，MinerU 能识别页面下半部被误当作正文的脚注，也能识别同栏紧随其后的续行，保留原有阅读顺序。
+- **表格。** OCR 模式下保留视觉语言模型识别出的表格结构，避免将名单、双栏词条等表格拆成普通文本。
+
+[完整变更](https://github.com/opendatalab/MinerU/compare/mineru-4.5.0-released...mineru-4.5.1-released)
+
+## 4.5.0
+
+### 扫描件、拍照文档和宽幅折页
+
+- **自动矫正页面。** OCR 默认校正页面旋转、倾斜和透视变形。WebUI 定位和 Doclib 截图会将识别区域映射回原页。
+- **按折面拆分宽图。** 自动分页识别出至少三个独立折面时，从左到右逐面解析。对符合条件、未经矫正的单页宽图，Standard OCR 会从原图重新裁取小字区域，保留整页的阅读顺序。
+- **升级版面检测。** Torch 和 ONNX 均使用 PP-DocLayoutV4。Flash 处理原生 PDF 时，低置信度页面也使用新模型辅助判断版面和阅读顺序。
+
+### Basic 表格、公式与速度
+
+- **自动选择表格识别模型。** Basic 根据表格线和文字分布选择 UNet 或 LynxTSR，更准确地将文字、图片和公式放入对应单元格。
+- **缩小模型包。** 默认公式模型换为 PP-FormulaNet Plus-M Lite。与 4.4 相比，Basic 小模型包缩小约一半，ONNX 约 433 MB，Torch 约 412 MB。
+- **加快多页解析。** 表格结构识别可与文字识别并行。支持的 GPU 在内存和显存充足时可以同时处理两个页面窗口。
+
+### WebUI、检索与导出
+
+- **离线核对办公文档。** WebUI 可直接预览 DOC/DOCX、PPT/PPTX、XLS/XLSX、ODT/ODS/ODP 和 RTF，支持切换工作表。公式、代码高亮和流程图所需资源随包安装。
+- **按正文、标题和作者搜索。** Doclib 改进中文分词、西文重音匹配和多语种检索，升级时自动迁移已有索引。
+- **保留段内小图的位置。** 能确定插入位置时，正文中的 `[IMG-1]` 等链接会指向同页小图。PDF 切图和 Basic 表格内切图默认使用无损 WebP。Tasks 和 WebUI 的 LaTeX 压缩包会自动提供 PNG 并更新引用。
+
+### 从 4.4 升级
+
+- **安装。** 按用途选择下方一条命令。`mineru[full]` 只扩展推理能力。嵌入 WebUI 的应用请将导入路径从 `mineru.kit.gradio` 改为 `mineru_webui`，并挂载[预览资源路由](https://github.com/opendatalab/MinerU/blob/mineru-4.5.0-released/webui/README.md#browser-assets)。
+- **离线部署。** 4.5 使用独立的小模型目录，旧目录保持原样。联网时运行 `mineru-kit models download --tier basic`。使用 Standard 或 Advanced 时，将下载档位改为 `standard`。详见[模型下载与校验](../usage/model_source.md#offline-models)。
+- **集成。** 自定义导出程序请按实际引用读取 `.webp`。原文标框请使用 Middle JSON 的 `extensions.mineru_source_transforms`。详见[输出格式](output_files.md)。可设 `MINERU_MODEL_PAGE_RECTIFICATION=false` 关闭自动矫正，或设 `MINERU_MAX_CONCURRENT_WINDOWS=1` 让 Basic 每次处理一个窗口。
+- **运行环境。** DocVortex 要求 `>=0.9.2,<0.10`。Windows x64 改用 `onnxruntime-windowsml`。Linux 的 `full` 使用 vLLM 0.35.x。默认 Docker 镜像使用 CUDA 13.2.1，旧环境请参考 [Docker 部署指南](../quick_start/docker_deployment.md)。
+
+```bash
+# CLI、API 和文档库
+pip install -U "mineru==4.5.0"
+
+# 包含 WebUI
+pip install -U "mineru[webui]==4.5.0"
+
+# 完整推理环境与 WebUI
+pip install -U "mineru[all]==4.5.0"
+```
+
+[完整变更](https://github.com/opendatalab/MinerU/compare/mineru-4.4.6-released...mineru-4.5.0-released)
+
 ## 4.4.6
 
 - 默认 200 DPI 下，常规放大后长边仍不足 1600 像素的 PDF 小页，可根据矢量内容或整页扫描图的实际精度等比放大至长边 1600 像素。已达标页保持原分辨率，Flash 的分类与识别路径不变。
