@@ -2,6 +2,85 @@
 
 This document records the release history of MinerU, including major capability changes, compatibility updates, and notable fixes.
 
+## 4.5.4
+
+MinerU now encodes crops from noisy scans faster and produces smaller result packages. This release also fixes cases where Doclib could miss files during concurrent refreshes or after a folder watch was interrupted.
+
+- **Crops from scans.** All tiers now use lossy WebP (`quality=90`, `method=0`) for generated crops. In a local test on 36 synthetic scanned pages supplied by a user, crop processing took 0.28 seconds, down from 2.56 seconds. The default ZIP files totaled 1.16 MB, down from 7.12 MB. Savings depend on the content. Lossy compression may change pixels along fine lines and color boundaries. [#5927](https://github.com/opendatalab/MinerU/issues/5927)
+- **Doclib.** When concurrent refreshes discover the same new file, Doclib saves the file hash and the initial parse task together. If a folder watcher stops after an error, it reconnects and rescans once to pick up changes made during the interruption. [#5935](https://github.com/opendatalab/MinerU/pull/5935) [#5934](https://github.com/opendatalab/MinerU/pull/5934)
+- **Word and HTML.** MinerU preserves the base text of Word ruby annotations and directly nested HTML sublists. Empty or invalid links in tables no longer interrupt DOCX export. This release requires `docvortex>=0.9.5,<0.10`. [DocVortex 0.9.5](https://github.com/myhloli/DocVortex/releases/tag/v0.9.5)
+
+[Full changes](https://github.com/opendatalab/MinerU/compare/mineru-4.5.3-released...mineru-4.5.4-released)
+
+## 4.5.3
+
+Fixed an issue in Basic and Standard where an image could replace text and obscure grid lines beneath a stamp in a table.
+
+- **Stamped tables.** MinerU now outputs each detected stamp inside a table or across its edge separately, with the original crop and the text recognized on the stamp. When red ink is distinguishable from the underlying text, MinerU fades it during table recognition to keep stamp text out of cells. [#5926](https://github.com/opendatalab/MinerU/issues/5926)
+- **Tables spanning pages.** Overlapping stamps no longer interrupt tables that would otherwise merge across pages. The reading view joins the table fragments, while page-level output preserves each stamp’s original position and reading order. This release requires `docvortex>=0.9.3,<0.10`.
+- **Formula recognition.** When a formula is cut off at either end, MinerU restores missing LaTeX environment tags in nesting order and distinguishes `align` from `align*`. [#5924](https://github.com/opendatalab/MinerU/pull/5924)
+
+[Full changes](https://github.com/opendatalab/MinerU/compare/mineru-4.5.2-released...mineru-4.5.3-released)
+
+## 4.5.2
+
+CLI tables make it easier to tell files apart in narrow terminals and save full paths to a file.
+
+- **Terminal output.** Resource lists and server status now use borderless tables for better alignment of Chinese and English text. Lists shorten long paths from the left to keep filenames visible. Detail views, watch directories, and rules wrap long fields across lines.
+- **Pipes and redirection.** When you pipe a table to another command or redirect it to a file, MinerU preserves full paths and removes trailing spaces. The `--json` output format is unchanged.
+
+[Full changes](https://github.com/opendatalab/MinerU/compare/mineru-4.5.1-released...mineru-4.5.2-released)
+
+## 4.5.1
+
+Improved PDF layout recognition in the Advanced tier.
+
+- **Headings.** When parsing the PDF text layer, MinerU checks the visible text and position of each page header fragment before merging fragments that form a heading.
+- **Footnotes.** In both text-layer and OCR modes, MinerU can identify footnotes misclassified as body text in the lower half of a page, including continuation lines in the same column. The reading order stays intact.
+- **Tables.** OCR mode preserves the table structure recognized by the vision-language model, so tables such as name lists and two-column glossaries retain their rows and columns.
+
+[Full changes](https://github.com/opendatalab/MinerU/compare/mineru-4.5.0-released...mineru-4.5.1-released)
+
+## 4.5.0
+
+### Scans, photos, and wide foldouts
+
+- **Automatic page correction.** OCR corrects rotation, skew, and perspective by default. The WebUI and Doclib screenshots map detected regions back to the original page.
+- **Panel-by-panel parsing.** Automatic pagination splits wide images from left to right when it detects at least three distinct panels. For eligible single-page wide images without geometric correction, Standard OCR crops small text from the original pixels while preserving the reading order of the full page.
+- **Updated layout detection.** Torch and ONNX now use PP-DocLayoutV4. Flash also uses it to help determine layout and reading order on low-confidence native PDF pages.
+
+### Basic tables, formulas, and speed
+
+- **Automatic table model selection.** Basic uses grid lines and text layout to choose between UNet and LynxTSR. This helps match text, images, and equations to the correct cells.
+- **Smaller model downloads.** PP-FormulaNet Plus-M Lite is the new default formula model. The Basic model bundle is about half the size of the 4.4 bundle, at roughly 433 MB for ONNX or 412 MB for Torch.
+- **Faster multi-page parsing.** Table structure recognition can overlap with text recognition. Supported GPUs can process two page windows concurrently when memory allows.
+
+### WebUI, search, and export
+
+- **Offline document previews.** Preview DOC/DOCX, PPT/PPTX, XLS/XLSX, ODT/ODS/ODP, and RTF files and switch worksheets in the WebUI. The package includes local assets for equations, syntax highlighting, and diagrams.
+- **Search text, titles, and authors.** Doclib improves Chinese tokenization, accent matching, and multilingual search. Existing indexes migrate automatically.
+- **Inline image links.** When MinerU can locate an inline image in a paragraph, it adds a link such as `[IMG-1]` to the image on that page. PDF crops and Basic table-cell crops default to lossless WebP. Tasks and WebUI LaTeX archives include PNG copies and update image references.
+
+### Upgrading from 4.4
+
+- **Installation.** Choose one command below. The `mineru[full]` extra adds inference engines only. If you embed the WebUI, move imports from `mineru.kit.gradio` to `mineru_webui` and mount the [preview asset route](https://github.com/opendatalab/MinerU/blob/mineru-4.5.0-released/webui/README.md#browser-assets).
+- **Offline deployments.** Version 4.5 downloads its own small model bundle and leaves existing directories intact. While online, run `mineru-kit models download --tier basic`. For Standard or Advanced, use `--tier standard`. See [model downloads and verification](../usage/model_source.md#offline-models).
+- **Integrations.** Follow the actual image paths to load `.webp` assets. For overlays, use `extensions.mineru_source_transforms` in Middle JSON. See [output formats](output_files.md). Set `MINERU_MODEL_PAGE_RECTIFICATION=false` to disable page correction or `MINERU_MAX_CONCURRENT_WINDOWS=1` to process one Basic window at a time.
+- **Runtime.** MinerU requires `docvortex>=0.9.2,<0.10`. Windows x64 uses `onnxruntime-windowsml`. On Linux, `full` uses vLLM 0.35.x. The default Docker image uses CUDA 13.2.1. See the [Docker guide](../quick_start/docker_deployment.md) for older environments.
+
+```bash
+# CLI, API, and Doclib
+pip install -U "mineru==4.5.0"
+
+# With WebUI
+pip install -U "mineru[webui]==4.5.0"
+
+# Full inference stack with WebUI
+pip install -U "mineru[all]==4.5.0"
+```
+
+[Full changes](https://github.com/opendatalab/MinerU/compare/mineru-4.4.6-released...mineru-4.5.0-released)
+
 ## 4.4.6
 
 - At the default 200 DPI, small PDF pages that still fall short of 1600 pixels on the long edge after regular upscaling can now reach that target when vector content or the resolution of a full-page scan supports it. Larger page images retain their resolution. Flash routing is unchanged.
