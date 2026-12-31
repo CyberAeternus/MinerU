@@ -41,6 +41,7 @@
     <tr><td>PDF 文本层</td><td>✅</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td></tr>
     <tr><td>小模型 layout</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
     <tr><td>页面矫正（OCR）</td><td>❌</td><td>✅</td><td>✅（ocr 模式）</td><td>✅（ocr 模式）</td><td>✅（ocr 模式，复用 V4）</td></tr>
+    <tr><td>局部识别裁片/重叠遮罩（4.5.7–4.5.8）</td><td>❌</td><td>❌</td><td>✅（ocr 模式）</td><td>✅（ocr 模式）</td><td>✅（联合矫正页）</td></tr>
     <tr><td>OCR det</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
     <tr><td>OCR rec</td><td>❌</td><td>✅</td><td>✅（ocr 模式）</td><td>VLM</td><td>VLM</td></tr>
     <tr><td>MFR 公式</td><td>❌</td><td>❌</td><td>✅ Plus-M Lite</td><td>局部回退</td><td>局部回退</td></tr>
@@ -73,7 +74,7 @@
     <tr><td>（基础）</td><td>ONNX + llama.cpp（不含 WebUI）</td><td><code>pip install mineru</code></td></tr>
     <tr><td><code>torch</code></td><td>基础 + PyTorch / Transformers（Apple Silicon 基础包已包含）</td><td><code>pip install "mineru[torch]"</code></td></tr>
     <tr><td><code>full</code></td><td><code>mineru[torch]</code> + vLLM / LMDeploy（只加推理引擎）</td><td><code>pip install "mineru[full]"</code></td></tr>
-    <tr><td><code>webui</code></td><td>基础 + 匹配版本 <code>mineru-webui</code>（Gradio、离线预览资源）</td><td><code>pip install "mineru[webui]"</code></td></tr>
+    <tr><td><code>webui</code></td><td>基础 + 匹配版本 <code>mineru-webui</code>（Gradio、离线预览资源；macOS 另加 <code>pypdf</code>）</td><td><code>pip install "mineru[webui]"</code></td></tr>
     <tr><td><code>all</code></td><td><code>full</code> + <code>webui</code></td><td><code>pip install "mineru[all]"</code></td></tr>
   </tbody>
 </table>
@@ -94,6 +95,7 @@
 <p class="small">设备决策在进程内固定：自动 tier、llama.cpp 自动模式与默认小模型加载共享 <code>resolve_runtime_device()</code> 的不可变快照；修改默认设备或配置写回不会改变当前进程，需重启。<strong>（4.5 依赖口径）</strong>Windows x64 基础包使用 <code>onnxruntime-windowsml&gt;=1.30.1,&lt;2</code>，其他平台 <code>onnxruntime&gt;=1.24.4,&lt;2</code>；所有平台安装 <code>onnxruntime-ep-webgpu&gt;=0.6.0,&lt;1</code>。Windows 仍由 DirectML 选卡，正文/表格/印章检测优先同卡 WebGPU→DirectML→CPU；Linux 用 Vulkan WebGPU 并保留 Intel 架构白名单。表格结构模型（UNet/LynxTSR/合并头）始终走 ONNX Runtime，优先 CUDA EP 且关闭 TF32（<code>MINERU_TABLE_DEVICE=cpu</code> 跳过）。</p>
 <p class="small">（4.4.6）Apple Silicon MPS：PP-OCRv6 文字检测走形状无关的 Metal 卷积内核（BN 折叠、避免逐尺寸 pad/pool 计算图），减少不同裁剪尺寸首轮重复编译；该路径要求 macOS arm64 的 <code>torch&gt;=2.14.0</code>，旧版 torch 自动保留 CPU 检测路径。其他平台 torch 下限仍是 <code>2.7.0</code>。</p>
 <p class="small">（4.5）Basic PDF OCR 默认在受支持 GPU（Windows/Linux NVIDIA 或 AMD、macOS Torch MPS 且 ≥16 GiB 统一内存）上允许两个并发窗口，内存不足自动退回单窗，CPU 保持单窗；<code>MINERU_MAX_CONCURRENT_WINDOWS=1</code> 关闭，<code>2</code> 显式允许。小模型仓库改为 <code>MinerU-4.5_models_torch</code>/<code>_onnx</code>，默认公式模型为 PP-FormulaNet Plus-M Lite（R4）。</p>
+<p class="small">（4.5.5–4.5.8）原生格式扩为 WPS Office（<code>.wps</code>/<code>.et</code>/<code>.dps</code>）、Apple iWork 单文件（<code>.pages</code>/<code>.numbers</code>/<code>.key</code>）与 LaTeX（<code>.tex</code>/<code>.latex</code>，≤8 MiB UTF-8），全部固定 Flash/txt；LaTeX 不再是纯文本直读格式，<code>.tif</code> 归入图片。WPS 按内容识别为对应 Office 格式，原始后缀写入 <code>extensions.source_file_suffix</code>；<code>mineru-kit parse</code> 单文件原生格式显式质量档位仍报错，批量中归一为 Flash。Middle JSON 2.1（4.5.6）统一视觉父框（含同页题注/脚注）与主体框，截图/Content List 等派生输出仍用主体框。DocVortex 底线 4.5.7 起为 <code>&gt;=0.11.2,&lt;0.12</code>；<code>mineru-webui==4.5.8</code>（macOS 另需 <code>pypdf&gt;=5.6.0</code>）。OCR 模式下 Basic 额外启用弱表格/正文复核与局部识别裁片；Standard/Advanced 的 VLM 识别与回退规则不变。</p>
 
 <h2 id="service-tier">5. 服务档位上限</h2>
 <p><code>api-server --tier</code> 与 WebUI 的 <code>--tier</code> 控制<strong>最高开放档位</strong>，并包含较低档位：</p>
@@ -111,7 +113,7 @@
 <h2 id="pitfalls">6. 常见误区</h2>
 <ul>
   <li><strong>“tier 就是模型大小”</strong>：tier 决定是否使用 VLM、是否两阶段、是否做图片分析。</li>
-  <li><strong>“flash 一定最差”</strong>：原生格式（Office/EPUB/OFD/HTML/CSV）只有 flash，质量由格式解析决定。</li>
+  <li><strong>“flash 一定最差”</strong>：原生格式（Office/WPS/iWork/LaTeX/EPUB/OFD/HTML/CSV）只有 flash，质量由格式解析决定。</li>
   <li><strong>“Standard 与 Advanced 是两套模型”</strong>：两者共用部署模型；Advanced 增加推理投入与图片分析。</li>
   <li><strong>“显式档位不受支持时会自动降级”</strong>：不会；显式请求不支持的档位返回错误。</li>
   <li><strong>“配置了远端地址就会上传”</strong>：不会；必须显式 <code>--remote</code> 或规则允许。</li>
@@ -125,7 +127,7 @@
   <li><a href="../../../../mineru/backend/analysis/pdf/ocr.py">mineru/backend/analysis/pdf/ocr.py</a> — OCR/MFR 启用规则</li>
 </ul>
 
-<p class="footer">MinerU 4.5.4 · 参考文档 · 有疑问随时向教师（agent）提问。</p>
+<p class="footer">MinerU 4.5.8 · 参考文档 · 有疑问随时向教师（agent）提问。</p>
 
 </div>
 </body>

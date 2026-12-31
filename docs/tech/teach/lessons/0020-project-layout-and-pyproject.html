@@ -36,11 +36,12 @@
 ├── skills/               ← 仓库内置的 Agent 技能
 ├── pyproject.toml        ← 核心包的打包与工具配置
 ├── mkdocs.yml            ← 文档站配置
+├── CONTRIBUTING.md       ← （4.5.7）贡献指南（中英文），含样例与 AI 验证规则
 └── AGENTS.md             ← 编码规范</code></pre>
 <ul>
   <li><strong>扁平布局</strong>：包和 <code>pyproject.toml</code> 在同一层。另一种是 <strong>src 布局</strong>（<code>src/mineru/</code>），好处是强制「安装后才能 import」，避免误用工作目录同名包。</li>
   <li>本仓库选扁平布局，并通过 <code>[tool.setuptools.packages.find] include = ["mineru", "mineru.*"]</code> + <code>namespaces = false</code> 精确圈定核心包打包范围，同时设 <code>include-package-data = false</code>，只在 <code>[tool.setuptools.package-data]</code> 列出运行时文件——不会把 <code>tests/</code>、<code>docs/</code> 或工作区 WebUI 资源带进核心包。</li>
-  <li><strong>（4.5）两个分发包</strong>：核心包 <code>mineru</code> 与 <code>webui/</code> 下的 <code>mineru-webui</code>（Python 包名 <code>mineru_webui</code>）同仓库维护、版本对齐（<code>mineru-webui==4.5.4</code>）。核心包只保留 <code>mineru-webui</code> 命令入口并惰性导入 <code>mineru_webui</code>；Gradio、beautifulsoup4、tinycss2 等只在 WebUI 包的依赖里。</li>
+  <li><strong>（4.5）两个分发包</strong>：核心包 <code>mineru</code> 与 <code>webui/</code> 下的 <code>mineru-webui</code>（Python 包名 <code>mineru_webui</code>）同仓库维护、版本对齐（<code>mineru-webui==4.5.8</code>）。核心包只保留 <code>mineru-webui</code> 命令入口并惰性导入 <code>mineru_webui</code>；Gradio、beautifulsoup4、tinycss2 等只在 WebUI 包的依赖里（4.5.7 起 macOS 另加 <code>pypdf&gt;=5.6.0</code> 供 Quick Look 预览合并 PDF）。</li>
   <li>代价：在仓库根运行解释器时，当前目录会被加入 <code>sys.path</code>，可能遮蔽安装版本（环境课程里的「cwd 遮蔽」就是它）。</li>
 </ul>
 
@@ -53,12 +54,12 @@
     <tr><td><code>[project]</code></td><td>名称 <code>mineru</code>、<code>requires-python = "&gt;=3.11,&lt;3.15"</code>、license、readme、classifiers——分发包的元数据。</td></tr>
     <tr><td><code>dynamic = ["version"]</code></td><td>版本号不写死；由 <code>[tool.setuptools.dynamic] version = { attr = "mineru.version.__version__" }</code> 从源码读取——单一事实来源。</td></tr>
     <tr><td><code>dependencies</code></td><td>运行时必需依赖（docvortex、fastapi、onnx、onnxruntime-windowsml / onnxruntime、onnxruntime-ep-webgpu、pillow、psutil 等），带平台条件标记。</td></tr>
-    <tr><td><code>[project.optional-dependencies]</code></td><td>可选分组：<code>dev</code>（lxml-stubs）、<code>test</code>（pytest、pytest-xdist、reportlab、psutil 等）、<code>torch</code>（torch/transformers/accelerate）、<code>full</code>（只加推理引擎：vLLM/LMDeploy）、<code>webui</code>（<code>mineru-webui==4.5.4</code>）、<code>all</code>（= full + webui）。安装时写 <code>mineru[webui]</code> / <code>mineru[all]</code>。</td></tr>
+    <tr><td><code>[project.optional-dependencies]</code></td><td>可选分组：<code>dev</code>（lxml-stubs）、<code>test</code>（pytest、pytest-xdist、reportlab、psutil 等）、<code>torch</code>（torch/transformers/accelerate）、<code>full</code>（只加推理引擎：vLLM/LMDeploy）、<code>webui</code>（<code>mineru-webui==4.5.8</code>）、<code>all</code>（= full + webui）。安装时写 <code>mineru[webui]</code> / <code>mineru[all]</code>。</td></tr>
     <tr><td><code>[project.scripts]</code></td><td>命令行入口表（见 §3）——把「命令名」映射到「模块:函数」。</td></tr>
     <tr><td><code>[tool.*]</code></td><td>ruff（line-length 128、规则集）、pytest（testpaths、addopts、markers）、setuptools 包发现与 <code>package-data</code> 等工具配置。</td></tr>
   </tbody>
 </table>
-<p class="small">（4.5.4）看一个真实的平台条件改动：<code>dependencies</code> 的 <code>docvortex</code> 底线为 <code>&gt;=0.9.5,&lt;0.10</code>；Windows x64 用 <code>onnxruntime-windowsml&gt;=1.30.1,&lt;2</code>，其他平台用 <code>onnxruntime</code>，且所有平台都装 <code>onnxruntime-ep-webgpu&gt;=0.6.0,&lt;1</code>；<code>torch</code> extra 按平台分两条（macOS arm64 要 <code>&gt;=2.14.0,&lt;3</code>，其他平台 <code>&gt;=2.7.0,&lt;3</code>），并升级到 <code>transformers&gt;=5.25.1,&lt;6</code>。<code>full</code> 的 <code>vllm&gt;=0.35.0,&lt;0.36.0</code> 也带 <code>sys_platform == 'linux'</code> marker；<code>webui</code> 用精确版本 <code>mineru-webui==4.5.4</code> 与核心包对齐。</p>
+<p class="small">（4.5.8）看一个真实的平台条件改动：<code>dependencies</code> 的 <code>docvortex</code> 底线为 <code>&gt;=0.11.2,&lt;0.12</code>；Windows x64 用 <code>onnxruntime-windowsml&gt;=1.30.1,&lt;2</code>，其他平台用 <code>onnxruntime</code>，且所有平台都装 <code>onnxruntime-ep-webgpu&gt;=0.6.0,&lt;1</code>；<code>torch</code> extra 按平台分两条（macOS arm64 要 <code>&gt;=2.14.0,&lt;3</code>，其他平台 <code>&gt;=2.7.0,&lt;3</code>），并升级到 <code>transformers&gt;=5.25.1,&lt;6</code>。<code>full</code> 的 <code>vllm&gt;=0.35.0,&lt;0.36.0</code> 也带 <code>sys_platform == 'linux'</code> marker；<code>webui</code> 用精确版本 <code>mineru-webui==4.5.8</code> 与核心包对齐；<code>webui/pyproject.toml</code> 自己声明 <code>mineru==4.5.8</code>、<code>gradio&gt;=6.32,&lt;7</code> 与 <code>pypdf&gt;=5.6.0; sys_platform == 'darwin'</code>。<code>[project]</code> 的 description 与 keywords 随 4.5.7 的 WPS/iWork/LaTeX 支持而更新（新增 <code>iwork</code>、<code>latex</code> 关键词）。</p>
 
 <h2 id="scripts">3. 入口点：命令是怎么来的</h2>
 <pre><code># pyproject.toml — 本仓库全部 7 个命令
@@ -167,7 +168,7 @@ markers = [
   <a class="next" href="../index.html#reference">参考文档 →</a>
 </nav>
 
-<p class="footer">MinerU 4.5.4 · 课程 20 · 参考：<a href="../reference/project-layout.html">布局速查</a> · <a href="../reference/architecture-map.html">架构地图</a></p>
+<p class="footer">MinerU 4.5.8 · 课程 20 · 参考：<a href="../reference/project-layout.html">布局速查</a> · <a href="../reference/architecture-map.html">架构地图</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

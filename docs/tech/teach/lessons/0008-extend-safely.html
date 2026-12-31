@@ -92,6 +92,7 @@
 # 测试标记：torch / accelerator / e2e / smoke / slow / remote / full_stack
 #                                                        / isolated_home / lifecycle</code></pre>
 <p class="small">（4.5）仓库现在发布两个分发包：核心 <code>mineru</code> 与独立 <code>mineru-webui</code>（源码在 <code>webui/mineru_webui/</code>，自带 <code>webui/pyproject.toml</code>）。UI、Gradio、离线预览相关改动放 WebUI 包，不要重新把 gradio/beautifulsoup4/tinycss2 引进核心包；核心包通过 <code>mineru.kit.commands.webui</code> 这一入口惰性导入 <code>mineru_webui</code>。新增模型/Basic 阶段能力时，同时检查 <code>model/runtime/execution.py</code>（窗口并发与设备名额）、<code>backend/analysis/pdf/rectify.py</code>（矫正页几何）与 <code>integrations/source_geometry.py</code>（原文坐标映射）是否需要在你的改动中保持不变量。</p>
+<p class="small">（4.5.6–4.5.8）新增输入格式时：<code>IWORK_EXTENSIONS</code>/<code>TEX_EXTENSIONS</code>/<code>WPS_EXTENSIONS</code> 都在 <code>filetypes.py</code>，LaTeX 已从 <code>TEXT_EXTENSIONS</code> 移到 Flash 原生解析，iWork 目录包必须被拒绝（<code>file_scan</code>/parser/watch 均跳过或报 <code>file_type_unsupported</code>），<code>.key</code> 需通过 <code>validate_keynote_file</code>；原始后缀经 <code>source_file_suffix</code> 传到 <code>_build_model_json</code>。协议不变量（AGENTS.md）：Middle JSON 2.1 视觉父框取同页子框（主体 + 已绑定题注/脚注）的最小外接矩形，PDF/OFD 主体框必填，截图与派生输出保留主体坐标；局部识别裁片（<code>block_crops.py</code>）不写来源矩阵。新增识别阶段代码先读 <code>ocr_recovery.py</code> 的弱 OCR 复核、<code>native_table.py</code> 的原生表格回填与 <code>text/diagnostics.py</code> 的文字覆盖告警，避免绕过 OCR/表格/诊断链路。仓库还新增了 <code>CONTRIBUTING.md</code> / <code>CONTRIBUTING_zh-CN.md</code>，提交前按其中的样例与 AI 验证规则自查。</p>
 
 <h2 id="quiz">8. 检索练习</h2>
 
@@ -136,6 +137,7 @@
   <li><strong> Case：</strong>“支持 <code>.xlsx</code> 里的多工作表拆成多 page”——列出全部改动点与护栏检查结论。</li>
   <li><strong>Case：</strong>“给 WebUI 加一个‘再解析一次’按钮”——哪个服务承担执行？需要什么 API 变更？会不会破坏缓存语义？</li>
   <li><strong>Case：</strong>“新模型引擎想支持 AMD GPU”——引擎选择逻辑里需要动哪几行？auto 与显式选择的差别是什么？</li>
+  <li><strong>（4.5.7）Case：</strong>“支持 <code>.md</code>/<code>.tex</code> 以外的另一门标记语言源码作为原生格式”——列出 <code>filetypes.py</code>、<code>TEXT_EXTENSIONS</code>/<code>FLASH_ONLY_PARSE_EXTENSIONS</code>、<code>doc_analyze</code> 路由、<code>source_file_suffix</code>、MIME、Doclib 排除与测试各要改什么；并说明为什么不能直接复制一份 DocVortex 解析器。</li>
 </ol>
 <p class="small muted">建议把答案写成一份简短的改动计划发给教师（agent）复核。</p>
 
@@ -155,7 +157,7 @@
   <a class="next" href="0009-debugging.html">课程 09 · 排障手册：错误码 → 根因 → 动作 →</a>
 </nav>
 
-<p class="footer">MinerU 4.5.4 · 课程 08 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/tier-matrix.html">档位矩阵</a></p>
+<p class="footer">MinerU 4.5.8 · 课程 08 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/tier-matrix.html">档位矩阵</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

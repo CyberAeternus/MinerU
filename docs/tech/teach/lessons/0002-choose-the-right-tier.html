@@ -69,7 +69,7 @@ _EFFORT_BY_TIER = {
 </div>
 
 <div class="callout">
-  <strong>关键边界：</strong>原生格式（Office/ODF/EPUB/OFD/HTML/MHTML/CSV/TSV）没有 basic/standard/advanced。CLI 单文件显式质量档位会报错；Python SDK 与批量入口会归一为 <code>flash</code>。
+  <strong>关键边界：</strong>原生格式（Office/WPS Office/ODF/EPUB/OFD/HTML/MHTML/CSV/TSV、Apple iWork 与 LaTeX）没有 basic/standard/advanced。CLI 单文件显式质量档位会报错；Python SDK 与批量入口会归一为 <code>flash</code>。
 </div>
 
 <h2 id="engines">3. 引擎选择</h2>
@@ -109,6 +109,7 @@ return "llama-cpp"
   <strong>设备决策只做一次：</strong><code>model.onnx_device=auto</code> 下，确认独显的总显存四舍五入后至少 6 GB 才直接用 GPU；不足或无法读取直接 CPU（不下载校准模型、不再试集显）。自动 tier、llama.cpp 自动模式与默认小模型加载共享 <code>resolve_runtime_device()</code> 的进程快照；配置改写不影响当前进程，改默认设备要重启。
 </div>
 <p class="small">（4.5）ONNX 运行时在 Windows x64 改为 <code>onnxruntime-windowsml</code>，所有平台都安装 <code>onnxruntime-ep-webgpu&gt;=0.6.0</code>；Windows 仍用 DirectML 选卡，正文/表格/印章检测优先同卡 WebGPU，Linux 走 Vulkan WebGPU。表格结构模型（UNet / LynxTSR / 合并头）始终走 ONNX Runtime 并优先 CUDA EP（<code>MINERU_TABLE_DEVICE=cpu</code> 可跳过）；正文检测按设备选 PP-OCRv6 Tiny Det（CPU）或 Small Det（GPU），表格检测始终 Small Det。WebUI 已拆为独立 <code>mineru-webui</code> 包，基础包不再包含 Gradio。</p>
+<p class="small">（4.5.7）原生格式名单扩充：WPS Office（<code>.wps</code>/<code>.et</code>/<code>.dps</code>，按内容识别为对应 Office 格式）、Apple iWork 单文件（<code>.pages</code>/<code>.numbers</code>/<code>.key</code>；目录包不受支持，需另存为单文件；<code>.key</code> 会校验确实是 Keynote 容器）、LaTeX 源码（<code>.tex</code>/<code>.latex</code>，≤ 8 MiB UTF-8、单逻辑页）。<code>.tex</code>/<code>.latex</code> 从“纯文本直读”改为本地 Flash 原生解析，因此 <code>mineru parse paper.tex</code> 现在会走解析而不是返回 <code>parse_not_required</code>；<code>.tif</code> 也已归入图片（与 <code>.tiff</code> 等价）。</p>
 
 <h2 id="defaults">4. 默认选择规则</h2>
 <table>
@@ -170,6 +171,7 @@ return "llama-cpp"
   <li><strong>Windows + CPU + 只装了基础包</strong>，用户要“正常阅读质量”。选哪档？实际会跑哪些模型？</li>
   <li><strong>Linux + NVIDIA + 已装 vLLM</strong>，要处理大量 PDF。选哪档？VLM 引擎是什么？</li>
   <li><strong>用户上传一个 <code>.docx</code></strong>，并显式要求 <code>--tier standard</code>。会发生什么？</li>
+  <li><strong>用户上传一个 <code>.tex</code> 或 <code>.pages</code></strong>，希望“用标准档好好解析”。会发生什么？如果给的是 <code>.pages</code> 目录包，又会怎样？</li>
   <li><strong>配置了 <code>model.vlm.server_url</code></strong>，但机器上没装任何本地 VLM 引擎。standard 能跑吗？</li>
 </ol>
 <p class="small muted">核对：场景 1–2 见 <a href="../reference/tier-matrix.html">档位矩阵</a> 的引擎表；场景 3 见“常见误区”；场景 4 见 <a href="../../../next/tiers.md">docs/next/tiers.md</a> 的“数据、模型与隐私”。</p>
@@ -190,7 +192,7 @@ return "llama-cpp"
   <a class="next" href="0003-pdf-pipeline-stages.html">课程 03 · PDF 流水线：窗口内的阶段与回退 →</a>
 </nav>
 
-<p class="footer">MinerU 4.5.4 · 课程 02 · 参考：<a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.8 · 课程 02 · 参考：<a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

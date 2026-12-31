@@ -58,6 +58,9 @@
 <div class="callout">
   <strong>（4.5）OCR 页自动矫正：</strong>OCR 模式默认在布局预测后对整页执行旋转、倾斜、剪切与透视矫正（<code>backend/analysis/pdf/rectify.py</code>）；无法安全使用联合变换时保留无损直角旋转。后续 OCR、版面框和正文坐标都以矫正页为准，因此<strong>不能再拿原文像素坐标直接套块 bbox</strong>。回到原文标框时读取 Middle JSON 的 <code>extensions.mineru_source_transforms</code>：键为原文零基页号字符串，值为 3×3 逆变换矩阵，将矫正页归一化点左乘矩阵再除以第三分量即可映射回原页显示方向（矩形投影四角后取外接框）。WebUI 与 Doclib 截图自动完成映射。默认开启，可用 <code>model.page_rectification=false</code> 或环境变量 <code>MINERU_MODEL_PAGE_RECTIFICATION=false</code> 关闭；Advanced 在联合矫正页复用 V4 版面，但仍保留 <code>tier="advanced"</code> 与实际图片分析设置。
 </div>
+<div class="callout">
+  <strong>（4.5.7–4.5.8）页面矫正与局部识别裁片：</strong>整页矫正由 <code>rectify_layout_page()</code> 一次选定投影：小角度弱候选（0.75° 起）必须由页面不同区域的长边共同支持，否则退回原图或纯直角旋转；整页变换被否决时仍可独立做局部块处理。布局确定后，<code>backend/analysis/pdf/block_crops.py</code> 为横排文字与独立公式构建<strong>局部识别裁片</strong>：在当前页矩形、原图矩形和局部四角拉平图之间择优，必要时回取仅做直角回正的原图（利于短页码与混合方向扫描件；整页转过直角后，只对唯一匹配的竖长页码比较原图与矫正页的识别结果，原图须明确胜出才替换）。相邻块重叠区只在识别副本里用<strong>遮罩</strong>遮白，避免跨块重复文字或表格边缘重复格。拉平、回取与遮罩都<strong>不改变块坐标，也不新增 <code>mineru_source_transforms</code></strong>——OCR 行框写入前已变换回当前页，调用方无需再对单块做逆变换。整页联合矫正后，Basic 表格选型把“矫正过”传给 <code>prepare_table_structure(joint=True)</code>：网格证据不足时优先 LynxTSR；只有横竖线都支持分格且结构存在穿线/切字风险时才用 UNet 复核，规整全线表仍可首选 UNet。
+</div>
 
 <h2 id="native-text">4. 原生文本 vs OCR</h2>
 <pre><code># backend/analysis/pdf/text/content.py —— txt 模式优先用 PDF 文本层
@@ -76,6 +79,9 @@ if not isinstance(page_char_count, int) or page_char_count <= MAX_NATIVE_TEXT_CH
 <ul>
   <li>同一区域不会同时被“文本层 + 公式/表格”重复消费。</li>
   <li>文本证据支持快照缓存（<code>PageSnapshotCache</code>），同页在布局与正文阶段复用，随后逐页释放。</li>
+  <li>（4.5.7–4.5.8）孤立空框去重：只移除被相近行高、已填充框覆盖且内部确有可见字形的空框，避免同一行被重复识别；多行框不会吞掉独立行。表格单元格与纵向表格行改用完整矩形/字形中心判断，不再套用正文基线规则。</li>
+  <li>（4.5.7–4.5.8）后置 OCR 与文字系统保护：需要 OCR 复核的 span 会另存排除映射错误后的原文；若原文含拉丁/中日韩之外的原生文字系统（如阿拉伯、西里尔）而本地 Basic PP-OCRv6（ch）识别结果未保留这些文字，则保留原文而不是被 OCR 替换。<code>text/diagnostics.py</code> 在文档收尾汇总两类告警：TXT 模式低原生文字覆盖页逐页告警；不支持文字被送进 OCR 或高对比页 OCR 近空时每份文档提示一次改用 VLM 档位。</li>
+  <li>（4.5.7）RTL 文本：仅由强从右向左字符组成的正文片段按阅读方向逆序拼接（<code>is_rtl_text_fragment</code>），保留原始 span 几何与字符顺序；双向混排、数字与显式方向控制符不参与重排。Flash 原生行的片段拼接同样按 RTL 反转。</li>
 </ul>
 
 <h2 id="ocr-mfr">5. OCR 与公式的启用矩阵</h2>
@@ -121,8 +127,9 @@ def raise_unrecoverable_text_error(error: Exception) -> None:
 <ul>
   <li><strong>印章（4.5.3）</strong>：medium/high 用独立 PP-OCRv4 印章 OCR 模型；xhigh 由 VLM 结果补图片容器。检测到位于表格内或跨越表边的印章时，MinerU 单独输出印章原裁图与印章文字，并在可区分红墨时淡化红墨，避免印章文字混入单元格或遮住表格线。</li>
   <li><strong>视觉素材（4.5）</strong>：<code>_attach_visual_block_images</code> 按块 bbox 裁剪页面图挂到 image/table/chart/equation 块；所有解析切图统一输出有损 WebP（<code>quality=90, method=0</code>），Tasks/WebUI 的 LaTeX 导出再把引用的 WebP 转成 PNG 并同步更新 <code>.tex</code>。段内小图能够可靠定位插入点时，后处理在正文中生成 <code>[IMG-1]</code> 页内链接（<code>backend/postprocess/inline_images.py</code>），每页从 1 重新编号。</li>
-  <li><strong>公式编号</strong>：编号块合并进相邻公式块（<code>optimize_hybrid_formula_number_blocks</code>），保证裁图包含编号区域；4.5.1–4.5.3 还修复了 LaTeX 环境截断补全、嵌套顺序与 <code>align</code>/<code>align*</code> 区分。</li>
+  <li><strong>公式编号</strong>：编号块合并进相邻公式块（<code>optimize_hybrid_formula_number_blocks</code>），保证裁图包含编号区域；4.5.1–4.5.3 还修复了 LaTeX 环境截断补全、嵌套顺序与 <code>align</code>/<code>align*</code> 区分。4.5.7 起 VLM 公式把误写在 <code>\text{...}</code> 内、带括号的上下标移回数学模式（<code>move_text_scripts_to_math</code>），数字直接作底、文字仍保持正体，避免重音命令与参数被拆开。</li>
   <li><strong>表格（4.5）</strong>：basic 用表线与文字布局在 <strong>UNet</strong> 和 <strong>LynxTSR</strong> 之间自动选结构模型，跨页表格可在页窗内并行 OCR 与结构识别，印章不再阻断跨页合并；standard/advanced 文本模式先尝试 PDF 原生表格，复杂表回退模型。4.5.1 还在 Advanced 文本层/OCR 中加入标题可见性位置校验、正文下半区脚注恢复，并保留 VLM 表格结构。</li>
+  <li><strong>表格修复（4.5.7–4.5.8）</strong>：<code>native_table.py</code> 用表格线、行底色与文字位置探测漏检的原生表格（含图题与图注之间的表格证据），仅在结构守恒时替换；被拆成两段的原生表按接缝证据重新合并（<code>_merge_split_native_tables</code>）。V4 版面后处理新增 <code>_merge_text_tails</code>（吸收跨过同类正文/脚注下沿的重复末行）与 <code>_merge_split_table_orphans</code>（吸收相邻对齐表框之间偏离中线的窄小列内残行）；OCR det 结果按块去重（保留面积/高度更大者）。Basic 文本模式<b>用 PDF 可见文字回填表格</b>（<code>NativeTableOcrEngine</code>：主检测框与结构模型补读共用坐标与回退，补读失败保留原生文字），减少西里尔字母等被 OCR 误改；Basic OCR 对漏检表格和弱正文/段标题用首次 V4 推理的候选做一次复核（<code>ocr_recovery.py</code>；候选最低分 0.2，保留 <code>image/text/paragraph_title/table</code> 四类）。</li>
   <li><strong>宽幅图片（4.5）</strong>：自动分页检出至少三个独立折面时按从左到右拆分（<code>axis="x"</code>，仅栏间留白或单条中缝时保持整页）；Standard OCR 对明显缩小的宽幅单图优先从验证过的整页原图裁取小正文框，保留版面与页码，已纠偏、无法确认原图坐标或超过像素预算时仍用渲染图。</li>
 </ul>
 
@@ -169,13 +176,14 @@ def raise_unrecoverable_text_error(error: Exception) -> None:
   <li>在 <code>mineru/backend/analysis/pdf/window.py</code> 找到窗口大小的环境变量名，并说出非法值的行为。</li>
   <li>在 <code>mineru/backend/analysis/pdf/formulas.py</code> 找到行间公式回填的校验：如果一个 bbox 匹配到两个 equation 块会发生什么？</li>
   <li>在 <code>mineru/backend/analysis/pdf/tables.py</code> 找到表格分类失败时的处理，并解释为什么它不阻断无线模型。</li>
+  <li>（4.5.8）在 <code>mineru/backend/analysis/pdf/block_crops.py</code> 找到 <code>build_block_crops</code> 与 <code>build_overlap_mask_crops</code>，说明为什么局部裁片不写入 <code>mineru_source_transforms</code>；再在 <code>ocr_recovery.py</code> 找到候选最低分 <code>_RECOVERY_SCORE</code> 的使用位置。</li>
 </ol>
 <p class="small muted">核对：<a href="../reference/tier-matrix.html">档位矩阵</a> 的“阶段行为差异”与你读到的启用矩阵应完全一致。</p>
 
 <h2 id="source">10. 主源</h2>
 <ul>
   <li><strong>首选：</strong><a href="../../../../mineru/backend/analysis/pdf/window.py">mineru/backend/analysis/pdf/window.py</a> — 窗口编排的唯一事实来源。</li>
-  <li>配合阅读：<a href="../../../next/tiers.md">docs/next/tiers.md</a>（切片回退规则）、<a href="../../../../mineru/model/vlm/text_recognition.py">mineru/model/vlm/text_recognition.py</a>（不可恢复错误清单）。</li>
+  <li>配合阅读：<a href="../../../next/tiers.md">docs/next/tiers.md</a>（切片回退规则）、<a href="../../../../mineru/model/vlm/text_recognition.py">mineru/model/vlm/text_recognition.py</a>（不可恢复错误清单）、<a href="../../../../mineru/backend/analysis/pdf/block_crops.py">block_crops.py</a>（局部识别裁片/遮罩）、<a href="../../../../mineru/backend/analysis/pdf/ocr_recovery.py">ocr_recovery.py</a>（弱 OCR 复核）、<a href="../../../../mineru/backend/analysis/pdf/native_table.py">native_table.py</a>（原生表格回填与拆表合并）、<a href="../../../../mineru/backend/analysis/pdf/text/diagnostics.py">text/diagnostics.py</a>（文字覆盖告警）。</li>
 </ul>
 
 <div class="callout">
@@ -188,7 +196,7 @@ def raise_unrecoverable_text_error(error: Exception) -> None:
   <a class="next" href="0004-results-and-rendering.html">课程 04 · 结果协议与九种渲染 →</a>
 </nav>
 
-<p class="footer">MinerU 4.5.4 · 课程 03 · 参考：<a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.8 · 课程 03 · 参考：<a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

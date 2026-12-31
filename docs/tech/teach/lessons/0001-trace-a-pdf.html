@@ -73,11 +73,21 @@ if source_suffix not in PAGE_RANGE_PARSE_EXTENSIONS and page_range.strip():
     raise InvalidRequestError("page_range_invalid", ...)
 
 # 4) PDF 只保留请求页；坏页会被记录，稍后补空占位
-file_bytes, retained, broken = self._maybe_adjust_pdf_bytes(file_bytes, suffix, page_range)</code></pre>
+file_bytes, retained, broken = self._maybe_adjust_pdf_bytes(file_bytes, suffix, page_range)
+
+# 5) 4.5.7：原始后缀单独记录；iWork 目录包不被当作文档，.key 需通过 Keynote 容器校验
+source_file_suffix = path.suffix[1:].lower() or None
+if has_iwork_suffix(path) and path.is_dir():
+    raise InvalidRequestError("file_type_unsupported", "Save the iWork package as a single file.", "input")</code></pre>
+<p class="small">（4.5.7）<code>source_file_suffix</code> 只保留原始文件最后一个扩展名（小写、无前导点，如 <code>photo.JPEG</code> → <code>jpeg</code>），写入 Model/Middle JSON 的 <code>extensions.source_file_suffix</code>；解析格式仍由 <code>metadata.file_suffix</code> 表达（WPS 文件按内容识别为 <code>doc/docx</code>、<code>xls/xlsx</code>、<code>ppt/pptx</code>，图片转 PDF 后为 <code>pdf</code>）。</p>
 
 <h3 id="d2">决策点 2：交给哪个分析器？</h3>
 <p><code>doc_analyze()</code> 是统一门面。它先校验参数，再按后缀显式路由：</p>
-<pre><code>if file_suffix == "pdf":
+<pre><code>if file_suffix in ("pages", "numbers", "key", "tex"):
+    # 4.5.7：iWork 单文件与 LaTeX 源码走 DocVortex 原生分析，读取正文时一并返回源属性
+    native = analyze(file_bytes, file_suffix=file_suffix)
+    result = AnalysisResult(native.model_json.pages, effort="flash", parse_mode="txt", ...)
+elif file_suffix == "pdf":
     result = analyze_pdf(...)          # PDF：窗口流水线
 elif file_suffix in ("csv", "tsv"):
     result = analyze_csv(...)          # 原生 Flash
@@ -90,7 +100,8 @@ elif file_suffix == "mhtml":
 elif file_suffix == "ofd":
     result = analyze_ofd(...)
 else:
-    result = analyze_office(...)       # Office / ODF / RTF</code></pre>
+    result = analyze_office(...)       # Office / WPS / ODF / RTF</code></pre>
+<p class="small">（4.5.7）<code>IWORK_EXTENSIONS</code>（<code>pages</code>/<code>numbers</code>/<code>key</code>）与 <code>TEX_EXTENSIONS</code>（<code>tex</code>/<code>latex</code>）加入 <code>FLASH_ONLY_PARSE_EXTENSIONS</code>；<code>tex</code>/<code>latex</code> 不再是“纯文本直读”格式（<code>TEXT_EXTENSIONS</code> 已移除），<code>mineru parse paper.tex</code> 会真正解析。WPS 扩展名 <code>wps</code>/<code>et</code>/<code>dps</code> 归入 <code>OFFICE_EXTENSIONS</code>；<code>tif</code> 也加入 <code>IMAGE_EXTENSIONS</code>。</p>
 
 <h3 id="d3">决策点 3：PDF 用哪条执行路径？</h3>
 <p>这是最重要的分叉，发生在 <code>_prepare_analysis()</code>：</p>
@@ -135,13 +146,13 @@ with local_model_stage(hybrid_model.device):
 <p class="small">（4.5）OCR 模式的“准备”阶段还会在布局预测后执行整页矫正（旋转、倾斜、透视），后续 OCR 与块 bbox 都基于矫正页；原文定位所需的页号→3×3 逆变换保存在 <code>extensions.mineru_source_transforms</code>。<code>model.page_rectification=false</code>（或环境变量 <code>MINERU_MODEL_PAGE_RECTIFICATION=false</code>）可关闭。</p>
 
 <h3 id="d5">决策点 5：结果如何变成公开协议？</h3>
-<pre><code># 1) 分析结果先包装为 ModelJson（内部对象）
-model_json = _build_model_json(result, file_suffix, page_index_map, source_properties)
+<pre><code># 1) 分析结果先包装为 ModelJson（内部对象；4.5.7 起同时写入 source_file_suffix）
+model_json = _build_model_json(result, file_suffix, page_index_map, source_properties, source_file_suffix)
 
 # 2) DocVortex 做确定性后处理；MinerU 只在 PDF 上追加可选 LLM 增强
 middle_json = model_json_to_middle_json(model_json, llm_aided_config=get_config().llm_aided)
 
-# 3) 返回 ParseResult；渲染与保存都从 MiddleJson 出发
+# 3) 返回 ParseResult；渲染与保存都从 MiddleJson 出发（4.5.6 起 schema_version=2.1）
 return ParseResult(middle_json=middle_json)</code></pre>
 
 <div class="callout">
@@ -211,7 +222,7 @@ return ParseResult(middle_json=middle_json)</code></pre>
   <a class="next" href="0002-choose-the-right-tier.html">课程 02 · 选对档位：tier、effort 与引擎 →</a>
 </nav>
 
-<p class="footer">MinerU 4.5.4 · 课程 01 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.8 · 课程 01 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

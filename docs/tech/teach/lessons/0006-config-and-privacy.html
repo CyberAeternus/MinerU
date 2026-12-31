@@ -85,6 +85,8 @@ if remote and tier == "flash":
   <li><strong>（4.4.5）默认 home 权限收紧</strong>：日志或锁可能先在宽松 umask 下创建 <code>~/.mineru</code>。启动时仅在<strong>默认</strong> home（未设置 <code>MINERU_HOME</code>/<code>MINERU_CONFIG</code>、绝对路径且非符号链接、属于当前用户）移除组/其他用户的写权限（<code>0o022</code>），并记一条 warning；显式指定的 home/config 目录和符号链接<strong>不改权限</strong>，仍由凭证保护逻辑校验，组/其他用户可写时直接报 <code>PermissionError</code>。已有配置文件或需要新建凭证时才执行这一步，纯环境变量提供 token 时不动目录权限。</li>
   <li><strong>远程 VLM</strong>：<code>model.vlm.server_url</code> 非空即远程；远程模式不自动回退本地 VLM。</li>
   <li><strong>LLM 增强</strong>：两个功能默认关；任一启用时连接三项必须非空。默认模型为 <code>qwen3.8-flash</code>；<code>allow_partial_title_leveling</code> 默认 <code>false</code>，设为 <code>true</code> 后抽页结果也能按本次选中的标题建立局部层级（页码仍对应原文件）。</li>
+  <li><strong>（4.5.7）LLM 温度与快速失败</strong>：<code>llm_aided.send_temperature</code> 默认 <code>true</code>（环境变量 <code>MINERU_LLM_AIDED_SEND_TEMPERATURE</code>）；标题分级请求发送 <code>temperature=0.7</code>，跨页表格单元格续接发送 <code>0.1</code>。设 <code>false</code> 时两种请求都省略 <code>temperature</code>，适配只接受默认采样的模型服务。除 408/409/429 外的 4xx 视为不可重试错误，立即跳过重试；错误日志只记录状态码与安全的 code/type/param，不会输出 API Key；400 且服务端指出 <code>temperature</code> 被拒时，提示改设 <code>send_temperature=false</code>。</li>
+  <li><strong>Doclib 规则与主目录（4.5.5–4.5.7）</strong>：默认 exclude 规则只在新建数据库时写入 <code>exclude_rules</code>，用户删除后重启不会恢复；exclude/parsing 规则的 <code>~/</code> 前缀在匹配时展开为运行 Doclib 用户的主目录。MinerU 主目录、显式配置子目录、锁目录与部分缓存目录首次创建时都以私有权限原子创建（POSIX 0700；Windows 受保护 DACL 仅当前账户与 SYSTEM），已有目录仍按凭证规则校验。</li>
   <li><strong>Flash 版面回落</strong>：<code>flash.layout_confidence_threshold</code> 默认 <code>0.90</code>，环境变量 <code>MINERU_FLASH_LAYOUT_CONFIDENCE_THRESHOLD</code> 优先；4.5 起补跑模型为 PP-DocLayoutV4。</li>
   <li><strong>（4.5）页面矫正</strong>：<code>model.page_rectification</code> 默认 <code>true</code>，环境变量 <code>MINERU_MODEL_PAGE_RECTIFICATION=false</code> 关闭 OCR 整页旋转/倾斜/透视矫正；关闭后坐标直接是原页坐标。</li>
   <li><strong>（4.5）并发窗口与表格设备</strong>：<code>MINERU_MAX_CONCURRENT_WINDOWS</code> 默认 <code>auto</code>（受支持 GPU 上 Basic OCR 允许两窗；<code>1</code> 关闭、<code>2</code> 显式允许，CPU 始终单窗，MPS 双窗需 ≥16 GiB 统一内存）；<code>MINERU_TABLE_DEVICE</code> 默认 <code>auto</code>，<code>cpu</code> 跳过表格 CUDA，<code>cuda</code> 在缺 EP 时告警。</li>
@@ -95,6 +97,9 @@ if remote and tier == "flash":
 </ul>
 <div class="callout">
   <strong>（4.5）WebUI 离线预览与隐私：</strong>Office 类文件（DOC/DOCX、PPT/PPTX、XLS/XLSX、RTF、ODT/ODS/ODP）上传后，浏览器直接从当前 WebUI 读取原文件，由随 <code>mineru-webui</code> 分发的 exav 做只读预览，不再把文件链接交给第三方在线预览服务；公式、字体、Prism 与 Mermaid 也由站点本地 <code>/_mineru/render/</code> 路由提供。结果页保留独立沙箱；但上传的 HTML/MHTML 原文本身仍可能引用外部资源，下载 HTML 也保留 DocVortex 的原有外链。
+</div>
+<div class="callout">
+  <strong>（4.5.7）新增格式与导出内容的隐私提醒：</strong>WPS Office（<code>.wps</code>/<code>.et</code>/<code>.dps</code>）、Apple iWork（<code>.pages</code>/<code>.numbers</code>/<code>.key</code>）与 LaTeX 均为本地 Flash 原生解析，不因“配置了远端”而上传。<strong>分享前检查导出内容</strong>：Word 批注（<code>[C1]</code> 等上标链接）及其回复、批注作者与已解决批注默认进入导出；导出 DOCX 时批注保留为链接脚注，不能继续作为 Word 批注编辑；Keynote 默认跳过隐藏幻灯片但保留演讲者备注。WebUI 的 iWork/LaTeX 原文预览均在本地完成（Pages/Keynote 在 macOS 宿主可用系统 Quick Look 生成预览 PDF，仅在站点公开目录外的临时目录处理，随上传租期清理；Numbers 与 LaTeX 源码在浏览器内只读预览，LaTeX 不编译、不加载引用文件）。
 </div>
 
 <h2 id="quiz">6. 检索练习</h2>
@@ -149,6 +154,7 @@ if remote and tier == "flash":
   <li>用户说“我配了 API Key，为什么解析还是本地跑的？”——用不变量解释，并给出正确的远程使用命令。</li>
   <li>CI 环境只能用环境变量：怎样在不落盘的前提下启用远程 VLM？写出变量名。</li>
   <li><code>parse_server.remote.api_key</code> 与 <code>MINERU_API_KEY</code> 同时存在时，哪个生效？</li>
+  <li>模型服务在返回 400 时提示不接受 <code>temperature</code>；如何不改代码只用配置让 LLM 增强继续工作？</li>
 </ol>
 <p class="small muted">核对：场景 3 见“API Key 优先级”表格（SQLite 配置优先于环境变量）。</p>
 
@@ -168,7 +174,7 @@ if remote and tier == "flash":
   <a class="next" href="0007-http-and-router.html">课程 07 · HTTP 服务与 Router →</a>
 </nav>
 
-<p class="footer">MinerU 4.5.4 · 课程 06 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.8 · 课程 06 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

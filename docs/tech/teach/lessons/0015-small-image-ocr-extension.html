@@ -265,6 +265,15 @@ curl -X POST http://127.0.0.1:8010/v1/image-ocr \
     <li><strong>页面矫正</strong>：OCR 模式默认对页图做整页旋转/倾斜/透视矫正（<code>MINERU_MODEL_PAGE_RECTIFICATION=false</code> 可关），块坐标属于矫正页；若你把整页结果叠回原图，请用 <code>extensions.mineru_source_transforms</code> 的 3×3 逆矩阵映射，而不是改任意阈值。</li>
   </ul>
 </div>
+<div class="callout">
+  <strong>（4.5.7–4.5.8）整页 Layout 仍未给块？先看局部复核是否已经处理：</strong>
+  <ul>
+    <li><strong>局部识别裁片与遮挡遮罩</strong>：<code>block_crops.py</code> 会在当前页、原图与局部四角拉平之间为横排文字/独立公式选识别图，只对唯一匹配的竖长页码比较未旋转原图；相邻块重叠区域只在识别副本遮白。这些处理不改变块坐标，也不会把单块结果写进 <code>mineru_source_transforms</code>。</li>
+    <li><strong>弱文字与标题复核</strong>：OCR 模式下 <code>ocr_recovery.py</code> 用首次 PP-DocLayoutV4 推理的候选（分数 ≥ 0.2，类型限 image/text/paragraph_title/table）复核未被覆盖的弱正文框与段标题，并提升有表格证据的孤立图题区间内的漏检表格；通过复核的块走各档位正常识别链路，不另建直调 OCR 旁路。</li>
+    <li><strong>版面后处理合并</strong>：<code>PPDocLayoutV4PostProcessor._merge_text_tails</code> 合并跨过正文/脚注下沿的重复末行；<code>_merge_split_table_orphans</code> 把相邻对齐表框之间偏离中线的窄小残行并回表格。小图若正好落在这些“残行”位置，会被并入相邻块而不是独立成块——先看块类型再决定是否走本课旁路。</li>
+    <li><strong>文字系统限制</strong>：本地 Basic PP-OCRv6（ch）只支持中文、英文与数字。阿拉伯/西里尔等原生文字送进 OCR 时会收到每份文档一次的告警，并保留未被误改的原文；这类扫描件应改用 <code>standard</code>/<code>advanced</code>。</li>
+  </ul>
+</div>
 
 <h2 id="quiz">8. 检索练习</h2>
 
@@ -328,7 +337,7 @@ curl -X POST http://127.0.0.1:8010/v1/image-ocr \
   <li><strong>首选：</strong><a href="../../../../mineru/model/runtime/hybrid.py">model/runtime/hybrid.py</a> — <code>AtomModelSingleton</code> 与 OCR 初始化。</li>
   <li>配合阅读：<a href="../../../../mineru/model/ocr/pp_ocr_v6_onnx.py">pp_ocr_v6_onnx.py</a>、<a href="../../../../mineru/model/ocr/pytorch_paddle.py">pytorch_paddle.py</a>（统一 <code>ocr()</code> 契约）。</li>
   <li>失败证据：<a href="../../../../mineru/model/layout/pp_doclayout_v4_base.py">pp_doclayout_v4_base.py</a> 的后处理过滤与 <a href="../../../../mineru/model/layout/pp_doclayout_v4.py">pp_doclayout_v4.py</a>（Torch）/ <a href="../../../../mineru/model/layout/pp_doclayout_v4_onnx.py">pp_doclayout_v4_onnx.py</a>（ONNX）。</li>
-  <li>（4.5）扩展边界：<a href="../../../../mineru/parser/pagination.py">parser/pagination.py</a>（折页分页）、<a href="../../../../mineru/backend/analysis/pdf/rectify.py">backend/analysis/pdf/rectify.py</a>（页面矫正）。</li>
+  <li>（4.5）扩展边界：<a href="../../../../mineru/parser/pagination.py">parser/pagination.py</a>（折页分页）、<a href="../../../../mineru/backend/analysis/pdf/rectify.py">backend/analysis/pdf/rectify.py</a>（页面矫正）；4.5.8 新增 <a href="../../../../mineru/backend/analysis/pdf/block_crops.py">block_crops.py</a>（局部裁片/遮罩）、<a href="../../../../mineru/backend/analysis/pdf/ocr_recovery.py">ocr_recovery.py</a>（弱 OCR 复核）。</li>
   <li>服务落点：<a href="../../../../mineru/kit/file_parse/app.py">kit/file_parse/app.py</a>、<a href="../../../next/cli/mineru-kit-api-server.md">api-server 文档</a>。</li>
 </ul>
 
@@ -342,7 +351,7 @@ curl -X POST http://127.0.0.1:8010/v1/image-ocr \
   <a class="next" href="0016-finetune-evaluation-and-quantization.html">课程 16 · 微调验收：A/B 评测与量化部署 →</a>
 </nav>
 
-<p class="footer">MinerU 4.5.4 · 课程 15 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
+<p class="footer">MinerU 4.5.8 · 课程 15 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

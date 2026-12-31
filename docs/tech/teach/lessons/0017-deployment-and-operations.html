@@ -48,7 +48,7 @@
     <tr><td>vlm-server</td><td><code>mineru-kit vlm-server</code></td><td>只做 VLM 推理，OpenAI 兼容</td><td>模型服务生命周期</td></tr>
     <tr><td>Doclib</td><td><code>mineru server start</code></td><td>入库、缓存、排队、搜索、watch</td><td>SQLite + 文件；有 home 锁</td></tr>
     <tr><td>file-parse</td><td><code>mineru-kit file-parse-server</code></td><td>单文件 multipart 同步包装</td><td>记录持久化；可恢复查询</td></tr>
-    <tr><td>WebUI</td><td><code>mineru-kit webui</code></td><td>Gradio 演示；未给 api-url 时托管本地 API</td><td>无状态 UI；4.5 起需安装同版本 <code>mineru-webui</code>（<code>mineru[webui]</code>）</td></tr>
+    <tr><td>WebUI</td><td><code>mineru-kit webui</code></td><td>Gradio 演示；未给 api-url 时托管本地 API</td><td>无状态 UI；4.5 起需安装同版本 <code>mineru-webui</code>（<code>mineru[webui]</code>）；macOS 上的 Pages/Keynote 预览另用 <code>pypdf&gt;=5.6.0</code> 与系统 Quick Look</td></tr>
   </tbody>
 </table>
 
@@ -114,6 +114,7 @@ mineru-kit router --upstream-url http://10.0.0.11:8000 --upstream-url http://10.
     <tr><td><code>MINERU_MAX_CONCURRENT_WINDOWS</code></td><td>auto</td><td>（4.5）Basic PDF OCR 窗口并发：<code>auto</code> 在受支持 GPU 上允许两窗（MPS 需 ≥16 GiB 统一内存），<code>1</code> 关闭，<code>2</code> 显式允许；CPU 始终单窗</td></tr>
     <tr><td><code>MINERU_TABLE_DEVICE</code></td><td>auto</td><td>（4.5）表格结构模型（UNet/LynxTSR/合并头）始终走 ONNX Runtime，<code>auto</code> 优先 CUDA EP 并禁用 TF32；<code>cpu</code> 跳过 CUDA</td></tr>
     <tr><td><code>MINERU_MODEL_PAGE_RECTIFICATION</code></td><td>true</td><td>（4.5）OCR 整页旋转/倾斜/透视矫正开关；关闭后块坐标即原页坐标，不生成 <code>mineru_source_transforms</code></td></tr>
+    <tr><td><code>MINERU_LLM_AIDED_SEND_TEMPERATURE</code></td><td>true</td><td>（4.5.7）对应 <code>llm_aided.send_temperature</code>；标题分级发 <code>0.7</code>、跨页表格单元格续接发 <code>0.1</code>；设 <code>false</code> 时两类请求都省略 <code>temperature</code></td></tr>
     <tr><td><code>MINERU_LONG_PAGE_PAGINATION</code></td><td>开启</td><td>（4.4/4.5）长页、长图与宽幅折页自动分页，<code>off</code> 关闭；最大页高 <code>MINERU_LONG_PAGE_MAX_HEIGHT_PX</code> 默认 3400</td></tr>
   </tbody>
 </table>
@@ -128,7 +129,7 @@ mineru-kit router --upstream-url http://10.0.0.11:8000 --upstream-url http://10.
   </tbody>
 </table>
 <p class="small">API server 的 <code>--tier auto</code>：GPU 开放四档；CPU 按可用逻辑核数推荐（≥12 → standard；4–11 → basic；&lt;4 → flash）。显式上限可覆盖推荐，但仍执行依赖预检。</p>
-<p class="small">（4.5.4）基础依赖底线 <code>docvortex&gt;=0.9.5,&lt;0.10</code>、<code>mineru-vl-utils&gt;=2.1.1,&lt;3</code>、<code>mineru-llama-cpp&gt;=0.2.4,&lt;1</code>、<code>pillow&gt;=13.0.0</code>；Linux <code>mineru[full]</code> 要求 <code>vllm&gt;=0.35.0,&lt;0.36.0</code>（官方 Docker 基础镜像 vLLM 0.35.0 / Python 3.14 / CUDA 13.2.1，安装 <code>mineru[torch,webui]</code>；CUDA 12.9 遗留部署改用 4.4.6 Dockerfile 并固定 <code>mineru[torch]==4.4.6</code>），Windows 仍走 LMDeploy（<code>&gt;=0.17.0,&lt;0.19</code>）；<code>mineru[torch]</code> 要求 <code>transformers&gt;=5.25.1,&lt;6</code>，与 vLLM 0.35.0 同装时为 <code>&gt;=5.25.1,&lt;5.26.0</code>，macOS arm64 的 <code>torch&gt;=2.14.0,&lt;3</code>，其他平台 <code>&gt;=2.7.0,&lt;3</code>。Windows x64 基础包安装 <code>onnxruntime-windowsml&gt;=1.30.1,&lt;2</code>，全平台安装 <code>onnxruntime-ep-webgpu&gt;=0.6.0,&lt;1</code>。<code>full</code> 只加推理引擎；WebUI 用 <code>mineru[webui]</code>（<code>mineru-webui==4.5.4</code>，Gradio <code>&gt;=6.32,&lt;7</code>），<code>all</code> = full + webui。部署时若用 <code>MINERU_HOME</code> 指向共享目录，目录不得对组/其他用户可写（默认 <code>~/.mineru</code> 会在启动时自动收紧写权限；显式路径不改权限，而是直接拒绝写凭证）。</p>
+<p class="small">（4.5.8）基础依赖底线 <code>docvortex&gt;=0.11.2,&lt;0.12</code>、<code>mineru-vl-utils&gt;=2.1.1,&lt;3</code>、<code>mineru-llama-cpp&gt;=0.2.4,&lt;1</code>、<code>pillow&gt;=13.0.0</code>；Linux <code>mineru[full]</code> 要求 <code>vllm&gt;=0.35.0,&lt;0.36.0</code>（官方 Docker 基础镜像 vLLM 0.35.0 / Python 3.14 / CUDA 13.2.1，安装 <code>mineru[torch,webui]</code>；CUDA 12.9 遗留部署改用 4.4.6 Dockerfile 并固定 <code>mineru[torch]==4.4.6</code>），Windows 仍走 LMDeploy（<code>&gt;=0.17.0,&lt;0.19</code>）；<code>mineru[torch]</code> 要求 <code>transformers&gt;=5.25.1,&lt;6</code>，与 vLLM 0.35.0 同装时为 <code>&gt;=5.25.1,&lt;5.26.0</code>，macOS arm64 的 <code>torch&gt;=2.14.0,&lt;3</code>，其他平台 <code>&gt;=2.7.0,&lt;3</code>。Windows x64 基础包安装 <code>onnxruntime-windowsml&gt;=1.30.1,&lt;2</code>，全平台安装 <code>onnxruntime-ep-webgpu&gt;=0.6.0,&lt;1</code>。<code>full</code> 只加推理引擎；WebUI 用 <code>mineru[webui]</code>（<code>mineru-webui==4.5.8</code>，Gradio <code>&gt;=6.32,&lt;7</code>，macOS 另加 <code>pypdf&gt;=5.6.0</code>），<code>all</code> = full + webui。协议版本须配套：Middle JSON 2.1 于 4.5.6 引入（当时要求 <code>docvortex&gt;=0.10.0,&lt;0.11</code>），4.5.7 起最低要求提升为 <code>docvortex&gt;=0.11.2,&lt;0.12</code>；回滚前确认 SDK、服务端、WebUI 与 DocVortex 版本互锁，旧 4.5.5 使用 <code>&gt;=0.9.5,&lt;0.10</code>，不能与新 DocVortex 混装。部署时若用 <code>MINERU_HOME</code> 指向共享目录，目录不得对组/其他用户可写（默认 <code>~/.mineru</code> 会在启动时自动收紧写权限，新建目录时以私有权限原子创建；显式路径不改权限，而是直接拒绝写凭证）。</p>
 
 <h2 id="systemd">5. 进程守护与反向代理</h2>
 <pre><code># /etc/systemd/system/mineru-api.service
@@ -219,7 +220,7 @@ mineru server status --json
     <tr><td>启动 Doclib</td><td><code>mineru server start</code></td><td>同一 <code>MINERU_HOME</code> 只能一个 owner</td></tr>
     <tr><td>停止 Doclib</td><td><code>mineru server stop</code></td><td>等待 endpoint 不可连且锁释放</td></tr>
     <tr><td>重启</td><td><code>mineru server restart</code></td><td>先 stop 再 start，避免双实例</td></tr>
-    <tr><td>升级</td><td>停服务 → 备份 <code>MINERU_HOME</code> → 换环境 → 启动</td><td>旧 endpoint 会返回 <code>doclib_upgrade_required</code>；4.5 的 FTS v5 与模型包升级会自动迁移/独立下载，旧模型目录保留；升级前确认 <code>models download</code></td></tr>
+    <tr><td>升级</td><td>停服务 → 备份 <code>MINERU_HOME</code> → 换环境 → 启动</td><td>旧 endpoint 会返回 <code>doclib_upgrade_required</code>；4.5 的 FTS v5 与模型包升级会自动迁移/独立下载，旧模型目录保留；4.5.6 起 Middle JSON 2.1 须 SDK/服务端/WebUI/Web 同版配套升级；4.5.7 的 Word 批注需 <code>mineru parse report.docx --force</code> 刷新已有索引；升级前确认 <code>models download</code></td></tr>
     <tr><td>备份</td><td><code>config.yaml</code>、<code>doclib.db</code>、<code>parsed/</code>、模型目录</td><td>素材与协议一起备份才能重渲染</td></tr>
     <tr><td>恢复</td><td>停服务 → 还原 → 启动 → <code>server status</code></td><td>不要热替换 SQLite</td></tr>
     <tr><td>清理磁盘</td><td>调小 <code>--retention-seconds</code> / 手动归档</td><td>0 表示永久保留，谨慎</td></tr>
@@ -242,11 +243,16 @@ mineru server status --json
     <tr><td>磁盘涨满</td><td>保留期过长 / 上传目录未清理</td><td>调 retention；检查 <code>--upload-dir</code> 独占</td></tr>
     <tr><td>（4.4）Router 报租约刷新超时 / worker 变 unavailable</td><td>租约刷新没有读期限，慢响应拖住连接</td><td>已修复：租约刷新强制读期限，超时按探测失败处理；仍频繁出现时查网络与 worker 负载</td></tr>
     <tr><td>（4.4）Router 高并发下连接池耗尽</td><td>租约刷新与健康探测抢占 httpx 连接</td><td>已修复：刷新路径防池耗尽，健康探测与租约刷新隔离；升级后观察连接池指标</td></tr>
-    <tr><td>（4.5）启动 <code>mineru-kit webui</code> 报缺少 WebUI</td><td>基础包不再包含 Gradio/界面</td><td>安装同版本 <code>mineru[webui]==4.5.4</code>（源码开发 <code>uv pip install -e ".[webui]" -e ./webui</code>）</td></tr>
+    <tr><td>（4.5）启动 <code>mineru-kit webui</code> 报缺少 WebUI</td><td>基础包不再包含 Gradio/界面</td><td>安装同版本 <code>mineru[webui]==4.5.8</code>（源码开发 <code>uv pip install -e ".[webui]" -e ./webui</code>）</td></tr>
     <tr><td>（4.5）Basic OCR 显存不足、速度反而下降或两个窗口互相等待</td><td><code>MINERU_MAX_CONCURRENT_WINDOWS=auto</code> 启用了双窗</td><td>设 <code>1</code> 关闭双窗；确认实际后端与可用内存（MPS 双窗需 ≥16 GiB）；低内存会自动退回单窗</td></tr>
     <tr><td>（4.5）OCR 页坐标/叠层与原文不符</td><td>开启了页面矫正，外层仍用原页坐标</td><td>使用 <code>extensions.mineru_source_transforms</code> 逆矩阵；或临时设 <code>MINERU_MODEL_PAGE_RECTIFICATION=false</code> 对照</td></tr>
     <tr><td>（4.5）Windows x64 ONNX 初始化失败或 Intel 设备很慢</td><td><code>onnxruntime-windowsml</code>、DirectML/WebGPU 插件</td><td>看日志中的 provider 回退（WebGPU→DirectML→CPU）；Intel DirectML 慢启动可能改名 shader 缓存 <code>*.mineru.bak</code> 重试一次；确认 <code>onnxruntime-ep-webgpu</code> 已随包安装</td></tr>
     <tr><td>（4.5.4）Doclib 监听中断后漏文件 / 停止 watch</td><td>watcher 错误后未恢复</td><td>已修复：重新连接并重扫一次；升级并重启 Doclib</td></tr>
+    <tr><td>（4.5.5–4.5.8）升级后 SDK/服务端报 schema 不匹配，或视觉截图范围变成整组</td><td>Middle JSON 2.1 协议切换（4.5.6）</td><td>SDK、服务端与 WebUI 同步升级到同版本线；DocVortex 满足 <code>&gt;=0.11.2,&lt;0.12</code>；截图与 Content List 用主体框 <code>block.body.bbox</code>，整组定位用父框</td></tr>
+    <tr><td>（4.5.5–4.5.8）Doclib 重启后默认 exclude 规则又出现 / 目录改名后文件丢失 / forget 大批量报变量过多</td><td>默认规则播种、目录事件、SQL 参数</td><td>已修复：默认规则只在新建库写入；目录移动改名展开文件并刷新旧路径；forget 改为固定参数 SQL 原子删除。升级并重启 Doclib</td></tr>
+    <tr><td>（4.5.7）iWork/LaTeX/WPS 上传报格式不支持或结果异常</td><td>目录包、加密、非 UTF-8 或 <code>.key</code> 不是 Keynote</td><td>iWork 需另存为单文件；<code>.key</code> 校验 Keynote 容器；WPS 需未加密且兼容 Microsoft Office；LaTeX 限 UTF-8、≤8 MiB 单文件，不运行 TeX、不加载外部文件</td></tr>
+    <tr><td>（4.5.7）macOS WebUI 预览 Pages/Keynote 失败或缺 <code>pypdf</code></td><td>Quick Look（<code>qlmanage</code>）不可用/超时或 <code>pypdf</code> 未安装</td><td>macOS 上 WebUI 依赖已声明 <code>pypdf&gt;=5.6.0</code>；Quick Look 每进程最多同时生成两份、超时 15 秒、最多合并 1000 页/64 MiB PDF，失败时回退首页或内嵌预览，不影响转换</td></tr>
+    <tr><td>（4.5.7）LLM 增强 400 日志提示 temperature，或 4xx 连续重试</td><td>服务端不接受采样参数 / 4xx 不可重试</td><td>设 <code>llm_aided.send_temperature=false</code> 或 <code>MINERU_LLM_AIDED_SEND_TEMPERATURE=false</code>；除 408/409/429 外 4xx 现在直接失败不重试，看日志中的 status/code/type/param</td></tr>
     <tr><td>（4.5）搜索标题/作者或中文无结果</td><td>FTS v5 迁移中、缓存不全或旧索引</td><td>启动时自动重建索引；残缺缓存恢复后队列会继续；中文按词、外语按整词/相连字簇，前缀查询加 <code>*</code></td></tr>
   </tbody>
 </table>
@@ -327,7 +333,7 @@ mineru server status --json
   <a class="next" href="0018-python-syntax-essentials.html">课程 18 · Python 语法速览 →</a>
 </nav>
 
-<p class="footer">MinerU 4.5.4 · 课程 17 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.8 · 课程 17 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

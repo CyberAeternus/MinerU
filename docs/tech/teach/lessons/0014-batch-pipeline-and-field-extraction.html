@@ -71,11 +71,14 @@
     <tr><td>文本型 PDF（Word 导出）</td><td><code>flash</code> 或 <code>basic</code></td><td>原生文本可用；先预览，必要时升级</td></tr>
     <tr><td>扫描型 PDF / 图片</td><td><code>standard</code></td><td>需要 OCR + 版面 + VLM 抽取</td></tr>
     <tr><td>复杂表格 / 公式 / 难版面</td><td><code>advanced</code></td><td>两步抽取 + 图片分析</td></tr>
-    <tr><td>Office / HTML / EPUB / OFD / CSV</td><td><code>flash</code></td><td>原生格式只有 flash；CLI 单文件显式质量档位会报错，SDK/批量归一为 flash</td></tr>
+    <tr><td>Office / WPS / iWork / LaTeX / HTML / EPUB / OFD / CSV</td><td><code>flash</code></td><td>原生格式只有 flash；CLI 单文件显式质量档位会报错，SDK/批量归一为 flash</td></tr>
   </tbody>
 </table>
 <pre><code>NATIVE_SUFFIXES = {
     "docx", "pptx", "xlsx", "odt", "odp", "ods", "rtf",
+    "wps", "et", "dps",                    # 4.5.7：现代 WPS Office
+    "pages", "numbers", "key",             # 4.5.7：Apple iWork 单文件
+    "tex", "latex",                        # 4.5.7：LaTeX 源码（不再当纯文本直读）
     "epub", "ofd", "html", "mhtml", "csv", "tsv",
 }
 IMAGE_SUFFIXES = {"png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp"}
@@ -91,6 +94,9 @@ def choose_tier(path: Path) -> str:
   <li><code>ocr_mode="auto"</code> 由 PDF 分类决定 txt/ocr；显式 <code>txt</code>/<code>ocr</code> 不会追加回退。</li>
   <li><code>page_range</code> 只对 PDF 合法；非 PDF 传非空值会报 <code>page_range_invalid</code>。</li>
   <li>先用 <code>flash</code> 试读首页、再升级，是控制成本的常用策略；但不要在 CLI 单文件入口对原生格式请求质量档位。</li>
+  <li>（4.5.7）WPS（<code>.wps</code>/<code>.et</code>/<code>.dps</code>）、iWork 单文件（<code>.pages</code>/<code>.numbers</code>/<code>.key</code>）与 LaTeX（<code>.tex</code>/<code>.latex</code>，≤8 MiB UTF-8）都由本地 Flash 原生解析；目录包形式的 iWork 不受支持，请先另存为单文件。输出里用 <code>extensions.source_file_suffix</code> 识别用户原始后缀，用 <code>metadata.file_suffix</code> 做路由（WPS 归一为 doc/docx、xls/xlsx、ppt/pptx；LaTeX 归一为 tex）。</li>
+  <li>（4.5.7）Word 批注（<code>[C1]</code> 链接、作者与已解决批注）和 Keynote 演讲者备注默认进入结果，分享前检查；已入库的 Word 用 <code>mineru parse report.docx --force</code> 更新批注与搜索索引。</li>
+  <li>（4.5.7）批处理时单个 PDF 没有有效选中页或不支持选页，只把该文件记为 <code>page_range_invalid</code> 并继续其他文件；<code>--pages</code> 语法错误仍在批次开始前报错。</li>
 </ul>
 
 <h2 id="script">3. 最小可运行脚本</h2>
@@ -205,7 +211,7 @@ if __name__ == "__main__":
     main()</code></pre>
 
 <div class="callout">
-  <strong>结果包不是单个 JSON：</strong><code>result.save()</code> 在副本上物化素材并校验，写出 <code>markdown.md</code>、<code>middle_json.json</code>、<code>structured_content.json</code> 与图片。只保存 <code>middle_json.json</code> 会丢素材，后续无法离线重渲染。4.5 起解析切图统一为有损 WebP（<code>quality=90, method=0</code>，如 <code>images/page_0_image_1.webp</code>）；按文档引用读取素材，不要假设扩展名一定是 png/jpg。
+  <strong>结果包不是单个 JSON：</strong><code>result.save()</code> 在副本上物化素材并校验，写出 <code>markdown.md</code>、<code>middle_json.json</code>（4.5.6 起 <code>schema_version="2.1"</code>）、<code>structured_content.json</code> 与图片。只保存 <code>middle_json.json</code> 会丢素材，后续无法离线重渲染。4.5 起解析切图统一为有损 WebP（<code>quality=90, method=0</code>，如 <code>images/page_0_image_1.webp</code>）；按文档引用读取素材，不要假设扩展名一定是 png/jpg。Middle JSON 2.1 中视觉块一级 <code>bbox</code> 含同页题注/脚注，按字段裁图或算区域请用主体的 <code>block.body.bbox</code>（Content List 与 Structured Content 的视觉项也已按主体框输出）。
 </div>
 
 <h2 id="views">4. 三种读取视图</h2>
@@ -230,7 +236,7 @@ if __name__ == "__main__":
     <tr><td><code>img_path</code></td><td>素材相对路径</td><td>配合 <code>asset_base_url</code></td></tr>
     <tr><td><code>list_items</code></td><td>列表/目录项</td><td>嵌套列表用 <code>sub_type</code> 区分</td></tr>
     <tr><td><code>code_body</code></td><td>代码内容</td><td>代码块</td></tr>
-    <tr><td><code>bbox</code></td><td><strong>0–1000 整数框</strong></td><td>不是像素，也不是 0–1</td></tr>
+    <tr><td><code>bbox</code></td><td><strong>0–1000 整数框</strong>（视觉项为主体框）</td><td>不是像素，也不是 0–1；整组定位用 Middle JSON 2.1 父框</td></tr>
     <tr><td><code>page_idx</code></td><td>页面索引，<strong>0 起</strong></td><td>面向上游展示时通常 +1</td></tr>
   </tbody>
 </table>
@@ -398,7 +404,7 @@ find pipeline_output/results -maxdepth 2 -type f | head -20</code></pre>
   <a class="next" href="0015-small-image-ocr-extension.html">课程 15 · 小图 OCR：从 Layout 盲区到专用 API →</a>
 </nav>
 
-<p class="footer">MinerU 4.5.4 · 课程 14 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.8 · 课程 14 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

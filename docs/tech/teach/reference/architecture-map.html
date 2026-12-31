@@ -21,7 +21,7 @@
 
 <p class="eyebrow">Reference · Architecture</p>
 <h1>架构地图</h1>
-<p class="lede">MinerU 4.5.4 的分层、调用链与模块职责。用于在改动前快速定位“应该改哪里”。</p>
+<p class="lede">MinerU 4.5.8 的分层、调用链与模块职责。用于在改动前快速定位“应该改哪里”。</p>
 
 <h2 id="layers">1. 分层</h2>
 
@@ -42,13 +42,14 @@
 
 <h3 id="chain-stateless">2.1 无状态解析</h3>
 <pre><code>mineru-kit parse / Python parse()
-  → MinerUParser._prepare_input()        # 类型识别、图片转 PDF、页范围
+  → MinerUParser._prepare_input()        # 类型识别、图片转 PDF、页范围、source_file_suffix
   → doc_analyze()                        # 统一分析门面
       → analyze_pdf()                    # PDF：窗口流水线
-      → analyze_office() / html() / …    # 原生格式：DocVortex
-  → ModelJson                            # 内部原始结果
-  → model_json_to_middle_json()          # DocVortex 确定性后处理
-  → apply_llm_aided_postprocess()        # 可选 LLM 增强（默认关）
+      → iWork / TeX → docvortex.analyze  # 原生读取并同时取属性（4.5.7）
+      → analyze_office() / html() / …    # 其他原生格式：DocVortex
+  → ModelJson                            # 内部原始结果（schema 2.0）
+  → model_json_to_middle_json()          # DocVortex 确定性后处理 → Middle JSON 2.1
+  → apply_llm_aided_postprocess()        # 可选 LLM 增强（默认关，4.5.7 起可关温度）
   → ParseResult(middle_json)             # SDK 结果
   → render() / save()                    # 九种输出 / 结果包</code></pre>
 
@@ -87,24 +88,24 @@
 <table>
   <thead><tr><th>路径</th><th>职责</th><th>改动入口</th></tr></thead>
   <tbody>
-    <tr><td><code>mineru/parser/</code></td><td>输入准备、tier→effort、页范围、本地/远程解析门面</td><td>新增输入类型前置逻辑、SDK 参数</td></tr>
+    <tr><td><code>mineru/parser/</code></td><td>输入准备、tier→effort、页范围、本地/远程解析门面；4.5.7 起记录 <code>source_file_suffix</code> 并校验 iWork 单文件/Keynote 容器</td><td>新增输入类型前置逻辑、SDK 参数</td></tr>
     <tr><td><code>mineru/parser/pagination.py</code>（4.4/4.5）</td><td>长页 PDF/长图/宽幅折页（<code>axis="x"</code>）分页：<code>PreparedPaginatedPdf</code>、冻结 <code>PaginationPlan</code>（源指纹、页映射、translate/validate）</td><td>分页策略、页号映射、附件校验</td></tr>
-    <tr><td><code>mineru/backend/analyze.py</code></td><td>统一分析门面、按后缀路由、构造 ModelJson、写 <code>extensions.mineru_source_transforms</code></td><td>新增格式路由、元数据</td></tr>
-    <tr><td><code>mineru/backend/analysis/pdf/</code></td><td>PDF 生命周期、窗口编排、layout/OCR/MFR/表格/VLM；4.5 新增 <code>rectify.py</code>（整页矫正）、<code>wide_text.py</code>（宽图小字裁取）、<code>seals.py</code>、<code>text/inline_images.py</code></td><td>解析质量、阶段顺序、矫正几何</td></tr>
-    <tr><td><code>mineru/backend/analysis/</code></td><td>Office/ODF/EPUB/OFD/HTML/MHTML/CSV 原生分析（委托 DocVortex）</td><td>原生格式接入</td></tr>
-    <tr><td><code>mineru/backend/postprocess/</code></td><td>确定性后处理边界、可选 LLM 增强、历史兼容；4.5 新增 <code>inline_images.py</code>（<code>[IMG-1]</code> 页内链接）</td><td>后处理策略</td></tr>
-    <tr><td><code>mineru/integrations/source_geometry.py</code>（4.5）</td><td><code>mineru_source_transforms</code> 常量与 <code>remap_source_transforms</code>（按页映射同步键）</td><td>矫正页→原文坐标</td></tr>
-    <tr><td><code>mineru/model/</code></td><td>layout（PP-DocLayoutV4）/OCR/MFR（Plus-M Lite）/table（UNet、LynxTSR，<code>selection.py</code> 路由）/VLM 推理与模型生命周期；<code>model/data/*.json</code> 为 4.5 小模型清单</td><td>模型、设备、引擎</td></tr>
-    <tr><td><code>mineru/model/runtime/</code></td><td>进程设备快照、ONNX/DirectML/WebGPU 选型、Windows ML 兼容、<code>execution.py</code> 窗口名额（Basic 双窗）、<code>onnx_mfr.py</code> 公式解码</td><td>设备、并发、内存与健康</td></tr>
+    <tr><td><code>mineru/backend/analyze.py</code></td><td>统一分析门面、按后缀路由（iWork/TeX 走 <code>native_with_properties</code>）、构造 ModelJson、写 <code>extensions.mineru_source_transforms</code> 与 <code>source_file_suffix</code></td><td>新增格式路由、元数据</td></tr>
+    <tr><td><code>mineru/backend/analysis/pdf/</code></td><td>PDF 生命周期、窗口编排、layout/OCR/MFR/表格/VLM；4.5 新增 <code>rectify.py</code>（整页矫正）、<code>wide_text.py</code>（宽图小字裁取）、<code>seals.py</code>、<code>text/inline_images.py</code>；4.5.7–4.5.8 新增 <code>block_crops.py</code>（局部裁片/遮罩/混合方向）、<code>ocr_recovery.py</code>（弱 OCR 复核）、<code>native_table.py</code>（原生表格回填/拆表合并）、<code>text/diagnostics.py</code>（文字覆盖与文字系统告警）</td><td>解析质量、阶段顺序、矫正几何</td></tr>
+    <tr><td><code>mineru/backend/analysis/</code></td><td>Office/WPS/iWork/LaTeX/ODF/EPUB/OFD/HTML/MHTML/CSV 原生分析（委托 DocVortex）</td><td>原生格式接入</td></tr>
+    <tr><td><code>mineru/backend/postprocess/</code></td><td>确定性后处理边界、可选 LLM 增强（4.5.7 <code>send_temperature</code> 与 4xx 快速失败）、历史兼容（4.5.6 增加 <code>docvortex.middle</code> 2.0 内存升级到 2.1）；4.5 新增 <code>inline_images.py</code>（<code>[IMG-1]</code> 页内链接）</td><td>后处理策略</td></tr>
+    <tr><td><code>mineru/integrations/source_geometry.py</code>（4.5）</td><td><code>mineru_source_transforms</code> 常量与 <code>remap_source_transforms</code>（按页映射同步键）；4.5.6 起视觉块先投影子框再重算整体外接框</td><td>矫正页→原文坐标</td></tr>
+    <tr><td><code>mineru/model/</code></td><td>layout（PP-DocLayoutV4，4.5.8 后处理合并重复末行/拆表残行）/OCR/MFR（Plus-M Lite，4.5.7 <code>\text{}</code> 上下标修复）/table（UNet、LynxTSR，<code>selection.py</code> 路由与联合矫正复核）/VLM 推理与模型生命周期（4.5.5 MPS safetensors 预热覆盖所有 Python 版本）；<code>model/data/*.json</code> 为 4.5 小模型清单</td><td>模型、设备、引擎</td></tr>
+    <tr><td><code>mineru/model/runtime/</code></td><td>进程设备快照、ONNX/DirectML/WebGPU 选型、Windows ML 兼容、<code>execution.py</code> 窗口名额（Basic 双窗）、<code>onnx_mfr.py</code> 公式解码、私有目录创建的 ONNX 派生缓存</td><td>设备、并发、内存与健康</td></tr>
     <tr><td><code>mineru/model/_internal/pytorchocr/modeling/det_mps.py</code>（4.4.6）</td><td>Apple Silicon MPS 上的 PP-OCRv6 检测：Metal 卷积内核、BN 折叠、形状无关 pad/pool</td><td>MPS 检测性能与精度（CPU 回退仍保留）</td></tr>
-    <tr><td><code>mineru/render/</code></td><td>九种输出门面与选项</td><td>新增输出格式</td></tr>
-    <tr><td><code>mineru/doclib/</code></td><td>SQLite、FTS v5 多语种检索、入库、排队、执行、读取、后台任务、watch</td><td>缓存、读取、服务 API</td></tr>
+    <tr><td><code>mineru/render/</code></td><td>九种输出门面与选项；4.5.6 起 Content List / Structured Content 视觉项取主体框，LaTeX 直接用当前公式内容</td><td>新增输出格式</td></tr>
+    <tr><td><code>mineru/doclib/</code></td><td>SQLite、FTS v5 多语种检索、入库、排队、执行、读取、后台任务、watch；4.5.5–4.5.7 默认 exclude 仅新建库写入、<code>~/</code> 规则匹配期展开、路径按调用方 cwd 归一、目录移动事件补齐、私有主目录创建、Word 重解析原子替换 Flash 索引</td><td>缓存、读取、服务 API</td></tr>
     <tr><td><code>mineru/tasks/</code></td><td>Tasks 协议、编排、执行、HTTP 路由</td><td>HTTP 行为</td></tr>
-    <tr><td><code>mineru/kit/</code></td><td>mineru-kit 命令、API server、Router、file-parse；WebUI 命令入口（惰性导入 <code>mineru_webui</code>）</td><td>服务入口</td></tr>
-    <tr><td><code>webui/mineru_webui/</code>（4.5）</td><td>独立分发包 <code>mineru-webui</code>：Gradio 界面、转换编排、<code>document_io</code>、离线 Office/PDF/Markdown 预览与本地渲染资源</td><td>UI、预览、宿主嵌入</td></tr>
+    <tr><td><code>mineru/kit/</code></td><td>mineru-kit 命令、API server、Router、file-parse（4.5.7 <code>.key</code> 校验）、WebUI 命令入口（惰性导入 <code>mineru_webui</code>）</td><td>服务入口</td></tr>
+    <tr><td><code>webui/mineru_webui/</code>（4.5）</td><td>独立分发包 <code>mineru-webui</code>：Gradio 界面、转换编排、<code>document_io</code>、离线 Office/PDF/Markdown 预览与本地渲染资源；4.5.7 新增 WPS/iWork/LaTeX 预览、<code>quicklook_preview.py</code>（macOS Pages/Keynote）、表头冻结与 vendored exav 补丁</td><td>UI、预览、宿主嵌入</td></tr>
     <tr><td><code>mineru/cli/</code></td><td>mineru 文档库 CLI</td><td>CLI 交互</td></tr>
     <tr><td><code>mineru/config.py</code></td><td>两阶段配置、来源信息、VLM/LLM 配置</td><td>新增配置项</td></tr>
-    <tr><td><code>mineru/filetypes.py</code></td><td>扩展名边界、MIME 映射</td><td>新增格式</td></tr>
+    <tr><td><code>mineru/filetypes.py</code></td><td>扩展名边界、MIME 映射；4.5.7 新增 <code>WPS_EXTENSIONS</code>、<code>IWORK_EXTENSIONS</code>、<code>TEX_EXTENSIONS</code>、<code>.tif</code>，并移除 <code>tex</code>/<code>latex</code> 的纯文本直读归类</td><td>新增格式</td></tr>
     <tr><td><code>mineru/errors.py</code></td><td>错误码 → 类型 → HTTP 状态</td><td>新增错误语义</td></tr>
   </tbody>
 </table>
@@ -114,8 +115,9 @@
 <table>
   <thead><tr><th>想改什么</th><th>先看这里</th><th>注意</th></tr></thead>
   <tbody>
-    <tr><td>PDF 某阶段的行为/顺序</td><td><code>backend/analysis/pdf/window.py</code></td><td>窗口准备/推理/收尾的锁边界；4.5 页面矫正与 Basic 双窗也在窗口准备/执行调度中</td></tr>
-    <tr><td>页面矫正与原文坐标</td><td><code>backend/analysis/pdf/rectify.py</code>、<code>integrations/source_geometry.py</code></td><td>块 bbox 属矫正页；映射写在 <code>extensions.mineru_source_transforms</code>，选页时同步重映射</td></tr>
+    <tr><td>PDF 某阶段的行为/顺序</td><td><code>backend/analysis/pdf/window.py</code></td><td>窗口准备/推理/收尾的锁边界；4.5 页面矫正与 Basic 双窗也在窗口准备/执行调度中；4.5.7–4.5.8 的局部裁片/遮罩、弱 OCR 复核与原生表格回填都在窗口阶段内切换</td></tr>
+    <tr><td>页面矫正与原文坐标</td><td><code>backend/analysis/pdf/rectify.py</code>、<code>block_crops.py</code>、<code>integrations/source_geometry.py</code></td><td>块 bbox 属矫正页；映射写在 <code>extensions.mineru_source_transforms</code>，选页时同步重映射；局部裁片只改识别输入，不写来源矩阵</td></tr>
+    <tr><td>Middle JSON 协议与框</td><td><code>docs/next/middle-json/current-medium.md</code>、<code>docs/next/decisions/0037-visual-block-bounds.md</code>、<code>render/_internal/content_list/common.py</code></td><td>2.1 父框 = 同页主体+题注/脚注外接框；主体框在 <code>body</code>；Content List/Structured Content/Doclib 截图仍用主体框</td></tr>
     <tr><td>档位默认选择</td><td><code>parser/tier.py</code>、<code>types.py</code> 的选择顺序</td><td>不同入口的默认策略不同</td></tr>
     <tr><td>VLM 引擎</td><td><code>model/vlm/selector.py</code>、<code>runtime.py</code></td><td>同步 + 原生异步两条路径</td></tr>
     <tr><td>小模型后端</td><td><code>model/runtime/device.py</code>、<code>hybrid.py</code>、<code>execution.py</code></td><td>ONNX/Torch 都要验证；Basic 双窗受设备与内存限制</td></tr>
@@ -132,12 +134,14 @@
   <li><a href="../../../next/architecture.md">docs/next/architecture.md</a> — 当前调用关系与归属</li>
   <li><a href="../../../next/code-map.md">docs/next/code-map.md</a> — 模块地图</li>
   <li><a href="../../../next/model-assets.md">docs/next/model-assets.md</a> — 4.5 模型包、设备与公式解码</li>
+  <li><a href="../../../next/decisions/0037-visual-block-bounds.md">docs/next/decisions/0037-visual-block-bounds.md</a> — Middle JSON 2.1 视觉整体框与主体框</li>
+  <li><a href="../../../../CONTRIBUTING.md">CONTRIBUTING.md</a> — 贡献流程、样例与 AI 验证规则（4.5.7 新增）</li>
   <li><a href="../../../../webui/README.md">webui/README.md</a> — 独立 WebUI 包与宿主挂载</li>
   <li><a href="../../../../mineru/parser/mineru_parser.py">mineru/parser/mineru_parser.py</a>、<a href="../../../../mineru/backend/analyze.py">mineru/backend/analyze.py</a></li>
   <li><a href="../../../../AGENTS.md">AGENTS.md</a> — DocVortex 边界与工程约束</li>
 </ul>
 
-<p class="footer">MinerU 4.5.4 · 参考文档 · 有任何不清楚的地方，直接向你的教师（agent）提问。</p>
+<p class="footer">MinerU 4.5.8 · 参考文档 · 有任何不清楚的地方，直接向你的教师（agent）提问。</p>
 
 </div>
 </body>

@@ -68,6 +68,13 @@
     <tr><td>（4.5）Basic 表格结构错乱或印章文字混入单元格</td><td>表格模型路由与印章分离</td><td>Basic 依据表线与文字布局选择 UNet/LynxTSR；4.5.3 单独输出印章裁图并淡化红墨。确认 <code>MINERU_TABLE_DEVICE</code> 与实际 EP，必要时用 OCR 档位复核</td></tr>
     <tr><td>（4.5）Doclib 搜索新文档中文/标题/作者无结果</td><td>FTS v5 迁移与 <code>fts_rebuild_queue</code></td><td>升级启动会分批重建索引；查询词尾可用 <code>*</code> 做前缀匹配；等待迁移完成或有残缺缓存时恢复后重试</td></tr>
     <tr><td>（4.5.4）Doclib 监听中断后漏文件或同一新文件被注册两次</td><td>watcher 重连与原子登记</td><td>已修复：watcher 出错后重连并重扫一次；文件哈希与初始解析任务原子提交。升级后重启 Doclib</td></tr>
+    <tr><td>（4.5.5）目录改名/移动后 Doclib 里文件消失或找不到</td><td>目录事件展开与记录刷新</td><td>已在 4.5.5 修复：目录移动/改名时展开其中的文件；目录消失时按路径前缀刷新旧记录（deleted/unreachable）。升级并重启 Doclib；iWork 目录包本来就不入索引</td></tr>
+    <tr><td>（4.5.6）视觉块裁图多出题注/脚注，或 2.1 升级后旧客户端拒绝文档</td><td>Middle JSON 2.1 父框 vs 主体框</td><td>裁图/续表宽度/印章相交/Content List/Structured Content/Doclib 截图读 <code>block.body.bbox</code>；整组定位读一级 <code>bbox</code>。SDK、服务端与 WebUI 必须同版配套；Doclib 旧 2.0/1.0/3.4.5 缓存只在读取时内存转换</td></tr>
+    <tr><td>（4.5.7）<code>mineru parse paper.tex</code> 突然开始解析 / 或返回 <code>parse_not_required</code></td><td>LaTeX 从纯文本直读改为 Flash 原生解析</td><td><code>.tex</code>/<code>.latex</code> 现在生成 Flash/txt 的 Middle JSON（≤8 MiB UTF-8）；旧的文本直读预期不再成立。反过来，<code>.txt</code>/<code>.md</code>/<code>.rst</code> 仍不解析</td></tr>
+    <tr><td>（4.5.7）iWork 文件报 <code>file_type_unsupported</code></td><td>目录包不受支持 / <code>.key</code> 不是 Keynote 容器</td><td>在 iWork 中另存为单文件后再提交；<code>.key</code> 会校验 Keynote 容器身份，避免误收同名密钥文件。WPS 文件须未加密且与 Microsoft Office 兼容</td></tr>
+    <tr><td>（4.5.7）解析结果里 <code>source_file_suffix</code> 缺失或与预期不同</td><td>裸字节/无后缀输入、旧结果，或 WPS/图片转换</td><td>原始后缀只记录最后一个扩展名（小写无点）；无后缀与旧结果允许缺省。Doclib 按内容共享的缓存不存路径后缀，读取时由 <code>read_cached_middle_json(path, source_path=...)</code> 恢复；展示可回退到 <code>metadata.file_suffix</code></td></tr>
+    <tr><td>（4.5.7–4.5.8）表格被拆成两段/末行落在表外，或相邻块重复文字、页码读反（089↔680）</td><td>原生表格恢复、拆表合并、V4 后处理与局部裁片</td><td>4.5.8 已用表线/底色/文字位置找回漏检表格并合并拆表，V4 后处理合并重复末行与表间残行，OCR 行按块去重；整页转过直角时仅对唯一匹配的竖长页码比较未旋转原图。复现时保留页面截图与日志中的块标签</td></tr>
+    <tr><td>（4.5.7–4.5.8）告警 “Low native text coverage on page …” 或 “Unsupported native script sent to OCR”</td><td>原生文字覆盖不足 / 本地 Basic PP-OCRv6（ch）不支持该文字系统</td><td>前者说明 TXT 页原生文字保留率低（输出字数 &lt; 可见字数的 25%），检查是否误走 OCR 或公式/表格排除区过大；后者每份文档只提示一次，阿拉伯/西里尔等扫描件应改用 VLM 档位（standard/advanced），不要期待 Basic OCR 读对</td></tr>
     <tr><td>（4.5）Windows x64 ONNX 启动警告/初始化慢</td><td><code>onnxruntime-windowsml</code> 与 DirectML/WebGPU 初始化</td><td>Windows 由 DirectML 选卡、检测优先 WebGPU 再 DirectML 再 CPU；Intel DirectML 慢启动可能把 ≥100 MiB shader 缓存改名为 <code>*.mineru.bak</code> 后重试一次；看日志中的 provider 回退原因</td></tr>
   </tbody>
 </table>
@@ -80,6 +87,7 @@
 
 # 阶段计时（stage_timer）：pdf.layout / pdf.ocr_detection / pdf.formulas
 #                                        / pdf.table_recognition / pdf.inline_vlm / pdf.image_assets
+# 4.5.7+ 新增阶段计时：pdf.native_tables、pdf.block_orientation、pdf.ocr_recognition、pdf.text_fill
 # 速度日志：model_list infer finished, pages=N, cost=…s, speed=… page/s</code></pre>
 <ul>
   <li>全局级别 <code>log.level</code>/<code>MINERU_LOG_LEVEL</code> 管 Loguru 默认 sink。</li>
@@ -89,6 +97,7 @@
   <li>（4.4）分页相关日志：长页拆分会记录结构与回退原因；计划附件身份不一致时读取路径报 <code>stale_cache</code>，先看 <code>doclib.log</code> 中分页计划摘要是否变化。</li>
   <li>（4.5）新增阶段/排障线索：<code>pdf.geometry</code>（矫正页逆变换汇总）、<code>pdf.seals</code>（印章检测）、<code>pdf.inline_mfr_fallback</code>（行内公式回退）；页面矫正日志会记录直角旋转或 homography 路径与是否联合矫正；窗口调度日志会显示 Basic 双窗口的分配与内存回退；模型下载/校验日志区分“文件类型与大小检查”（启动/`models show`）与 SHA-256 校验（<code>models verify</code>）。</li>
   <li>（4.5.2）CLI 列表/状态表在管道或重定向输出时会保留完整路径并去掉行尾空格，<code>--json</code> 保持不变；终端里的左截断路径只是显示层，不要拿截断文本当真实路径。</li>
+  <li>（4.5.7–4.5.8）文字诊断日志：<code>Low native text coverage on page N: V visible native characters, O output characters (P% retained)</code> 在 TXT 模式逐页告警；<code>Unsupported native script sent to OCR</code> / <code>Near-empty OCR on a high-contrast page</code> 每份文档只提示一次，并提示本地 Basic PP-OCRv6（ch）仅支持中文、英文与数字，其他语言扫描件应使用 VLM 档位。LLM 增强的 4xx 日志只包含状态码与安全 code/type/param；400 与 <code>temperature</code> 相关的错误会附带提示设置 <code>llm_aided.send_temperature=false</code>（或 <code>MINERU_LLM_AIDED_SEND_TEMPERATURE=false</code>）。</li>
 </ul>
 
 <h2 id="quiz">4. 检索练习</h2>
@@ -154,7 +163,7 @@
   <a class="next" href="0010-finetune-overview.html">课程 10 · 微调总览：VLM 在哪里、能改什么 →</a>
 </nav>
 
-<p class="footer">MinerU 4.5.4 · 课程 09 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.8 · 课程 09 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

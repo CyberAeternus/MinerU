@@ -25,7 +25,7 @@
 
 <p class="eyebrow">Teaching workspace</p>
 <h1>MinerU 4.x 学习工作区</h1>
-<p class="lede">目标：理解 MinerU 4.5.4 的架构与源码，能够安全地扩展这个 fork，并把解析能力交付成可评测、可部署的服务。课程按“先追踪、再决策、再做改动、最后验收上线”的顺序推进。</p>
+<p class="lede">目标：理解 MinerU 4.5.8 的架构与源码，能够安全地扩展这个 fork，并把解析能力交付成可评测、可部署的服务。课程按“先追踪、再决策、再做改动、最后验收上线”的顺序推进。</p>
 
 <div class="grid-2">
   <div class="callout">
@@ -51,7 +51,7 @@
 </div>
 
 <div class="callout">
-  <strong>4.5.4 同步：</strong>课程已按上游 4.5.4 刷新（4.4 长页分页、4.4.6 小页自适应放大等既有变化保留在各课）。4.5.0–4.5.4 重点变化：<b>OCR 页自动矫正</b>——OCR 模式默认按 PP-DocLayoutV4 的页级几何矫正旋转/倾斜/透视（<code>model.page_rectification</code>，可设 <code>MINERU_MODEL_PAGE_RECTIFICATION=false</code> 关闭），块坐标以矫正页为准，原文定位使用 Middle JSON 的 <code>extensions.mineru_source_transforms</code>；<b>宽幅折页</b>——自动分页识别至少三个折面后按从左到右拆页（<code>axis="x"</code>），Standard OCR 对明显缩小的宽幅单图优先从原图裁取小正文；<b>模型换代</b>——Torch/ONNX 与 Flash 回落统一使用 PP-DocLayoutV4，默认公式模型改为 PP-FormulaNet Plus-M Lite（R4），4.5 小模型独立下载到 <code>MinerU-4.5_models_torch</code>/<code>_onnx</code>（ONNX 约 433 MB、Torch 约 412 MB，旧目录保留）；Basic 表格按表线与文字布局在 UNet/LynxTSR 间自动选择，<code>MINERU_MAX_CONCURRENT_WINDOWS</code> 默认在受支持 GPU 上启用 Basic OCR 双窗口；<b>WebUI 独立包</b>——界面与 Gradio 依赖迁到 <code>webui/mineru_webui</code>（<code>mineru[webui]</code>，<code>full</code> 只加推理引擎，<code>all</code> = full + webui），新增离线 Office 预览；<b>切图与协议</b>——解析切图统一有损 WebP（<code>quality=90, method=0</code>），LaTeX 包转为 PNG 并更新引用，段内小图可生成 <code>[IMG-1]</code> 页内链接；<b>Doclib</b>——FTS v5 多语种分词并检索标题/作者（自动迁移），并发刷新与监听恢复修复在 4.5.4 补齐；<b>运行时</b>——Windows x64 改用 <code>onnxruntime-windowsml</code>，全平台 <code>onnxruntime-ep-webgpu&gt;=0.6.0</code>，Linux <code>mineru[full]</code> 要求 vLLM <code>&gt;=0.35.0,&lt;0.36.0</code>、<code>transformers&gt;=5.25.1,&lt;6</code>（随 vLLM 0.35 时 <code>&lt;5.26.0</code>），DocVortex 底线 <code>&gt;=0.9.5,&lt;0.10</code>，Docker 基础镜像 vLLM 0.35.0 / CUDA 13.2.1 / Python 3.14。详见课程 03/04/05/06/07/09/13/15/17/20 与命令速查、档位矩阵、术语表。
+  <strong>4.5.8 同步：</strong>课程已按上游 4.5.8 刷新（4.4 长页分页、4.4.6 小页自适应放大、4.5.0–4.5.4 页面矫正/宽幅折页/模型换代/WebUI 独立包等既有变化保留在各课）。4.5.5–4.5.8 重点变化：<b>Middle JSON 2.1</b>——4.5.6 起视觉块的父级 <code>bbox</code> 是主体与同页已绑定题注/脚注的最小外接矩形，裁图与派生输出改读唯一主体的 <code>block.body.bbox</code>（PDF/OFD 主体框必填，Model JSON 仍为 2.0，旧 2.0/1.0/3.4.5 缓存仅 Doclib 读取时转换）；<b>更多原生格式</b>——4.5.7 起 Flash 直接解析 WPS Office（<code>.wps</code>/<code>.et</code>/<code>.dps</code>）、Apple iWork 单文件（<code>.pages</code>/<code>.numbers</code>/<code>.key</code>）与 LaTeX 源码（<code>.tex</code>/<code>.latex</code>，≤8 MiB UTF-8，不再当纯文本直读），<code>extensions.source_file_suffix</code> 保留原始后缀（Word 批注与 Keynote 演讲者备注默认进入导出，分享前检查）；<b>识别与表格修复</b>——整页矫正加局部块裁片/原图回取/遮挡遮罩/混合方向页码复核，Basic 联合矫正后的表格选型与原生文字回填，漏检原生表格恢复与拆表合并、重复文字去重、弱 OCR 文本/标题复核、RTL 文本片段重排、公式 <code>\text{}</code> 上下标修复，并新增低覆盖文本与不支持文字系统告警；<b>Doclib</b>——默认排除规则只在新建库写入，<code>~/</code> 规则按运行期主目录展开，客户端相对路径按调用方 cwd 归一，目录改名/移动补齐事件，私有主目录在所有入口原子创建；<b>LLM 增强</b>——<code>llm_aided.send_temperature</code>（<code>MINERU_LLM_AIDED_SEND_TEMPERATURE</code>）控制是否发送温度，不可重试 4xx 快速失败；<b>运行时与依赖</b>——DocVortex 底线 <code>&gt;=0.11.2,&lt;0.12</code>，<code>mineru-webui==4.5.8</code>（macOS 新增 <code>pypdf&gt;=5.6.0</code>），MPS + safetensors 0.8 预热覆盖所有 Python 版本。详见课程 01/02/03/04/05/06/07/09/13/14/15/17/20 与命令速查、档位矩阵、术语表、FAQ。
 </div>
 
 <h2 id="path">学习路径</h2>
@@ -226,7 +226,7 @@
   <li><a href="NOTES.html">NOTES</a> — 教学偏好与工作环境</li>
 </ul>
 
-<p class="footer">MinerU 4.5.4 · 学习工作区 · 参考文档可打印，课程可反复回看。</p>
+<p class="footer">MinerU 4.5.8 · 学习工作区 · 参考文档可打印，课程可反复回看。</p>
 
 </div>
 </body>

@@ -139,6 +139,10 @@ class PaginationPlan:
   <li><strong>检索语义</strong>：正文检索同时覆盖标题与作者；中文按词（jieba）切分，英语/德语/法语/越南语/俄语/希腊语/阿拉伯语等按整词匹配并忽略附加符号（<code>cafe</code> 命中 <code>café</code>），词尾 <code>*</code> 做前缀匹配（<code>find</code> 默认对最后一个词做前缀匹配）；韩文、日文假名、泰文等按相连字/音节匹配（<code>계약</code> 命中 <code>계약서</code>）。<code>AND/OR/NOT/NEAR</code> 只是普通检索词；标点通常不参与词项匹配。</li>
   <li><strong>（4.5.4）并发刷新</strong>：并发刷新发现同一个新文件时，文件哈希与初始解析任务在同一原子操作中提交，不再出现重复注册或半状态。</li>
   <li><strong>（4.5.4）监听恢复</strong>：文件夹 watcher 因错误停止后会重新连接并重扫一次，补上中断期间发生的变化；隐藏目录在目录扫描与 watch 事件中都按同一规则跳过。</li>
+  <li><strong>（4.5.5）监听目录改名与移动</strong>：在监听根内重命名/移动文件夹，或把整个文件夹移入、移出监听根时，watcher 会把目录事件展开为其中的文件；目录已不存在时按路径前缀找出仍登记为活动的记录逐个刷新（转为 <code>deleted</code>，可移动 watch 下为 <code>unreachable</code>）。iWork 目录包（<code>.pages</code>/<code>.numbers</code>/<code>.key</code>）不进入扫描/监听；图片文件删除事件也会刷新为 <code>deleted</code>。</li>
+  <li><strong>（4.5.5–4.5.7）路径、规则与一致性</strong>：<code>DoclibClient.ensure_parse</code>、<code>get_doc_by_path</code>、<code>get_file_by_path</code> 按<strong>调用方 cwd</strong>把相对路径转为绝对路径（保留符号链接）；直接 HTTP 查 <code>/docs/by-path</code>、<code>/files/by-path</code> 时服务端也用同一规范化路径刷新与查询。默认 exclude 规则只在<strong>新建数据库</strong>时写入，用户删除后重启不会恢复；exclude/parsing 规则模式中的 <code>~/</code> 在匹配时展开为 Doclib 运行用户的主目录（建议加引号避免 shell 先展开）。<code>forget</code> 改为固定参数个数的 SQL 表达式并在同一事务内删除文件名索引与文件记录，避免大批量移除时撞 SQLite 变量上限。</li>
+  <li><strong>（4.5.7）Word 整本重解析与文本解码</strong>：Word（doc/docx）Flash 整本重解析时，在同一事务里用新正文与批注替换同档 Flash 全文索引（更高档位索引保留），已有缓存不批量回填；纯文本索引读取按 BOM 优先（UTF-32/UTF-8/UTF-16），失败后在 cp1252 / gb18030 / UTF-8 间按乱码、控制字符与替换符评分择优；瞬态权限错误可重试，读取权限恢复后自动清错。已入库的 Word 文档可用 <code>mineru parse report.docx --force</code> 更新批注与搜索索引。</li>
+  <li><strong>（4.5.7）私有主目录</strong>：首次在任意入口创建 <code>~/.mineru</code>（或显式 home 下的配置/数据/日志目录）时，用 <code>ensure_private_directory</code> 原子创建为仅当前用户可访问（POSIX 0700；Windows 使用受保护 DACL，阻止继承上级共享授权）；已有目录仍由凭证逻辑校验。Doclib 锁目录、模型下载锁与 ONNX 派生缓存目录同样走私有创建。</li>
 </ul>
 
 <h2 id="read">7. 读取：locator 与续读</h2>
@@ -152,6 +156,9 @@ doc:{short_id}/tier:{tier}/page:{page_no}/block:{block_no}/char:{offset}  # 0 �
   <li><code>--context N</code>：页 locator 取上下 N 页；块 locator 取上下 N 块。</li>
   <li><code>--limit</code> 是软字符预算；超限时输出带续读游标（<code>next_request.after</code>）。</li>
   <li>markdown 按读取需要从缓存 MiddleJson 现场渲染；缓存里存的是 JSON 与素材，不是 markdown。</li>
+  <li>（4.5.6）<code>mineru read .../block:N --format image</code>：图片/表格/图表/代码块从源页裁图时取唯一主体的 <code>bbox</code>（<code>block.body.bbox</code>），避免把题注和脚注裁进去；其他块仍用自身 bbox。无有效 bbox 的视觉块才读 sidecar 素材。</li>
+  <li>（4.5.7）稀疏选页续读：请求 <code>1-3,8</code> 这类范围并被截断时，<code>next_request.page_range</code> 只保留起点之后的已选页，不补齐跳过的页码；批处理中单个文件的页范围错误只把该文件记为 <code>page_range_invalid</code> 并继续其他文件。</li>
+  <li>（4.5.6）Doclib 缓存兼容：除 3.4.5 与旧 MinerU 2.0 外，还可读取 <code>docvortex.middle</code> 2.0 缓存，在内存中按旧父框校验并重算 2.1 整体框；按内容共享的缓存不保存路径后缀，<code>read_cached_middle_json(path, source_path=...)</code> 才从指定原件恢复 <code>source_file_suffix</code>。</li>
 </ul>
 
 <h2 id="quiz">8. 检索练习</h2>
@@ -217,6 +224,7 @@ doc:{short_id}/tier:{tier}/page:{page_no}/block:{block_no}/char:{offset}  # 0 �
   <li>在 <code>doclib/client.py</code> 找到显式 <code>base_url</code>/<code>socket_path</code> 时的 token 要求，解释为什么默认发现不需要显式 token。</li>
   <li>（4.4）在 <code>parser/pagination.py</code> 找到 <code>PaginationPlan.translate</code>，用两个源页范围手动推演派生页范围，再对照 <code>tests/unittest/test_long_page_pagination_integration.py</code> 验证。</li>
   <li>（4.5）对照 <code>doclib/migrations/005_fts_multilingual_tokenizer.sql</code> 与 <code>doclib/core/fts.py</code>，解释为什么 <code>cafe</code> 能命中 <code>café</code>，以及 <code>find</code> 的默认前缀行为来自哪一处。</li>
+  <li>（4.5.7）在 <code>doclib/core/db.py</code> 找到 <code>is_new_database</code> 与默认 exclude 规则的写入条件；在 <code>doclib/services/config_svc.py</code> 找到 <code>_expand_home_pattern</code>，解释 <code>~/</code> 为何在匹配时而不是入库时展开。</li>
 </ol>
 
 <h2 id="source">10. 主源</h2>
@@ -235,7 +243,7 @@ doc:{short_id}/tier:{tier}/page:{page_no}/block:{block_no}/char:{offset}  # 0 �
   <a class="next" href="0006-config-and-privacy.html">课程 06 · 配置与隐私边界 →</a>
 </nav>
 
-<p class="footer">MinerU 4.5.4 · 课程 05 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/architecture-map.html">架构地图</a></p>
+<p class="footer">MinerU 4.5.8 · 课程 05 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/architecture-map.html">架构地图</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

@@ -23,7 +23,7 @@
 
 <p class="eyebrow">Reference · Environment setup</p>
 <h1>环境准备（conda + uv）</h1>
-<p class="lede">Windows 11 上用 conda 承载解释器、用 uv 安装 editable 项目依赖的完整流程，以及版本同步和排障。本页记录的实操基于 <strong>2026-12-26</strong> 的真实环境（MinerU 4.5.4，含独立 <code>mineru-webui</code> 包）；命令与版本会随上游变化，冲突时以 <code>pyproject.toml</code>、<code>webui/pyproject.toml</code> 与 <code>AGENTS.md</code> 为准。</p>
+<p class="lede">Windows 11 上用 conda 承载解释器、用 uv 安装 editable 项目依赖的完整流程，以及版本同步和排障。本页记录的实操基于 <strong>2026-12-31</strong> 的真实环境（MinerU 4.5.8，含独立 <code>mineru-webui</code> 包）；命令与版本会随上游变化，冲突时以 <code>pyproject.toml</code>、<code>webui/pyproject.toml</code> 与 <code>AGENTS.md</code> 为准。</p>
 
 <h2 id="status">1. 本机现状（先看这个）</h2>
 <table>
@@ -33,17 +33,17 @@
     <tr><td>环境名</td><td><code>mineru</code></td><td><code>C:\Users\Administrator\miniconda3\envs\mineru</code></td></tr>
     <tr><td>Python</td><td>3.12.16（conda-forge）</td><td>选 3.12 兼容面最稳，见 §2</td></tr>
     <tr><td>uv</td><td>0.13.6</td><td>在 <code>envs\mineru\Library\bin\uv.exe</code>，不在 <code>Scripts\</code></td></tr>
-    <tr><td>mineru</td><td>4.5.4 editable → <code>C:\pro\src\customMineru</code></td><td>随 master 更新，见 §5</td></tr>
-    <tr><td>mineru-webui</td><td>4.5.4 editable → <code>C:\pro\src\customMineru\webui</code></td><td>4.5 起独立分发包</td></tr>
-    <tr><td>docvortex</td><td>0.9.5</td><td>满足 4.5.4 约束 <code>≥0.9.5,&lt;0.10</code></td></tr>
+    <tr><td>mineru</td><td>4.5.8 editable → <code>C:\pro\src\customMineru</code></td><td>随 master 更新，见 §5</td></tr>
+    <tr><td>mineru-webui</td><td>4.5.8 editable → <code>C:\pro\src\customMineru\webui</code></td><td>4.5 起独立分发包</td></tr>
+    <tr><td>docvortex</td><td>0.11.5</td><td>满足 4.5.8 约束 <code>≥0.11.2,&lt;0.12</code></td></tr>
     <tr><td>mineru-vl-utils</td><td>2.1.2</td><td>满足 <code>≥2.1.1,&lt;3</code></td></tr>
     <tr><td>mineru-llama-cpp</td><td>0.2.4</td><td>满足 <code>≥0.2.4,&lt;1</code></td></tr>
     <tr><td>onnxruntime-windowsml</td><td>1.30.1.202610302006</td><td>Windows x64 ONNX 运行时；<code>import onnxruntime</code> 报告 1.30.1，可用 provider 为 DML + CPU</td></tr>
-    <tr><td>本仓库版本</td><td>4.5.4（<code>C:\pro\src\customMineru</code>）</td><td>源码与环境一致 ✅</td></tr>
+    <tr><td>本仓库版本</td><td>4.5.8（<code>C:\pro\src\customMineru</code>）</td><td>源码与环境一致 ✅</td></tr>
   </tbody>
 </table>
 <div class="callout">
-  <strong>当前状态（2026-12-26）：</strong>已在 conda <code>mineru</code> 环境重跑 <code>uv pip install -e ".[dev,test]" -e ./webui</code> 并完成 4.5.4 同步：<code>docvortex 0.8.13→0.9.5</code>、<code>mineru 4.4.6→4.5.4</code>、<code>mineru-llama-cpp 0.2.3→0.2.4</code>、<code>mineru-vl-utils 2.0.9→2.1.2</code>，新增 <code>mineru-webui 4.5.4</code>（editable）、<code>onnxruntime-windowsml 1.30.1.202610302006</code>、<code>onnxruntime-ep-webgpu 0.6.0</code>、<code>psutil 7.2.2</code>；<code>pip check</code> 全部兼容，离开仓库目录验证 editable 路径正确（<code>mineru</code> → 本仓库、<code>mineru_webui</code> → 本仓库 <code>webui/</code>）。旧 <code>onnxruntime</code>/<code>onnxruntime-directml</code> 的发行包记录仍留在环境里（不是 4.5.4 声明依赖，import 实际加载 windowsml 1.30.1），如需彻底清理请在干净环境中重装。日常 <code>git pull</code> 后依赖约束变化时按 §5 重跑同步命令即可。</div>
+  <strong>当前状态（2026-12-31）：</strong>已在 conda <code>mineru</code> 环境重跑 <code>uv pip install -e ".[dev,test]" -e ./webui</code> 并完成 4.5.8 同步：<code>docvortex 0.9.5→0.11.5</code>、<code>mineru 4.5.8</code>、<code>mineru-webui 4.5.8</code>（均 editable 指向本仓库）；<code>mineru-vl-utils 2.1.2</code>、<code>mineru-llama-cpp 0.2.4</code>、<code>pillow 13.0.0</code>、<code>onnxruntime-windowsml 1.30.1.202610302006</code>、<code>onnxruntime-ep-webgpu 0.6.0</code>、<code>psutil 7.2.2</code>、<code>pypdf 6.21.2</code> 保持不变；<code>uv pip check</code> 全部兼容（136 个包），离开仓库目录验证 <code>mineru</code> → 本仓库、<code>mineru_webui</code> → 本仓库 <code>webui/</code>，<code>mineru --version</code> 为 4.5.8。旧 <code>onnxruntime</code>/<code>onnxruntime-directml</code> 发行包记录仍留在环境里（非当前声明依赖，import 实际加载 windowsml 1.30.1），如需彻底清理请在干净环境中重装。日常 <code>git pull</code> 后依赖约束变化时按 §5 重跑同步命令即可。</div>
 
 <h2 id="why">2. 设计决策</h2>
 <table>
@@ -111,10 +111,28 @@ PY="C:/Users/Administrator/miniconda3/envs/mineru/python.exe"
 # mineru-llama-cpp 0.2.3 → 0.2.4；mineru-vl-utils 2.0.9 → 2.1.2；
 # +mineru-webui 4.5.4（editable ./webui）；+onnxruntime-windowsml 1.30.1.202610302006；
 # +onnxruntime-ep-webgpu 0.6.0；+psutil 7.2.2；pip check 全部兼容。
-# 注：核心包不再声明 gradio/beautifulsoup4/tinycss2（现在由 mineru-webui 声明）。</code></pre>
-<p>依赖约束差异（4.4.6 → 4.5.4，已于 2026-12-26 同步）：</p>
+# 注：核心包不再声明 gradio/beautifulsoup4/tinycss2（现在由 mineru-webui 声明）。
+
+# 2026-12-31（4.5.4 → 4.5.8，master 合并后；已执行）
+"$UV" pip install --python "$PY" \
+  --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
+  -e ".[dev,test]" -e ./webui
+# 实际变化：docvortex 0.9.5 → 0.11.5；mineru 4.5.4 → 4.5.8；
+# mineru-webui 4.5.4 → 4.5.8（均 editable 指向本仓库）；
+# 其余 133 个包不变（uv 只替换了上述 3 个）；uv pip check 136 个包全部兼容。</code></pre>
+<p>依赖约束差异（4.5.4 → 4.5.8，已于 2026-12-31 同步）：</p>
 <table>
-  <thead><tr><th style="width:28%">包</th><th>4.4.6 约束（同步前）</th><th>4.5.4 约束（已同步）</th></tr></thead>
+  <thead><tr><th style="width:28%">包</th><th>4.5.4 约束（同步前）</th><th>4.5.8 约束（已同步）</th></tr></thead>
+  <tbody>
+    <tr><td>docvortex</td><td><code>≥0.9.5,&lt;0.10</code></td><td><code>≥0.11.2,&lt;0.12</code>（4.5.6 引入 Middle JSON 2.1 时先要求 <code>≥0.10.0,&lt;0.11</code>；4.5.7 升到 0.11.2；0.11.0 增 WPS、0.11.1 修正转换后的 LaTeX 公式）</td></tr>
+    <tr><td>mineru / mineru-webui</td><td>4.5.4</td><td>4.5.8（版本互锁，核心与 WebUI 必须同版本）</td></tr>
+    <tr><td>webui（<code>webui/pyproject.toml</code>）</td><td><code>mineru==4.5.4</code>、<code>gradio≥6.32,&lt;7</code>、beautifulsoup4、tinycss2</td><td><code>mineru==4.5.8</code>、<code>gradio≥6.32,&lt;7</code> 等不变；新增 macOS 专用 <code>pypdf≥5.6.0; sys_platform == 'darwin'</code>（Quick Look 预览合并 PDF）</td></tr>
+    <tr><td>其余依赖</td><td colspan="2">不变：<code>mineru-vl-utils≥2.1.1,&lt;3</code>、<code>mineru-llama-cpp≥0.2.4,&lt;1</code>、<code>pillow≥13.0.0</code>、<code>onnxruntime-windowsml≥1.30.1,&lt;2</code>、<code>onnxruntime-ep-webgpu≥0.6.0,&lt;1</code>、<code>transformers≥5.25.1,&lt;6</code>、<code>vllm≥0.35.0,&lt;0.36.0</code> 等</td></tr>
+  </tbody>
+</table>
+<p>依赖约束差异（4.4.6 → 4.5.4，历史记录，已于 2026-12-26 同步）：</p>
+<table>
+  <thead><tr><th style="width:28%">包</th><th>4.4.6 约束（同步前）</th><th>4.5.4 约束（当时同步）</th></tr></thead>
   <tbody>
     <tr><td>docvortex</td><td><code>≥0.8.8,&lt;0.9</code></td><td><code>≥0.9.5,&lt;0.10</code>（4.5 小模型/版式/渲染接口所在版本线）</td></tr>
     <tr><td>mineru-vl-utils</td><td><code>≥2.0.9,&lt;3</code></td><td><code>≥2.1.1,&lt;3</code></td></tr>
@@ -146,7 +164,7 @@ PY="C:/Users/Administrator/miniconda3/envs/mineru/python.exe"
 
 # 确认 editable 指向的目录（重要！cwd 会遮蔽 import）
 cd /c/Users/Administrator   # 离开仓库目录再看真实加载路径
-"$ENV/python.exe" -c "import mineru, docvortex; print(mineru.__file__, docvortex.__version__)"</code></pre>
+"$ENV/python.exe" -c "import mineru, mineru_webui, docvortex; print(mineru.__file__, mineru_webui.__file__, docvortex.__version__)"</code></pre>
 <p class="small">在仓库根目录里 <code>import mineru</code> 会命中 cwd 下的本地包而不是 editable 路径——验证安装位置时务必先离开仓库目录。</p>
 
 <h2 id="daily">7. 日常使用</h2>
@@ -179,14 +197,14 @@ uv pip install -i https://pypi.tuna.tsinghua.edu.cn/simple &lt;包名&gt;</code>
 <h2 id="relate">9. 与课程的关系</h2>
 <ul>
   <li>环境是所有课程的<strong>前置条件</strong>：先完成本页 §4–§6 再进入 <a href="study-plan.html">学习路线</a>。</li>
-  <li>课程 <a href="../lessons/0001-trace-a-pdf.html">01 追踪 PDF</a> 与 <a href="../lessons/0009-debugging.html">09 排障</a> 都假设命令在本仓库的 4.5.4 源码与依赖环境下执行；当前环境已于 2026-12-26 同步并验证。</li>
+  <li>课程 <a href="../lessons/0001-trace-a-pdf.html">01 追踪 PDF</a> 与 <a href="../lessons/0009-debugging.html">09 排障</a> 都假设命令在本仓库的 4.5.8 源码与依赖环境下执行；当前环境已于 2026-12-31 同步并验证。</li>
   <li>日常命令速查见 <a href="commands.html">命令速查</a>；排障通用方法论见 <a href="faq.html">常见问题</a>。</li>
 </ul>
 <div class="callout">
   <strong>遇到环境问题？</strong>贴出命令、完整输出和你已排除的假设，向教师（agent）提问；环境类证据（命令输出、<code>pip check</code> 结果）也可写入 <a href="../learning-records/index.html">learning-records/</a> 作为操作证据。
 </div>
 
-<p class="footer">MinerU 4.5.4 · 参考文档 · 实操快照 2026-12-26 · 冲突时以 <code>pyproject.toml</code>、<code>webui/pyproject.toml</code> 与 <code>AGENTS.md</code> 为准。</p>
+<p class="footer">MinerU 4.5.8 · 参考文档 · 实操快照 2026-12-31 · 冲突时以 <code>pyproject.toml</code>、<code>webui/pyproject.toml</code> 与 <code>AGENTS.md</code> 为准。</p>
 
 </div>
 </body>

@@ -21,7 +21,7 @@
 
 <p class="eyebrow">Reference · Commands</p>
 <h1>命令速查</h1>
-<p class="lede">安装、解析、文档库、服务、配置与诊断的常用命令。所有示例基于 MinerU 4.5.4。</p>
+<p class="lede">安装、解析、文档库、服务、配置与诊断的常用命令。所有示例基于 MinerU 4.5.8。</p>
 
 <h2 id="install">1. 安装与版本</h2>
 <pre><code># 基础：ONNX + llama.cpp，CPU 可运行（不含 WebUI）
@@ -41,7 +41,7 @@ pip install -U "mineru[all]>=4.0,<5"
 
 mineru --version
 mineru-kit --version</code></pre>
-<p class="small">（4.5.4）基础依赖：<code>docvortex&gt;=0.9.5,&lt;0.10</code>、<code>mineru-vl-utils&gt;=2.1.1,&lt;3</code>、<code>mineru-llama-cpp&gt;=0.2.4,&lt;1</code>、<code>pillow&gt;=13.0.0</code>；Windows x64 基础包安装 <code>onnxruntime-windowsml&gt;=1.30.1,&lt;2</code>，其他平台 <code>onnxruntime&gt;=1.24.4,&lt;2</code>，全平台安装 <code>onnxruntime-ep-webgpu&gt;=0.6.0,&lt;1</code>。<code>mineru[torch]</code> 要求 <code>transformers&gt;=5.25.1,&lt;6</code>；macOS arm64 的 <code>torch&gt;=2.14.0,&lt;3</code>，其他平台 <code>torch&gt;=2.7.0,&lt;3</code>。Linux <code>mineru[full]</code> 要求 <code>vllm&gt;=0.35.0,&lt;0.36.0</code>（与 vLLM 0.35.0 同装时 <code>transformers&gt;=5.25.1,&lt;5.26.0</code>），Windows 走 LMDeploy <code>&gt;=0.17.0,&lt;0.19</code>；<code>mineru[webui]</code> 要求 <code>mineru-webui==4.5.4</code> 与 Gradio <code>&gt;=6.32,&lt;7</code>。官方 Docker 基础镜像为 vLLM 0.35.0 / Python 3.14 / CUDA 13.2.1，安装 <code>mineru[torch,webui]</code>；CUDA 12.9 遗留部署需用 4.4.6 Dockerfile 并固定 <code>mineru[torch]==4.4.6</code>。源码开发 WebUI：<code>uv pip install -e ".[webui]" -e ./webui</code>。</p>
+<p class="small">（4.5.8）基础依赖：<code>docvortex&gt;=0.11.2,&lt;0.12</code>、<code>mineru-vl-utils&gt;=2.1.1,&lt;3</code>、<code>mineru-llama-cpp&gt;=0.2.4,&lt;1</code>、<code>pillow&gt;=13.0.0</code>；Windows x64 基础包安装 <code>onnxruntime-windowsml&gt;=1.30.1,&lt;2</code>，其他平台 <code>onnxruntime&gt;=1.24.4,&lt;2</code>，全平台安装 <code>onnxruntime-ep-webgpu&gt;=0.6.0,&lt;1</code>。<code>mineru[torch]</code> 要求 <code>transformers&gt;=5.25.1,&lt;6</code>；macOS arm64 的 <code>torch&gt;=2.14.0,&lt;3</code>，其他平台 <code>torch&gt;=2.7.0,&lt;3</code>。Linux <code>mineru[full]</code> 要求 <code>vllm&gt;=0.35.0,&lt;0.36.0</code>（与 vLLM 0.35.0 同装时 <code>transformers&gt;=5.25.1,&lt;5.26.0</code>），Windows 走 LMDeploy <code>&gt;=0.17.0,&lt;0.19</code>；<code>mineru[webui]</code> 要求 <code>mineru-webui==4.5.8</code> 与 Gradio <code>&gt;=6.32,&lt;7</code>，macOS 另含 <code>pypdf&gt;=5.6.0</code>。官方 Docker 基础镜像为 vLLM 0.35.0 / Python 3.14 / CUDA 13.2.1，安装 <code>mineru[torch,webui]</code>；CUDA 12.9 遗留部署需用 4.4.6 Dockerfile 并固定 <code>mineru[torch]==4.4.6</code>。源码开发 WebUI：<code>uv pip install -e ".[webui]" -e ./webui</code>。历史兼容提示：4.5.6 引入 Middle JSON 2.1 并要求 <code>docvortex&gt;=0.10.0,&lt;0.11</code>，4.5.7 起提高到 <code>&gt;=0.11.2,&lt;0.12</code>，SDK/服务端/WebUI 必须同版配套升级。</p>
 
 <h2 id="stateless">2. 无状态解析（mineru-kit）</h2>
 <pre><code># 单文件 → Markdown（默认全部页）
@@ -64,8 +64,14 @@ mineru-kit parse scan.pdf -o scan.md --ocr-mode ocr --disable-image-analysis
 
 # 远程服务
 mineru-kit parse report.pdf -o out.md --remote
-mineru-kit parse report.pdf -o out.md --remote-url http://host:8000 --api-key KEY</code></pre>
-<p class="small">默认 tier：PDF/图片 <code>standard</code>；原生格式（Office/EPUB/OFD/HTML/CSV）使用 <code>flash</code>，显式质量档位会报错。多文件或目录输入固定按批处理执行，<code>--output</code> 必须是目录；有失败/中止或没有成功文档时退出码为 1。损坏、加密、<code>resource_limit</code> 等记为逐文件失败并继续，引擎失效、连接/认证故障则停止后续工作。</p>
+mineru-kit parse report.pdf -o out.md --remote-url http://host:8000 --api-key KEY
+
+# （4.5.7）原生格式：WPS / iWork 单文件 / LaTeX / 图片 .tif
+mineru-kit parse budget.et -o budget.md
+mineru-kit parse slides.key -o slides.md
+mineru-kit parse paper.tex -o paper.md
+mineru-kit parse scan.tif -o scan.md</code></pre>
+<p class="small">默认 tier：PDF/图片 <code>standard</code>；原生格式（Office/WPS Office/EPUB/OFD/HTML/CSV、Apple iWork、LaTeX）使用 <code>flash</code>，显式质量档位会报错。多文件或目录输入固定按批处理执行，<code>--output</code> 必须是目录；有失败/中止或没有成功文档时退出码为 1。损坏、加密、<code>resource_limit</code> 等记为逐文件失败并继续；单个 PDF 无有效选中页/不支持选页记为 <code>page_range_invalid</code> 并继续，<code>--pages</code> 语法错误在批次开始前报错；引擎失效、连接/认证故障则停止后续工作。iWork 目录包不受支持，请在 iWork 中另存为单文件。</p>
 
 <h2 id="doclib">3. 文档库（mineru）</h2>
 <pre><code># 首次阅读（默认前 10 页；输出 Markdown 到 stdout）
@@ -106,6 +112,11 @@ mineru watch rescan ~/Documents
 mineru parse report.pdf --force
 mineru invalidate report.pdf --tier standard
 mineru forget report.pdf
+
+# （4.5.7）更新 Word 批注与搜索索引；规则模式中的 ~/ 在匹配时展开（建议加引号）
+mineru parse report.docx --force
+mineru config parsing-rules add "~/论文/*.pdf" --tier standard --pages all
+mineru config exclude-rules add "~/缓存/*"
 
 # 状态检查
 mineru server status --json
@@ -220,7 +231,9 @@ mineru config exclude-rules add "*/node_modules/*"
 # flash.layout_confidence_threshold: 0.90      MINERU_FLASH_LAYOUT_CONFIDENCE_THRESHOLD
 # model.onnx_device: auto|cpu|gpu              MINERU_MODEL_ONNX_DEVICE
 # update_check.enabled: auto|true|false        MINERU_UPDATE_CHECK_ENABLED
-# llm_aided.allow_partial_title_leveling       MINERU_LLM_AIDED_ALLOW_PARTIAL_TITLE_LEVELING</code></pre>
+# llm_aided.allow_partial_title_leveling       MINERU_LLM_AIDED_ALLOW_PARTIAL_TITLE_LEVELING
+# （4.5.7）llm_aided.send_temperature: true    MINERU_LLM_AIDED_SEND_TEMPERATURE
+#   # 标题分级 temperature=0.7、跨页表格单元格续接 0.1；设 false 两类请求都省略该参数</code></pre>
 
 <h2 id="env">8. 常用环境变量</h2>
 <table>
@@ -247,6 +260,7 @@ mineru config exclude-rules add "*/node_modules/*"
     <tr><td><code>MINERU_MODEL_PAGE_RECTIFICATION</code></td><td>（4.5）OCR 整页矫正开关，默认 <code>true</code>；对应 <code>model.page_rectification</code></td></tr>
     <tr><td><code>MINERU_LONG_PAGE_PAGINATION</code></td><td>（4.4/4.5）长页、长图、宽幅折页分页开关，<code>off</code> 关闭</td></tr>
     <tr><td><code>MINERU_LONG_PAGE_MAX_HEIGHT_PX</code></td><td>长页分页最大高度（像素），默认 <code>3400</code></td></tr>
+    <tr><td><code>MINERU_LLM_AIDED_SEND_TEMPERATURE</code></td><td>（4.5.7）对应 <code>llm_aided.send_temperature</code>，默认 <code>true</code>；<code>false</code> 时标题分级与跨页表格续接都省略 <code>temperature</code></td></tr>
     <tr><td><code>MINERU_INTRA_OP_NUM_THREADS</code> / <code>MINERU_INTER_OP_NUM_THREADS</code></td><td>ONNX 会话算子内/间线程数（默认 4/1；Apple Silicon ≥12 核的表内 OCR MPS 有专门默认）</td></tr>
   </tbody>
 </table>
@@ -270,6 +284,7 @@ mineru-kit models download &lt;repo&gt;   # 修复缺失/损坏文件（原子�
 # ~/.mineru/logs/doclib.parse-server.stderr.log</code></pre>
 <p class="small">（4.5）模型仓库名改为 <code>MinerU-4.5_models_torch</code> / <code>MinerU-4.5_models_onnx</code>；沿用同一 <code>model.base_dir</code> 时旧 4.x 目录保持原样，4.5 独立下载。已有早期 4.5 公式资源时补齐 <code>MFR/pp_formulanet_plus_m_lite/</code>（ONNX 保留 <code>graphs.zip</code> + <code>weights.data</code>）；旧 <code>.derived/mfr/</code> 缓存不再读取或生成。默认公式模型为 PP-FormulaNet Plus-M Lite（R4）。</p>
 <p class="small">（4.5.2）CLI 列表/状态表改为无边框布局：终端中长路径左截断，管道/重定向保留完整路径并去掉行尾空格；<code>--json</code> 不变。</p>
+<p class="small">（4.5.5–4.5.8）解析与 Doclib 行为补充：<code>mineru read</code> 的图片输出对视觉块使用主体框 <code>block.body.bbox</code>；Doclib 客户端（<code>DoclibClient</code>）的相对路径按调用方 cwd 转绝对；Doclib 默认 exclude 规则只在新建数据库时写入，删除后重启不恢复；<code>forget</code> 支持大批量移除；目录改名/移动由 watcher 展开补齐。<code>mineru parse</code> 解析 <code>.tex</code>/<code>.latex</code> 生成 Flash/txt 结果（不再是 <code>parse_not_required</code>），WPS/iWork 单文件同样按 Flash 原生解析；文件后缀归一见 <code>extensions.source_file_suffix</code>。</p>
 
 <h2 id="sources">来源</h2>
 <ul class="small">
@@ -279,7 +294,7 @@ mineru-kit models download &lt;repo&gt;   # 修复缺失/损坏文件（原子�
   <li><a href="../../../next/api/README.md">docs/next/api/README.md</a> — V1 API 端点</li>
 </ul>
 
-<p class="footer">MinerU 4.5.4 · 参考文档 · 命令行为以当前源码为准，有疑问随时向教师（agent）提问。</p>
+<p class="footer">MinerU 4.5.8 · 参考文档 · 命令行为以当前源码为准，有疑问随时向教师（agent）提问。</p>
 
 </div>
 </body>

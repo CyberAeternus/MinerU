@@ -185,6 +185,11 @@ if backend not in ["http-client", "llama-cpp-engine"] and not model_path:
     <tr><td>Plus-M 解码</td><td>ONNX 按原图面积排序、每批最多 8 张公式图；选中 GPU 时完整批与尾批都在 GPU 编码，NVIDIA 解码在 GPU、Intel/AMD 在 CPU；Torch CPU FP32、MPS/CUDA FP16，CUDA 512 步段可捕获 CUDA Graph（Basic 双窗同时活跃时新段跳过录图）。旧散件与旧公式权重不会自动删除。</td></tr>
   </tbody>
 </table>
+<ul>
+  <li><strong>（4.5.5）MPS + safetensors 死锁修复</strong>：macOS 上首次并行读取 safetensors 0.8.x 的 MPS 权重可能触发 DLPack 探测死锁；<code>pp_doclayout_v4.py</code> 的 <code>_warm_mps_safetensors</code> 现在对<strong>所有 Python 版本</strong>的 macOS 生效（此前只对 3.14），在并行加载前先读一个权重元素完成预热。Python 3.11–3.13 的 M1–M4 机器升级到 4.5.5 后文档入库/服务启动不再长时间无响应。</li>
+  <li><strong>（4.5.7–4.5.8）版面后处理与公式修复</strong>：<code>PPDocLayoutV4PostProcessor</code> 新增 <code>_merge_text_tails</code>（合并跨过正文/脚注下沿的重复末行）与 <code>_merge_split_table_orphans</code>（把相邻对齐表框之间偏离中线的窄小残行并入表格）；<code>decode_layout(..., retain_candidates=True)</code> 的保留候选扩展到 <code>image/text/paragraph_title/table</code>，服务 OCR 弱框复核与表格图题区间判断。VLM 公式识别后用 <code>move_text_scripts_to_math</code> 把误写进 <code>\text{...}</code> 的上下标移回数学模式。</li>
+  <li><strong>（4.5.7）iWork/TeX 原生文档属性</strong>：iWork 与 TeX 的原生分析在读取正文时一并返回文档属性，<code>doc_analyze()</code> 不再为它们单独预读一次属性（<code>native_with_properties</code>）。</li>
+</ul>
 
 <h2 id="remote">7. 远程 VLM 与 <code>vlm-server</code></h2>
 <pre><code># 本机起一个 OpenAI 兼容推理服务（vLLM / LMDeploy / llama.cpp / MLX）
@@ -246,6 +251,7 @@ with runtime_document_scope():
     <tr><td>（4.5）模型校验报文件缺失/内容损坏</td><td>大小检查 vs SHA-256 检查</td><td>启动/<code>models show</code> 只查类型与大小；用 <code>models verify</code> 复核 SHA-256，再 <code>models download</code> 修复；离线部署需完整复制对应后端的 R4 目录</td></tr>
     <tr><td>（4.5）表格结构没走 CUDA / Intel 公式解码很慢</td><td><code>MINERU_TABLE_DEVICE</code>、CUDA EP 是否加载、Plus-M 解码厂商策略</td><td>表格结构固定 ONNX Runtime，可用 CUDA EP 时优先并关闭 TF32；<code>cpu</code> 会主动跳过。Plus-M GPU 编码，NVIDIA 解码在 GPU、Intel/AMD 解码在 CPU，属预期</td></tr>
     <tr><td>（4.5）Basic 双窗导致显存/内存压力或互相等待</td><td><code>MINERU_MAX_CONCURRENT_WINDOWS</code>、实际后端与可用内存</td><td>设 <code>1</code> 关闭双窗口；MPS 双窗需 ≥16 GiB 统一内存；确认没有静默回退到 CPU，内存不足会退回单窗</td></tr>
+    <tr><td>（4.5.5）Apple Silicon 上用 MPS 首次加载版面模型卡住/文档入库无响应</td><td>safetensors 0.8.x + MPS DLPack 首次探测并发死锁</td><td>升级到 4.5.5+ 后在所有 Python 版本上预热；若仍卡住确认 <code>safetensors</code> 版本与是否并行加载，必要时设 <code>MINERU_DEVICE_MODE=cpu</code> 对照</td></tr>
   </tbody>
 </table>
 <pre><code>mineru-kit models show                 # 有效后端、VLM 引擎、仓库状态
@@ -299,6 +305,7 @@ MINERU_LOG_LEVEL=debug mineru-kit parse sample.pdf -o out.md --tier standard</co
   <li>用 <code>mineru-kit vlm-server --engine llama-cpp</code> 起服务，把 <code>server_url</code> 指向它，解析一份 PDF；在服务日志中确认请求到达。</li>
   <li>（4.5）阅读 <code>mineru/model/runtime/execution.py</code>，说出 <code>auto</code>/<code>1</code>/<code>2</code> 三个取值的调度差异与 MPS 16 GiB 条件。</li>
   <li>（4.5）在 <code>mineru/model/mfr/plus_m_lite.py</code> 与 <code>onnx_graph.py</code> 找到 R4 文件约定，并说明为什么 ONNX 不再生成旧 <code>.derived/mfr/</code> 缓存。</li>
+  <li>（4.5.5–4.5.8）在 <code>mineru/model/layout/pp_doclayout_v4.py</code> 找到 <code>_warm_mps_safetensors</code> 的平台与版本条件；在 <code>pp_doclayout_v4_base.py</code> 找到 <code>_merge_text_tails</code> 与 <code>_merge_split_table_orphans</code>，说明它们只在 <code>use_paddlex_filter_boxes</code> 后处理链的哪一步执行。</li>
 </ol>
 
 <h2 id="review">12. 本课小结</h2>
@@ -329,7 +336,7 @@ MINERU_LOG_LEVEL=debug mineru-kit parse sample.pdf -o out.md --tier standard</co
   <a class="next" href="0014-batch-pipeline-and-field-extraction.html">课程 14 · 批量流水线与字段提取 →</a>
 </nav>
 
-<p class="footer">MinerU 4.5.4 · 课程 13 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
+<p class="footer">MinerU 4.5.8 · 课程 13 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

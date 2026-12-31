@@ -32,7 +32,7 @@
 <div class="flow-h">
   <div class="node"><strong>ModelJson</strong>内部原始结果<br>raw pages + page_index_map</div>
   <div class="arrow-h"></div>
-  <div class="node accent"><strong>MiddleJson</strong>公开语义树<br>schema 2.0</div>
+  <div class="node accent"><strong>MiddleJson</strong>公开语义树<br>schema 2.1</div>
   <div class="arrow-h"></div>
   <div class="node"><strong>ParseResult</strong>只持有 middle_json<br>渲染 / 保存</div>
 </div>
@@ -41,17 +41,19 @@
   <thead><tr><th>对象</th><th>是否公开</th><th>内容</th></tr></thead>
   <tbody>
     <tr><td>ModelJson</td><td>❌ 仅内部</td><td>raw pages、<code>page_index_map</code>、metadata、extensions；只服务分析与后处理</td></tr>
-    <tr><td>MiddleJson</td><td>✅</td><td>有序 <code>PageInfo</code>（page_idx + blocks）；带 schema 身份 <code>docvortex.middle</code>、版本 <code>2.0</code></td></tr>
+    <tr><td>MiddleJson</td><td>✅</td><td>有序 <code>PageInfo</code>（page_idx + blocks）；带 schema 身份 <code>docvortex.middle</code>、版本 <code>2.1</code>（4.5.6 起）</td></tr>
     <tr><td>ParseResult</td><td>✅</td><td>唯一字段 <code>middle_json</code>；<code>pages</code> 是属性；不持有 PDF 对象</td></tr>
   </tbody>
 </table>
 
 <h2 id="schema">2. MiddleJson 的身份字段</h2>
 <ul>
-  <li><strong>schema / schema_version</strong>：协议身份（JSON 键为 <code>schema</code>，Python 属性为 <code>schema_id</code>）。</li>
+  <li><strong>schema / schema_version</strong>：协议身份（JSON 键为 <code>schema</code>，Python 属性为 <code>schema_id</code>）。4.5.6 起 <code>docvortex.middle</code> 为 <code>2.1</code>，Model JSON 仍是 <code>docvortex.model</code> <code>2.0</code>；Bundle 清单继续 <code>docvortex.bundle</code> <code>2.0</code>。只按版本数字猜文档种类是错的。</li>
   <li><strong>metadata</strong>：文件类型、生产者（<code>producer.name = "mineru"</code>、版本）、源文档属性。</li>
   <li><strong>extensions["mineru"]</strong>：实际执行的 <code>tier</code> 与 <code>parse_mode</code>，严格校验（<code>extra="forbid"</code>），不记录 effort 或请求值。</li>
-  <li><strong>extensions.mineru_source_transforms（4.5）</strong>：可选的原文定位映射，仅记录 OCR 整页矫正过的页；键为原文零基页号的十进制字符串（如 <code>"4"</code>），值为 3×3 逆变换矩阵。选页解析时键随 <code>PageInfo.page_idx</code> 同步映射；缺少映射时沿用原坐标。</li>
+  <li><strong>extensions.source_file_suffix（4.5.7）</strong>：可选，原始文件最后一个扩展名（小写、去前导点，如 <code>a.JPG</code> → <code>jpg</code>；与解析格式相同也写入）。路由/渲染/坐标继续用 <code>metadata.file_suffix</code>；WPS 文件按内容识别为 <code>doc/docx</code>、<code>xls/xlsx</code>、<code>ppt/pptx</code>，<code>.tex</code> 与 <code>.latex</code> 都归一为 <code>tex</code>。裸字节、无后缀输入和旧结果可缺省；Doclib 按内容共享的缓存不保存路径后缀，读取时由 <code>read_cached_middle_json(path, source_path=...)</code> 从原件路径恢复；Tasks 用逻辑文件名，WebUI 用图片转 PDF 之前的文件名。</li>
+  <li><strong>extensions.mineru_source_transforms（4.5）</strong>：可选的原文定位映射，仅记录 OCR 整页矫正过的页；键为原文零基页号的十进制字符串（如 <code>"4"</code>），值为 3×3 逆变换矩阵。选页解析时键随 <code>PageInfo.page_idx</code> 同步映射；缺少映射时沿用原坐标。4.5.7 起局部拉平/原图回取只改变识别输入，<strong>不会为局部处理新增矩阵</strong>；标注整组时逐个投影主体与说明的子框，再取可见区域的外接矩形。</li>
+  <li><strong>视觉整体框与主体框（4.5.6 / Middle JSON 2.1）</strong>：<code>image</code>/<code>table</code>/<code>chart</code>/<code>code</code> 的一级 <code>bbox</code> 是“同页主体 + 已绑定且有坐标的题注/脚注”的最小外接矩形；<code>content</code> 中唯一主体（<code>image_body</code>/<code>table_body</code>/<code>chart_body</code>/<code>code_body</code>/<code>algorithm_body</code>）的 <code>bbox</code> 是主体框，PDF/OFD 主体框必填，题注可缺框，且可按类型查找（题注可能排在主体前），Python 直接读 <code>block.body.bbox</code>。<strong>裁图、续表宽度、印章相交判断、Content List V1/V2、Structured Content、Doclib 块截图用主体框</strong>；跨页续表各自保留页内框；无框说明保留内容与锚点但不参与求框。旧读端会拒绝父子框不相等的文档，升级须 SDK/服务/WebUI 配套（ADR-0037）。</li>
   <li><strong>pages</strong>：每页 <code>page_idx</code>（内部 0 起）+ blocks；自然语言 InlineSpan 不携带字体或几何信息。</li>
 </ul>
 <pre><code># integrations/docvortex.py —— 记录“实际执行”，不是“请求值”
@@ -101,7 +103,10 @@ def save(self, writer: DataWriter) -> None:
   <li><strong>切图格式</strong>：解析生成的图片裁图统一使用有损 WebP（<code>quality=90</code>、<code>method=0</code>），例如 <code>images/page_0_image_1.webp</code>；文档引用与文件名一起更新。不要按旧扩展名或 <code>*_body_*</code> 构造路径，应跟随 Markdown/JSON 中的实际路径。4.5.4 起该策略覆盖所有档位；压缩可能改变细线与颜色边界处的像素。</li>
   <li><strong>LaTeX 包</strong>：Tasks 与 WebUI 导出 LaTeX 压缩包时会把引用的 WebP 转为 PNG 并更新 <code>.tex</code> 路径；同时请求 default 与 LaTeX 时，压缩包内可能同时保留 WebP 与 PNG，Markdown/Middle JSON 仍引用 WebP。</li>
   <li><strong>段内小图链接</strong>：能根据文字位置确认段内小图插入点时，可复制正文中出现 <code>[IMG-1]</code> 形式的 HyperlinkSpan，同页按阅读顺序从 1 编号；小图仍是独立 <code>image</code> 块，编号同时写进 <code>image_caption</code>。链接 <code>url</code> 形如 <code>#mineru-inline-p5-img-1</code>（<code>page_idx=4</code> 首图），与目标 <code>anchor</code> 对应；合并页面或批次时按 url/anchor 匹配，不能只凭显示编号或跨页匹配。</li>
-  <li><strong>Structured Content</strong> 保留 metadata 与 extensions，但不含 schema 身份；不要擅自添加 <code>schema</code>/<code>schema_version</code>。</li>
+  <li><strong>Structured Content</strong> 保留 metadata 与 extensions，但不含 schema 身份；不要擅自添加 <code>schema</code>/<code>schema_version</code>。4.5.6 起视觉项的 <code>bbox</code>（以及 Content List V1/V2 的 0–1000 框）继续取主体框，整体定位请读 Middle JSON 2.1 的父框。
+</li>
+  <li><strong>LaTeX 导出与 TeX 输入（4.5.7）</strong>：行内/行间公式直接使用 MiddleJson 中的当前内容；对 TeX 输入，解析阶段只保存转换结果，导出时忽略扩展里的原式记录，不还原已移除标签或改写前的公式环境。</li>
+  <li><strong>旧协议兼容边界（4.5.6）</strong>：通用 ParseResult / HTTP / ZIP / Gradio 只接受当前 2.1，不转换历史协议；Doclib 持久化缓存读取器可内存转换 3.4.5、1.0、旧 MinerU 2.0 与 <code>docvortex.middle</code> 2.0（旧父框先校验，2.1 禁止从整体框反推主体）。</li>
 </ul>
 
 <h2 id="quiz">5. 检索练习</h2>
@@ -142,12 +147,22 @@ def save(self, writer: DataWriter) -> None:
   <p class="quiz-feedback" aria-live="polite"></p>
 </div>
 
+<div class="quiz" data-explanation="Middle JSON 2.1 中一级 bbox 是主体与同页题注/脚注的外接矩形；只要主体（裁图、续表宽度、印章相交、Content List、Structured Content、Doclib 块截图）时读 block.body.bbox。">
+  <h3>Q5.（4.5.6）只想裁出表格主体时，应读哪个框？</h3>
+  <button class="quiz-option">表格父块 <code>bbox</code></button>
+  <button class="quiz-option" data-correct="true">主体 <code>block.body.bbox</code></button>
+  <button class="quiz-option"><code>page_idx</code></button>
+  <button class="quiz-option"><code>extensions.mineru_source_transforms</code></button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
 <h2 id="practice">6. 源码练习</h2>
 <ol>
   <li>在 <code>mineru/parser/base.py</code> 找到 <code>to_dict</code> 对 PDF 的特殊处理：哪个字段不进入独立结构 JSON，为什么？</li>
   <li>在 <code>mineru/parser/task_outputs.py</code> 说出四种 Tasks 输出格式，以及“单一 docx/html”时的返回差异。</li>
   <li>在 <code>mineru/render/api.py</code> 数一数 render() 的分支数，并确认每个分支对 options 类型的校验。</li>
   <li>（4.5）在 <code>mineru/integrations/source_geometry.py</code> 找到 <code>remap_source_transforms</code>，说明按 <code>page_range</code> 解析时键如何随页号映射；再对照 <a href="../../../next/middle-json/envelope.md">middle-json/envelope.md</a> 的逆矩阵公式。</li>
+  <li>（4.5.6）在 <code>mineru/render/_internal/content_list/common.py</code> 找到 <code>unit_bbox</code> 与 <code>visual_body</code>，对照 <a href="../../../next/decisions/0037-visual-block-bounds.md">ADR-0037</a> 说明为什么视觉项仍取主体框；再读 <code>mineru/backend/postprocess/legacy_middle_json.py</code> 的 <code>_read_legacy_v2</code>，说出 2.0 缓存如何升级到 2.1。</li>
 </ol>
 <p class="small muted">核对：任务 2 的答案在 <code>mineru/task_types.py</code>（<code>default/docx/html/latex</code>）。</p>
 
@@ -167,7 +182,7 @@ def save(self, writer: DataWriter) -> None:
   <a class="next" href="0005-doclib-state-line.html">课程 05 · Doclib 状态线：缓存、排队与读取 →</a>
 </nav>
 
-<p class="footer">MinerU 4.5.4 · 课程 04 · 参考：<a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
+<p class="footer">MinerU 4.5.8 · 课程 04 · 参考：<a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

@@ -1,6 +1,6 @@
 # MinerU Teaching Resources
 
-> Version baseline: MinerU 4.5.4 (repository `master`). Prefer the repository's own docs and source over external summaries.
+> Version baseline: MinerU 4.5.8 (repository `master`). Prefer the repository's own docs and source over external summaries.
 
 ## Knowledge
 
@@ -26,6 +26,10 @@
   Model repos, required files, GGUF main/mmproj, backend selection, offline runs. Use for: engine/weights/deployment questions.
 - [Internal doc: `docs/next/onnx-device.md`](../../next/onnx-device.md)
   4.5 ONNX device selection: Windows ML/DirectML, WebGPU, Intel architecture policy, table structure models, Plus-M Lite device rules. Use for: GPU/runtime and model-provider questions.
+- [Internal decision: `docs/next/decisions/0037-visual-block-bounds.md`](../../next/decisions/0037-visual-block-bounds.md)
+  Middle JSON 2.1 visual parent vs body bounds (body required for PDF/OFD, parent = body + bound captions/footnotes). Use for: schema-2.1, cropping and coordinate questions.
+- [Contributing guide: `CONTRIBUTING.md`](../../../CONTRIBUTING.md) and [`CONTRIBUTING_zh-CN.md`](../../../CONTRIBUTING_zh-CN.md)
+  Contribution workflow plus sample and AI verification rules added in 4.5.7. Use for: preparing and validating changes to the fork.
 - [Internal doc: `webui/README.md`](../../../webui/README.md)
   The standalone `mineru-webui` package: install, local preview assets, embedding and `preview_assets_route`. Use for: UI/preview integration questions.
 - [Internal docs: `docs/next/cli/`](../../next/cli/)

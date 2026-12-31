@@ -35,12 +35,12 @@
     <tr><td><code>mineru/tasks/</code></td><td>Tasks 协议与 HTTP。</td></tr>
     <tr><td><code>mineru/kit/</code></td><td>mineru-kit 命令、API server、Router、file-parse、WebUI 命令入口（惰性导入 <code>mineru_webui</code>）。</td></tr>
     <tr><td><code>mineru/cli/</code></td><td>mineru 文档库 CLI。</td></tr>
-    <tr><td><code>mineru/utils/</code>、<code>config.py</code>、<code>errors.py</code>、<code>filetypes.py</code>、<code>types.py</code>、<code>version.py</code></td><td>横切工具与公共定义；<code>version.py</code> 是版本单一事实来源（4.5.4）。</td></tr>
+    <tr><td><code>mineru/utils/</code>、<code>config.py</code>、<code>errors.py</code>、<code>filetypes.py</code>、<code>types.py</code>、<code>version.py</code></td><td>横切工具与公共定义；<code>version.py</code> 是版本单一事实来源（4.5.8）。<code>filetypes.py</code> 4.5.7 新增 <code>WPS_EXTENSIONS</code>（<code>wps/et/dps</code>）、<code>IWORK_EXTENSIONS</code>（<code>pages/numbers/key</code>）、<code>TEX_EXTENSIONS</code>（<code>tex/latex</code>），<code>tif</code> 归入图片。</td></tr>
     <tr><td><code>tests/</code></td><td><code>unittest/</code> 单元、<code>e2e/</code> 端到端、<code>benchmarks/</code> 基准、<code>fixtures/</code> 数据、<code>conftest.py</code> 共享 fixture、<code>ci/</code> CI 专用。</td></tr>
     <tr><td><code>docs/</code></td><td><code>next/</code> 现行文档（mkdocs）、<code>tech/</code> 工程与教学文档。</td></tr>
     <tr><td><code>docker/</code>、<code>scripts/</code>、<code>skills/</code></td><td>容器、构建/CI 辅助脚本、仓库内置 Agent 技能。</td></tr>
     <tr><td><code>pyproject.toml</code></td><td>核心包打包 + 工具配置的唯一入口；WebUI 另有 <code>webui/pyproject.toml</code>。</td></tr>
-    <tr><td><code>AGENTS.md</code></td><td>编码规范：导入、类型、无副作用、格式化与 lint。</td></tr>
+    <tr><td><code>AGENTS.md</code></td><td>编码规范：导入、类型、无副作用、格式化与 lint。4.5.7 新增 <code>CONTRIBUTING.md</code> / <code>CONTRIBUTING_zh-CN.md</code>（贡献流程、样例与 AI 验证规则）。</td></tr>
   </tbody>
 </table>
 
@@ -51,8 +51,8 @@
     <tr><td><code>[build-system]</code></td><td>setuptools&gt;=77.0.3 + wheel；后端 <code>setuptools.build_meta</code>。</td></tr>
     <tr><td><code>[project]</code></td><td>名称、描述、readme、license、classifiers、<code>requires-python = "&gt;=3.11,&lt;3.15"</code>。</td></tr>
     <tr><td><code>dynamic = ["version"]</code></td><td>配合 <code>[tool.setuptools.dynamic] version = { attr = "mineru.version.__version__" }</code>。</td></tr>
-    <tr><td><code>dependencies</code></td><td>必需运行时依赖，含平台条件（如 Windows x64 用 <code>onnxruntime-windowsml</code>，其他平台 <code>onnxruntime</code>；全平台 <code>onnxruntime-ep-webgpu&gt;=0.6.0</code>；<code>docvortex&gt;=0.9.5,&lt;0.10</code>、<code>psutil</code>、<code>pillow&gt;=13</code>）。</td></tr>
-    <tr><td><code>[project.optional-dependencies]</code></td><td><code>dev</code> / <code>test</code> / <code>torch</code> / <code>full</code>（只加推理引擎）/ <code>webui</code>（<code>mineru-webui==4.5.4</code>）/ <code>all</code>（= full + webui）。</td></tr>
+    <tr><td><code>dependencies</code></td><td>必需运行时依赖，含平台条件（如 Windows x64 用 <code>onnxruntime-windowsml</code>，其他平台 <code>onnxruntime</code>；全平台 <code>onnxruntime-ep-webgpu&gt;=0.6.0</code>；<code>docvortex&gt;=0.11.2,&lt;0.12</code>、<code>psutil</code>、<code>pillow&gt;=13</code>）。</td></tr>
+    <tr><td><code>[project.optional-dependencies]</code></td><td><code>dev</code> / <code>test</code> / <code>torch</code> / <code>full</code>（只加推理引擎）/ <code>webui</code>（<code>mineru-webui==4.5.8</code>）/ <code>all</code>（= full + webui）。</td></tr>
     <tr><td><code>[project.scripts]</code></td><td>CLI 入口表（见 §3）。</td></tr>
     <tr><td><code>[tool.setuptools.packages.find]</code></td><td><code>include = ["mineru", "mineru.*"]</code>，<code>namespaces = false</code>；<code>include-package-data = false</code>，运行时文件由 <code>[tool.setuptools.package-data]</code> 显式列出。</td></tr>
     <tr><td><code>[tool.ruff]</code> / <code>[tool.ruff.lint]</code></td><td>line-length 128；规则 <code>C,E,F,W,ANN</code>。</td></tr>
@@ -89,11 +89,11 @@ pip install -e ".[dev,test]" -e ./webui   # 开发与测试（含源码 WebUI）
     <tr><td><code>test</code></td><td>pytest、pytest-cov、pytest-xdist、pypdf、reportlab、lxml、coverage、fuzzywuzzy、psutil。</td></tr>
     <tr><td><code>torch</code></td><td>torch（macOS arm64 ≥2.14.0；其他平台 ≥2.7.0）、torchvision、<code>transformers&gt;=5.25.1,&lt;6</code>、accelerate、safetensors。</td></tr>
     <tr><td><code>full</code></td><td><code>mineru[torch]</code> + vllm（Linux <code>&gt;=0.35.0,&lt;0.36.0</code>）/ lmdeploy + qwen-vl-utils（Windows <code>&gt;=0.17.0,&lt;0.19</code>）。</td></tr>
-    <tr><td><code>webui</code></td><td><code>mineru-webui==4.5.4</code>（独立包：Gradio <code>&gt;=6.32,&lt;7</code>、beautifulsoup4、tinycss2、本地预览资源）。</td></tr>
+    <tr><td><code>webui</code></td><td><code>mineru-webui==4.5.8</code>（独立包：Gradio <code>&gt;=6.32,&lt;7</code>、beautifulsoup4、tinycss2、本地预览资源；macOS 另加 <code>pypdf&gt;=5.6.0</code>）。</td></tr>
     <tr><td><code>all</code></td><td><code>mineru[full,webui]</code>。</td></tr>
   </tbody>
 </table>
-<p class="small">（4.5.4）平台条件标记的最新例子：<code>dependencies</code> 中 <code>docvortex&gt;=0.9.5,&lt;0.10</code>；Windows x64 使用 <code>onnxruntime-windowsml&gt;=1.30.1,&lt;2</code>，其他平台使用 <code>onnxruntime&gt;=1.24.4,&lt;2</code>；全平台 <code>onnxruntime-ep-webgpu&gt;=0.6.0,&lt;1</code>；<code>torch</code> extra 拆成两条——macOS arm64 用 <code>torch&gt;=2.14.0,&lt;3 ; sys_platform == 'darwin' and platform_machine == 'arm64'</code>，其他平台用 <code>torch&gt;=2.7.0,&lt;3 ; sys_platform != 'darwin' or platform_machine != 'arm64'</code>；<code>webui</code> extra 固定 <code>mineru-webui==4.5.4</code> 以与核心包版本对齐。<code>webui/pyproject.toml</code> 自己声明 <code>mineru==4.5.4</code>、<code>gradio&gt;=6.32,&lt;7</code> 等依赖，并只打包 <code>mineru_webui*</code>。</p>
+<p class="small">（4.5.8）平台条件标记的最新例子：<code>dependencies</code> 中 <code>docvortex&gt;=0.11.2,&lt;0.12</code>；Windows x64 使用 <code>onnxruntime-windowsml&gt;=1.30.1,&lt;2</code>，其他平台使用 <code>onnxruntime&gt;=1.24.4,&lt;2</code>；全平台 <code>onnxruntime-ep-webgpu&gt;=0.6.0,&lt;1</code>；<code>torch</code> extra 拆成两条——macOS arm64 用 <code>torch&gt;=2.14.0,&lt;3 ; sys_platform == 'darwin' and platform_machine == 'arm64'</code>，其他平台用 <code>torch&gt;=2.7.0,&lt;3 ; sys_platform != 'darwin' or platform_machine != 'arm64'</code>；<code>webui</code> extra 固定 <code>mineru-webui==4.5.8</code> 以与核心包版本对齐。<code>webui/pyproject.toml</code> 自己声明 <code>mineru==4.5.8</code>、<code>gradio&gt;=6.32,&lt;7</code>、<code>pypdf&gt;=5.6.0; sys_platform == 'darwin'</code> 等依赖，并只打包 <code>mineru_webui*</code>。4.5.6 引入 Middle JSON 2.1 时曾要求 <code>docvortex&gt;=0.10.0,&lt;0.11</code>，4.5.7 起升到 <code>&gt;=0.11.2,&lt;0.12</code>；核心包 <code>[project]</code> 的 description 与 keywords 也随 WPS/iWork/LaTeX 支持更新（新增 <code>iwork</code>、<code>latex</code>）。</p>
 
 <h2 id="conventions">5. 组织约定（来自 AGENTS.md）</h2>
 <ul>
@@ -106,7 +106,7 @@ pip install -e ".[dev,test]" -e ./webui   # 开发与测试（含源码 WebUI）
   <li><strong>格式与 lint</strong>：ruff，行宽 128，保存时格式化与 organize imports（编辑器里以 pyproject 的 ruff 配置为准）。</li>
 </ul>
 
-<p class="footer">MinerU 4.5.4 · 参考文档 · 冲突时以 <code>pyproject.toml</code> 与 <a href="../../../../AGENTS.md">AGENTS.md</a> 为准。</p>
+<p class="footer">MinerU 4.5.8 · 参考文档 · 冲突时以 <code>pyproject.toml</code> 与 <a href="../../../../AGENTS.md">AGENTS.md</a> 为准。</p>
 
 </div>
 </body>
