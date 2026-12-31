@@ -7,6 +7,7 @@
 - **③ 复核对比与置信度**：跨来源（standard vs basic、PDF 文本层、结构化交叉抽取、规则勾稽）对比 + 字段/单元格/非表格内容块统一三色分级（绿/黄/红 + 图标文字双标识）+ 人工确认/修改/标记闭环 + 最终确认版导出（含每字段来源 block_id/bbox/cell_id/quote）。
 - **④ 输出与下载**：markdown / middle_json / structured_content / table_cells / document_blocks / `_structured.json` / `_structured_final.json` / plan / run_log / task.log / review / 叠加图。
 - **执行方案与逻辑**：每次解析（开始前展示计划、结束后对照实际与耗时/偏差）、每次提示词生成、每次复核都显式给出「本次执行方案」与可读逻辑，写入任务目录 `plan.json` / `run_log.json`。
+- **列表交互**：内容块列表、表格浏览器、字段/单元格/内容块复核列表、对齐明细与任务列表在点选项触发重绘时保持容器 `scrollTop`（`data-scroll-key` 快照 + 重绘后立即/双 rAF/页图 load 恢复）；定位/复核标签页往返按上下文恢复；切换筛选/页码/任务时快照失效并按预期复位。
 
 ## 快速启动
 
@@ -52,7 +53,7 @@ workbench/
     prompt_mode.py     上下文裁剪、提示词消息、LLM 抽取重试、运行记录、run_log
   config/rules.json    默认规则档案（generic / invoice / waybill）与阈值
   static/              单页前端（index.html / styles.css / app.js，无外部依赖）
-  tests/test_workbench.py  40 个核心逻辑与 API 冒烟测试
+  tests/test_workbench.py  41 个核心逻辑与 API 冒烟 + 前端交互接线测试
 ```
 
 ## 提示词模式
@@ -188,7 +189,7 @@ C:\Users\Administrator\miniconda3\envs\mineru\python.exe -m pytest workbench/tes
 # 34 passed
 ```
 
-覆盖（40 个测试）：JSON 容错、Schema 校验/推断、单元格记录归一化与 sidecar 容错、**非表格内容块提取（类型/嵌套 content/公式/列表/印章/表题表注/旋转页逆变换/无 bbox）**、规则（勾稽/日期/大写/箱号）、离线模板（标签/邻格/正则/表格/未解析 + `source:block` / `types:` / `{{block:..}}` 与 block evidence）、字段/单元格/**内容块**分级（绿/黄/红/人工覆盖/LLM 引用弱信号/交叉抽取空值语义/块文本对齐与冲突）、**structured_final sources（block_id/bbox/human）**、上下文裁剪（含内容块节）、**LLM 引用 block_id 核验**、mock OpenAI 服务（重试、response_format 回退、401 与密钥脱敏、未配置/不可达）、执行方案偏差、API 冒烟（含 `/blocks`、document_blocks 下载、target=block 决策）。
+覆盖（41 个测试）：JSON 容错、Schema 校验/推断、单元格记录归一化与 sidecar 容错、**非表格内容块提取（类型/嵌套 content/公式/列表/印章/表题表注/旋转页逆变换/无 bbox）**、规则（勾稽/日期/大写/箱号）、离线模板（标签/邻格/正则/表格/未解析 + `source:block` / `types:` / `{{block:..}}` 与 block evidence）、字段/单元格/**内容块**分级（绿/黄/红/人工覆盖/LLM 引用弱信号/交叉抽取空值语义/块文本对齐与冲突）、**structured_final sources（block_id/bbox/human）**、上下文裁剪（含内容块节）、**LLM 引用 block_id 核验**、mock OpenAI 服务（重试、response_format 回退、401 与密钥脱敏、未配置/不可达）、执行方案偏差、API 冒烟（含 `/blocks`、document_blocks 下载、target=block 决策）、**列表滚动位置保持接线（滚动键/快照恢复/标签页往返/筛选复位，附 `node --check`）**。
 
 ## 与上游 / 其他 worker 的边界
 

@@ -1094,3 +1094,43 @@ def test_blocks_api_and_decision(tmp_path: Path) -> None:
     dec2 = client.post(f"/api/tasks/{task_id}/review/decision", json={"target": "block", "key": f"{task_id}:p0-b1", "action": "modified", "value": "人工订正", "reviewer": "张复核"})
     assert dec2.status_code == 200 and dec2.json()["original_value"] == "Invoice No. 4200027963 $x^2$"
 
+def test_scroll_preservation_wiring() -> None:
+    """列表点选重绘时保持滚动位置：校验滚动键、快照/恢复调用与筛选/任务切换复位。"""
+    import shutil
+    import subprocess
+
+    static_dir = Path(__file__).resolve().parents[1] / "static"
+    js = (static_dir / "app.js").read_text(encoding="utf-8")
+    html = (static_dir / "index.html").read_text(encoding="utf-8")
+    for key in ("locate-page", "table-grid", "block-list", "review-fields", "review-cells", "review-blocks", "review-rules"):
+        assert f'data-scroll-key="{key}"' in js, key
+    assert 'data-scroll-key="task-list"' in html
+    for fn in (
+        "function scrollSnapshot(",
+        "function applyScrollSnapshot(",
+        "function restoreScrollSnapshot(",
+        "function withScrollPreservedSync(",
+        "function saveTabScrollFor(",
+        "function tabScrollContext(",
+    ):
+        assert fn in js, fn
+    # 点选单元格/内容块局部重绘时保持滚动；内容块换页时仅保持内容块列表自身滚动
+    assert "withScrollPreservedSync('#tab-locate', () => renderLocate())" in js
+    assert "withScrollPreservedSync('#tab-locate', () => renderLocate(), { keys: ['block-list'], window: true, details: false })" in js
+    # 复核人工确认/修改/标记与在线编辑重绘时保持滚动；runReview 捕获并恢复
+    assert "const reviewScrollBefore = state.activeTab === 'review' ? scrollSnapshot('#tab-review') : null;" in js
+    assert "if (state.activeTab === 'review' && reviewScrollBefore) restoreScrollSnapshot('#tab-review', reviewScrollBefore);" in js
+    assert js.count("withScrollPreservedSync('#tab-review', () => renderReviewSummaryAndBody())") >= 6
+    # 标签页切换：离开保存快照，返回时按上下文键恢复；筛选/任务切换清空旧快照（按预期复位）
+    assert "saveTabScrollFor(prev)" in js
+    assert "if (saved && saved.contextKey === tabScrollContext(tab)) restoreScrollSnapshot" in js
+    assert "state.tabScroll = { locate: null, review: null };" in js
+    assert js.count("state.tabScroll.locate = null;") >= 5
+    assert js.count("state.tabScroll.review = null;") >= 8
+    # 任务列表重绘保持自身滚动位置
+    assert "const prevScrollTop = el ? el.scrollTop : 0;" in js and "el.scrollTop = prevScrollTop;" in js
+    node = shutil.which("node")
+    if node:
+        res = subprocess.run([node, "--check", str(static_dir / "app.js")], capture_output=True, text=True, timeout=60, check=False)
+        assert res.returncode == 0, res.stderr
+

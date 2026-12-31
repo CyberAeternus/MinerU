@@ -172,6 +172,8 @@ const state = {
   llmStatus: null,
   pollTimer: null,
   tasksRefreshAt: 0,
+  // 每个标签页离开时的滚动快照（用于页内点选/定位返回时恢复列表滚动位置；切换任务/筛选时清空）
+  tabScroll: { locate: null, review: null },
 };
 
 // ---------------------------------------------------------------------------
@@ -330,7 +332,8 @@ function taskMetaLine(t) {
 
 function renderTaskList() {
   const el = $('#task-list');
-  if (!state.tasks.length) { el.innerHTML = '<div class="muted pad">还没有任务，先在左侧上传一个 PDF / 图片。</div>'; return; }
+  const prevScrollTop = el ? el.scrollTop : 0;
+  if (!state.tasks.length) { el.innerHTML = '<div class="muted pad">还没有任务，先在左侧上传一个 PDF / 图片。</div>'; el.scrollTop = 0; return; }
   el.innerHTML = state.tasks.map((t) => {
     const active = t.id === state.currentId ? 'active' : '';
     const p = t.progress || {};
@@ -356,6 +359,9 @@ function renderTaskList() {
       <div class="ti-actions">${actions}</div>
     </div>`;
   }).join('');
+  // 任务列表重绘后保持原滚动位置（点选任务/轮询刷新不跳回顶部；切换任务只重置内容区列表）
+  el.scrollTop = prevScrollTop;
+  requestAnimationFrame(() => { el.scrollTop = prevScrollTop; });
 }
 
 async function loadLlmStatus(force = false) {
@@ -439,6 +445,7 @@ async function selectTask(id) {
     state.referenceId = ''; state.fieldFilter = 'all'; state.fieldSearch = ''; state.cellFilter = 'all'; state.cellTableFilter = 'all'; state.cellSearch = '';
     state.reviewBucket = 'primary';
     state.rulesDirty = false;
+    state.tabScroll = { locate: null, review: null };
     if (state.rulesDefault) state.rulesText = pretty(state.rulesDefault);
   }
   renderTaskList();
@@ -695,7 +702,90 @@ async function refreshArtifacts() {
   } catch { /* 忽略 */ }
 }
 
+// ---------------------------------------------------------------------------
+// 列表 / 页图滚动位置保持：点选列表项触发重绘时不让滚动条回到顶部
+// ---------------------------------------------------------------------------
+
+/** 记录作用域内所有 [data-scroll-key] 容器的 scrollTop、<details> 展开状态与页面 window 滚动位置。 */
+function scrollSnapshot(scopeSel) {
+  const scope = typeof scopeSel === 'string' ? document.querySelector(scopeSel) : scopeSel;
+  if (!scope) return null;
+  const containers = {};
+  scope.querySelectorAll('[data-scroll-key]').forEach((node) => {
+    if (node.dataset.scrollKey) containers[node.dataset.scrollKey] = node.scrollTop;
+  });
+  const details = Array.from(scope.querySelectorAll('details')).map((d) => d.open);
+  return { windowY: window.scrollY, containers, details };
+}
+
+/** 把快照应用到当前 DOM；opts.keys 可限定只恢复指定容器（其它容器按新内容复位）。 */
+function applyScrollSnapshot(scopeSel, snap, opts = {}) {
+  if (!snap) return;
+  const scope = typeof scopeSel === 'string' ? document.querySelector(scopeSel) : scopeSel;
+  if (!scope) return;
+  if (opts.details !== false) {
+    const dEls = scope.querySelectorAll('details');
+    snap.details.forEach((open, i) => { if (dEls[i]) dEls[i].open = open; });
+  }
+  const allowed = Array.isArray(opts.keys) ? new Set(opts.keys) : null;
+  for (const [key, top] of Object.entries(snap.containers)) {
+    if (allowed && !allowed.has(key)) continue;
+    const el = scope.querySelector(`[data-scroll-key="${CSS.escape(key)}"]`);
+    if (el) el.scrollTop = top;
+  }
+  if (opts.window !== false) window.scrollTo(0, snap.windowY);
+}
+
+/** 重绘后立即及后续帧/图片加载完成时恢复滚动（页图高度在图片 decode 后才稳定）。 */
+function restoreScrollSnapshot(scopeSel, snap, opts = {}) {
+  if (!snap) return;
+  applyScrollSnapshot(scopeSel, snap, opts);
+  requestAnimationFrame(() => {
+    applyScrollSnapshot(scopeSel, snap, opts);
+    requestAnimationFrame(() => applyScrollSnapshot(scopeSel, snap, opts));
+  });
+  const img = document.querySelector(`${scopeSel} #page-img`);
+  if (img && !img.complete) img.addEventListener('load', () => applyScrollSnapshot(scopeSel, snap, opts), { once: true });
+}
+
+/** 同步重绘并保持滚动位置（用于点选单元格/内容块等局部状态变化）。 */
+function withScrollPreservedSync(scopeSel, fn, opts = {}) {
+  const snap = scrollSnapshot(scopeSel);
+  const out = fn();
+  restoreScrollSnapshot(scopeSel, snap, opts);
+  return out;
+}
+
+/** 异步重绘并保持滚动位置（用于人工复核决策等请求后重绘）。 */
+async function withScrollPreserved(scopeSel, fn, opts = {}) {
+  const snap = scrollSnapshot(scopeSel);
+  const out = await fn();
+  restoreScrollSnapshot(scopeSel, snap, opts);
+  return out;
+}
+
+/** 保存当前标签页的滚动快照（在跳转到其它标签/任务前调用，返回时按上下文键恢复）。 */
+function saveTabScrollFor(tab) {
+  if (tab !== 'locate' && tab !== 'review') return;
+  const snap = scrollSnapshot(`#tab-${tab}`);
+  if (snap) state.tabScroll[tab] = { contextKey: tabScrollContext(tab), snap };
+}
+
+/** 标签页滚动快照的上下文键：任务/页码/显示方式/筛选变化时旧快照失效，按预期复位。 */
+function tabScrollContext(tab) {
+  if (tab === 'locate') {
+    return [state.currentId, state.pageIdx, state.contentMode, state.tableFilter, state.showTables ? 1 : 0, state.showCells ? 1 : 0, state.showBlocks ? 1 : 0, state.zoom].join('|');
+  }
+  if (tab === 'review') {
+    const r = state.review || {};
+    return [state.currentId, r.generated_at || '', state.referenceId || '', state.fieldFilter, state.fieldSearch, state.cellFilter, state.cellTableFilter, state.cellSearch, state.reviewBucket, state.blockBucket, state.blockReviewFilter, state.blockReviewType, state.blockReviewSearch].join('|');
+  }
+  return '';
+}
+
 function switchTab(tab) {
+  const prev = state.activeTab;
+  if (prev && prev !== tab) saveTabScrollFor(prev);
   state.activeTab = tab;
   $$('#tabs .tab').forEach((el) => el.classList.toggle('active', el.dataset.tab === tab));
   ['locate', 'prompt', 'review', 'output'].forEach((name) => {
@@ -703,6 +793,12 @@ function switchTab(tab) {
     if (panel) panel.classList.toggle('hidden', name !== tab);
   });
   renderActiveTab();
+  // 返回“定位/复核”标签时恢复上次离开时的滚动位置（同任务同筛选上下文）；上下文变化则复位
+  if (tab === 'locate' || tab === 'review') {
+    const saved = state.tabScroll[tab];
+    if (saved && saved.contextKey === tabScrollContext(tab)) restoreScrollSnapshot(`#tab-${tab}`, saved.snap);
+    else state.tabScroll[tab] = null;
+  }
 }
 
 function renderActiveTab() {
@@ -808,7 +904,7 @@ function renderLocate() {
         boxes.push(`<div class="${cls}" data-act="select-cell" data-id="${esc(c.id)}" title="r${c.row}c${c.col} · ${esc(shortText(c.text, 40))}${st ? ' · ' + STATUS_META[st].label : ''}" style="left:${bb[0] * 100}%;top:${bb[1] * 100}%;width:${(bb[2] - bb[0]) * 100}%;height:${(bb[3] - bb[1]) * 100}%"><span class="cb-label">${icon}r${c.row}c${c.col}</span></div>`);
       });
     }
-    pageHtml = `<div class="page-viewport"><div class="page-stage" style="width:${stageW}px"><img id="page-img" src="${esc(pageMeta.image_url)}" alt="第 ${pageMeta.page_idx + 1} 页" draggable="false" style="width:${stageW}px;height:auto" /><div class="bbox-layer">${boxes.join('')}</div></div></div>`;
+    pageHtml = `<div class="page-viewport" data-scroll-key="locate-page"><div class="page-stage" style="width:${stageW}px"><img id="page-img" src="${esc(pageMeta.image_url)}" alt="第 ${pageMeta.page_idx + 1} 页" draggable="false" style="width:${stageW}px;height:auto" /><div class="bbox-layer">${boxes.join('')}</div></div></div>`;
   } else {
     pageHtml = `<div class="no-page-msg">该输入无法生成页图预览（仅 PDF / 图片支持页图叠加）；仍可在右侧浏览表格、单元格与内容块文本。</div>`;
   }
@@ -937,7 +1033,7 @@ function renderLocate() {
         }
         rowsHtml += '</tr>';
       }
-      gridHtml = `<div class="table-grid-wrap"><table class="table-grid">${rowsHtml}</table></div>`;
+      gridHtml = `<div class="table-grid-wrap" data-scroll-key="table-grid"><table class="table-grid">${rowsHtml}</table></div>`;
     }
     const tsvBtn = activeTable ? `<button class="btn tiny" data-act="copy-table-tsv" data-key="${esc(tkey)}">复制表格 TSV</button><button class="btn tiny" data-act="copy-table-html" data-key="${esc(tkey)}">复制 HTML</button>` : '';
     const note = activeTable && !activeTable.has_cells ? `<div class="notice small" style="margin-top:8px">${activeTable.format === 'plain_text' ? '该表格为纯文本栅格（flash/原生解析），无单元格坐标' : '该表格为整表 HTML（无单元格坐标）'}，只读展示文本栅格；单元格坐标需 basic 档或附加 *table_cells*.json。</div>` : '';
@@ -1059,7 +1155,7 @@ function blockListHtml() {
       <span class="muted small">显示 ${filtered.length} / ${blocks.length}${filtered.length > 300 ? '（最多 300 行）' : ''}</span>
     </div>
     ${stats.without_bbox ? `<div class="notice warn small" style="margin-bottom:6px">有 ${stats.without_bbox} 个内容块缺少 bbox，无法在页图叠加定位，仅可在列表中浏览/复制。</div>` : ''}
-    <div class="table-scroll" style="max-height:36vh"><table class="review-table"><thead><tr><th style="width:84px">状态</th><th style="width:128px">block_id / 类型</th><th>文本</th><th style="width:64px">复制</th></tr></thead><tbody>${rows || '<tr><td colspan="4"><div class="notice">没有符合筛选条件的内容块。</div></td></tr>'}</tbody></table></div>`;
+    <div class="table-scroll" data-scroll-key="block-list" style="max-height:36vh"><table class="review-table"><thead><tr><th style="width:84px">状态</th><th style="width:128px">block_id / 类型</th><th>文本</th><th style="width:64px">复制</th></tr></thead><tbody>${rows || '<tr><td colspan="4"><div class="notice">没有符合筛选条件的内容块。</div></td></tr>'}</tbody></table></div>`;
 }
 
 function refreshBlockList() {
@@ -1081,15 +1177,25 @@ function findReviewBlock(blockId) {
 function selectBlock(blockId) {
   const bv = state.blocksView || {};
   const block = (bv.blocks || []).find((b) => b.block_id === blockId);
+  const pageChanged = !!(block && block.page_idx != null && block.page_idx !== state.pageIdx);
   state.selectedBlockId = blockId; state.selectedCellId = null;
   if (block && block.page_idx != null && block.page_idx !== state.pageIdx) state.pageIdx = block.page_idx;
   if (state.contentMode === 'cells') state.contentMode = 'all';
   state.showBlocks = true;
-  if (state.activeTab === 'locate') renderLocate();
+  if (state.activeTab === 'locate') {
+    if (pageChanged) {
+      // 换页：页图/表格浏览器按新页复位，仅保持内容块列表自身滚动位置
+      state.tabScroll.locate = null;
+      withScrollPreservedSync('#tab-locate', () => renderLocate(), { keys: ['block-list'], window: true, details: false });
+    } else {
+      withScrollPreservedSync('#tab-locate', () => renderLocate());
+    }
+  }
 }
 
 function focusBlock(blockId, pageIdx) {
   if (!blockId) return;
+  saveTabScrollFor(state.activeTab);
   state.selectedBlockId = blockId; state.selectedCellId = null;
   if (pageIdx != null) state.pageIdx = pageIdx;
   state.contentMode = 'all'; state.showBlocks = true;
@@ -1104,6 +1210,7 @@ function focusBlock(blockId, pageIdx) {
 async function focusBlockInTask(taskId, blockId, pageIdx) {
   if (!taskId || taskId === state.currentId) { focusBlock(blockId, pageIdx); return; }
   if (!state.tasks.some((t) => t.id === taskId)) { toast('所属任务已不存在', 'warn'); return; }
+  saveTabScrollFor(state.activeTab);
   state.pendingFocusBlock = { blockId, pageIdx };
   state.activeTab = 'locate';
   $$('#tabs .tab').forEach((el) => el.classList.toggle('active', el.dataset.tab === 'locate'));
@@ -1136,11 +1243,12 @@ function selectCell(cellId) {
   state.selectedCellId = cellId;
   state.selectedBlockId = null;
   if (state.contentMode === 'blocks') state.contentMode = 'all';
-  if (state.activeTab === 'locate') renderLocate();
+  if (state.activeTab === 'locate') withScrollPreservedSync('#tab-locate', () => renderLocate());
 }
 
 function focusCell(cellId, pageIdx, tableIndex) {
   if (!cellId) return;
+  saveTabScrollFor(state.activeTab);
   state.selectedCellId = cellId; state.selectedBlockId = null;
   if (pageIdx != null) state.pageIdx = pageIdx;
   if (state.contentMode === 'blocks') state.contentMode = 'all';
@@ -1725,7 +1833,7 @@ function renderReviewFields(r) {
       <input type="text" class="search" data-input="field-search" placeholder="搜索字段/值…" value="${esc(state.fieldSearch)}" />
       <span class="muted small">点击“定位”标签跳到页图高亮原文单元格；确认/修改/标记后自动重算状态并写入任务目录 review.json</span>
     </div>
-    <div class="table-scroll"><table class="review-table">
+    <div class="table-scroll" data-scroll-key="review-fields"><table class="review-table">
       <thead><tr><th style="width:96px">状态</th><th style="width:150px">字段</th><th style="width:180px">当前值</th><th>判定依据与证据</th><th style="width:130px">原文定位</th><th style="width:190px">人工复核</th></tr></thead>
       <tbody>${rowsHtml}</tbody>
     </table></div>
@@ -1784,7 +1892,7 @@ function renderReviewCells(r) {
       <input type="text" class="search" data-input="cell-search" placeholder="搜索单元格文本…" value="${esc(state.cellSearch)}" />
       <span class="muted small">显示 ${shown.length} / ${cells.length} 格${filtered.length > shown.length ? '（最多显示 400 行，请用筛选缩小范围）' : ''} · 点击位置标签在页图定位</span>
     </div>
-    <div class="table-scroll"><table class="review-table">
+    <div class="table-scroll" data-scroll-key="review-cells"><table class="review-table">
       <thead><tr><th style="width:88px">状态</th><th style="width:170px">位置</th><th>文本</th><th>判定依据</th><th style="width:170px">人工复核</th></tr></thead>
       <tbody>${rowsHtml || '<tr><td colspan="5"><div class="notice">没有符合条件的单元格。</div></td></tr>'}</tbody>
     </table></div>
@@ -1852,7 +1960,7 @@ function renderReviewBlocks(r) {
       <input type="text" class="search" data-input="block-review-search" placeholder="搜索内容块文本/block_id…" value="${esc(state.blockReviewSearch)}" />
       <span class="muted small">显示 ${shown.length} / ${blocks.length} 块${filtered.length > shown.length ? '（最多显示 400 行）' : ''} · 点击位置标签在页图定位内容块</span>
     </div>
-    <div class="table-scroll"><table class="review-table">
+    <div class="table-scroll" data-scroll-key="review-blocks"><table class="review-table">
       <thead><tr><th style="width:88px">状态</th><th style="width:190px">block_id / 类型</th><th>文本</th><th>判定依据</th><th style="width:170px">人工复核</th></tr></thead>
       <tbody>${rowsHtml || '<tr><td colspan="5"><div class="notice">没有符合条件的内容块。</div></td></tr>'}</tbody>
     </table></div>
@@ -1941,7 +2049,7 @@ function renderReviewRules(r) {
   const rows = results.map((x) => `<tr><td>${ruleBadge(x.status)}</td><td>${esc(x.kind === 'relation' ? '勾稽关系' : '字段规则')}</td><td>${esc(x.label || x.rule_id)}</td><td>${esc(x.message)}</td><td class="mono small">${esc((x.paths || []).slice(0, 4).join(', '))}</td></tr>`).join('');
   return `<div class="card" style="margin-top:12px">
     <div class="section-title"><h3>规则校验结果</h3><span class="muted small">档案 ${esc(r.profile_label || r.profile || '')}（${esc(r.profile || '')}）· 共 ${results.length} 条</span></div>
-    <div class="table-scroll" style="max-height:36vh"><table class="review-table"><thead><tr><th style="width:88px">结果</th><th style="width:90px">类型</th><th style="width:160px">规则</th><th>说明</th><th style="width:220px">涉及字段路径</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="table-scroll" data-scroll-key="review-rules" style="max-height:36vh"><table class="review-table"><thead><tr><th style="width:88px">结果</th><th style="width:90px">类型</th><th style="width:160px">规则</th><th>说明</th><th style="width:220px">涉及字段路径</th></tr></thead><tbody>${rows}</tbody></table></div>
   </div>`;
 }
 
@@ -1954,6 +2062,8 @@ function renderReviewPlan(r) {
 
 async function runReview({ silent = false } = {}) {
   if (state.reviewRunning) return;
+  // 触发重绘前记录复核页滚动位置：人工确认/修改/复核完成后的重绘不回到顶部
+  const reviewScrollBefore = state.activeTab === 'review' ? scrollSnapshot('#tab-review') : null;
   state.reviewRunning = true; state.reviewError = null;
   const btn = document.querySelector('[data-act="run-review"]');
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>复核中…'; }
@@ -1978,6 +2088,7 @@ async function runReview({ silent = false } = {}) {
     state.reviewRunning = false;
     const b = document.querySelector('[data-act="run-review"]');
     if (b) { b.disabled = false; b.textContent = '运行复核'; }
+    if (state.activeTab === 'review' && reviewScrollBefore) restoreScrollSnapshot('#tab-review', reviewScrollBefore);
   }
 }
 
@@ -2006,8 +2117,8 @@ function fieldDecision(action, path) {
       if (res) { state.editingField = null; }
     });
   }
-  if (action === 'edit-start') { state.editingField = path; renderReviewSummaryAndBody(); return null; }
-  if (action === 'edit-cancel') { state.editingField = null; renderReviewSummaryAndBody(); return null; }
+  if (action === 'edit-start') { state.editingField = path; withScrollPreservedSync('#tab-review', () => renderReviewSummaryAndBody()); return null; }
+  if (action === 'edit-cancel') { state.editingField = null; withScrollPreservedSync('#tab-review', () => renderReviewSummaryAndBody()); return null; }
   return submitDecision({ target: 'field', key: path, action, note, reviewer });
 }
 
@@ -2019,8 +2130,8 @@ function cellDecision(action, key) {
     if (!ta) return null;
     return submitDecision({ target: 'cell', key, action: 'modified', value: ta.value, note, reviewer }).then((res) => { if (res) state.editingCell = null; });
   }
-  if (action === 'edit-start') { state.editingCell = key; renderReviewSummaryAndBody(); return null; }
-  if (action === 'edit-cancel') { state.editingCell = null; renderReviewSummaryAndBody(); return null; }
+  if (action === 'edit-start') { state.editingCell = key; withScrollPreservedSync('#tab-review', () => renderReviewSummaryAndBody()); return null; }
+  if (action === 'edit-cancel') { state.editingCell = null; withScrollPreservedSync('#tab-review', () => renderReviewSummaryAndBody()); return null; }
   return submitDecision({ target: 'cell', key, action, note, reviewer });
 }
 
@@ -2032,8 +2143,8 @@ function blockDecision(action, key) {
     if (!ta) return null;
     return submitDecision({ target: 'block', key, action: 'modified', value: ta.value, note, reviewer }).then((res) => { if (res) state.editingBlock = null; });
   }
-  if (action === 'edit-start') { state.editingBlock = key; renderReviewSummaryAndBody(); return null; }
-  if (action === 'edit-cancel') { state.editingBlock = null; renderReviewSummaryAndBody(); return null; }
+  if (action === 'edit-start') { state.editingBlock = key; withScrollPreservedSync('#tab-review', () => renderReviewSummaryAndBody()); return null; }
+  if (action === 'edit-cancel') { state.editingBlock = null; withScrollPreservedSync('#tab-review', () => renderReviewSummaryAndBody()); return null; }
   return submitDecision({ target: 'block', key, action, note, reviewer });
 }
 
@@ -2339,10 +2450,10 @@ async function handleAction(act, el, ev) {
     }
     case 'select-block': {
       if (ev) ev.stopPropagation();
-      if (state.selectedBlockId === el.dataset.id) { state.selectedBlockId = null; if (state.activeTab === 'locate') renderLocate(); return; }
+      if (state.selectedBlockId === el.dataset.id) { state.selectedBlockId = null; state.selectedCellId = null; if (state.activeTab === 'locate') withScrollPreservedSync('#tab-locate', () => renderLocate()); return; }
       selectBlock(el.dataset.id); return;
     }
-    case 'content-mode-set': { state.contentMode = el.dataset.mode || 'all'; if (state.contentMode === 'blocks') { state.showTables = false; state.showCells = false; state.showBlocks = true; } renderLocate(); return; }
+    case 'content-mode-set': { state.contentMode = el.dataset.mode || 'all'; if (state.contentMode === 'blocks') { state.showTables = false; state.showCells = false; state.showBlocks = true; } state.tabScroll.locate = null; renderLocate(); return; }
     case 'copy-visible-blocks': {
       const { filtered } = filteredBlocksForList();
       const lines = filtered.map((b) => `[${b.block_id}] (${b.type_label || b.type}${b.sub_type ? '/' + b.sub_type : ''}, p${b.page_idx}${b.bbox ? ', bbox=' + b.bbox.map((v) => Number(v).toFixed(4)).join(',') : ''}) ${b.text || ''}`);
@@ -2352,7 +2463,7 @@ async function handleAction(act, el, ev) {
     case 'next-page': { changePage(1); return; }
     case 'filter-table': {
       const table = el.dataset.table;
-      state.tableFilter = table;
+      state.tableFilter = table; state.tabScroll.locate = null;
       if (table !== 'all') { const t = (state.view.tables || []).find((x) => String(x.table_index) === String(table)); if (t) { state.pageIdx = t.page_idx; state.tablePanelKey = `${t.page_idx}:${t.table_index}`; } }
       renderLocate(); return;
     }
@@ -2401,7 +2512,7 @@ async function handleAction(act, el, ev) {
       const ta = $('#review-rules-text'); if (ta) ta.value = state.rulesText;
       toast('已恢复默认规则配置', 'info'); return;
     }
-    case 'field-filter': { state.fieldFilter = el.dataset.filter; renderReviewSummaryAndBody(); return; }
+    case 'field-filter': { state.fieldFilter = el.dataset.filter; state.tabScroll.review = null; renderReviewSummaryAndBody(); return; }
     case 'field-confirm': { await fieldDecision('confirmed', el.dataset.path); return; }
     case 'field-flag': { await fieldDecision('flagged', el.dataset.path); return; }
     case 'field-reset': { await fieldDecision('reset', el.dataset.path); return; }
@@ -2414,8 +2525,8 @@ async function handleAction(act, el, ev) {
     case 'cell-edit-start': { await cellDecision('edit-start', el.dataset.key); return; }
     case 'cell-edit-cancel': { await cellDecision('edit-cancel', ''); return; }
     case 'cell-edit-save': { await cellDecision('modified', el.dataset.key); return; }
-    case 'block-bucket': { state.blockBucket = el.dataset.bucket; state.blockReviewType = 'all'; renderReviewSummaryAndBody(); return; }
-    case 'block-review-filter': { state.blockReviewFilter = el.dataset.filter; renderReviewSummaryAndBody(); return; }
+    case 'block-bucket': { state.blockBucket = el.dataset.bucket; state.blockReviewType = 'all'; state.tabScroll.review = null; renderReviewSummaryAndBody(); return; }
+    case 'block-review-filter': { state.blockReviewFilter = el.dataset.filter; state.tabScroll.review = null; renderReviewSummaryAndBody(); return; }
     case 'block-confirm': { await blockDecision('confirmed', el.dataset.key); return; }
     case 'block-flag': { await blockDecision('flagged', el.dataset.key); return; }
     case 'block-reset': { await blockDecision('reset', el.dataset.key); return; }
@@ -2424,8 +2535,8 @@ async function handleAction(act, el, ev) {
     case 'block-edit-save': { await blockDecision('modified', el.dataset.key); return; }
     case 'locate-diff-block': { focusBlock(el.dataset.block, Number(el.dataset.page)); return; }
     case 'locate-diff-refblock': { focusBlockInTask(el.dataset.task || '', el.dataset.block, Number(el.dataset.page)); return; }
-    case 'review-bucket': { state.reviewBucket = el.dataset.bucket; state.cellTableFilter = 'all'; renderReviewSummaryAndBody(); return; }
-    case 'cell-filter': { state.cellFilter = el.dataset.filter; renderReviewSummaryAndBody(); return; }
+    case 'review-bucket': { state.reviewBucket = el.dataset.bucket; state.cellTableFilter = 'all'; state.tabScroll.review = null; renderReviewSummaryAndBody(); return; }
+    case 'cell-filter': { state.cellFilter = el.dataset.filter; state.tabScroll.review = null; renderReviewSummaryAndBody(); return; }
     case 'loc-jump': {
       const m = { page_idx: el.dataset.page != null ? Number(el.dataset.page) : null, origin: el.dataset.origin || '', cell_id: el.dataset.cell || '', block_id: el.dataset.block || '', table_index: el.dataset.table != null ? el.dataset.table : null, row: el.dataset.row != null ? Number(el.dataset.row) : null, col: el.dataset.col != null ? Number(el.dataset.col) : null };
       const owner = el.dataset.task || '';
@@ -2446,30 +2557,31 @@ async function handleAction(act, el, ev) {
 
 async function handleChange(kind, el) {
   switch (kind) {
-    case 'table-panel': { state.tablePanelKey = el.value; const [p, t] = el.value.split(':'); state.pageIdx = Number(p); const tb = (state.view.tables || []).find((x) => `${x.page_idx}:${x.table_index}` === el.value); if (tb) state.tablePanelKey = `${tb.page_idx}:${tb.table_index}`; renderLocate(); return; }
-    case 'page-select': { state.pageIdx = Number(el.value); state.selectedCellId = null; state.selectedBlockId = null; renderLocate(); return; }
-    case 'content-mode': {
+    case 'table-panel': { state.tablePanelKey = el.value; const [p, t] = el.value.split(':'); state.pageIdx = Number(p); const tb = (state.view.tables || []).find((x) => `${x.page_idx}:${x.table_index}` === el.value); if (tb) state.tablePanelKey = `${tb.page_idx}:${tb.table_index}`; state.tabScroll.locate = null; renderLocate(); return; }
+    case 'page-select': { state.pageIdx = Number(el.value); state.selectedCellId = null; state.selectedBlockId = null; state.tabScroll.locate = null; renderLocate(); return; }
+    case 'content-mode': { state.tabScroll.locate = null;
       state.contentMode = el.value;
       if (el.value === 'all') { state.showTables = true; state.showCells = true; state.showBlocks = true; }
       else if (el.value === 'cells') { state.showTables = true; state.showCells = true; state.showBlocks = false; }
       else if (el.value === 'blocks') { state.showTables = false; state.showCells = false; state.showBlocks = true; }
+      state.tabScroll.locate = null;
       renderLocate(); return;
     }
-    case 'toggle-blocks': { state.showBlocks = el.checked; if (el.checked && state.contentMode === 'cells') state.contentMode = 'all'; renderLocate(); return; }
+    case 'toggle-blocks': { state.showBlocks = el.checked; if (el.checked && state.contentMode === 'cells') state.contentMode = 'all'; state.tabScroll.locate = null; renderLocate(); return; }
     case 'block-page-filter': { state.blockPageFilter = el.value; refreshBlockList(); return; }
     case 'block-type-filter': { state.blockTypeFilter = el.value; refreshBlockList(); return; }
     case 'block-status-filter': { state.blockStatusFilter = el.value; refreshBlockList(); return; }
-    case 'table-filter': { state.tableFilter = el.value; if (el.value !== 'all') { const t = (state.view.tables || []).find((x) => String(x.table_index) === String(el.value)); if (t) { state.pageIdx = t.page_idx; state.tablePanelKey = `${t.page_idx}:${t.table_index}`; } } renderLocate(); return; }
-    case 'toggle-tables': { state.showTables = el.checked; if (el.checked && state.contentMode === 'blocks') state.contentMode = 'all'; renderLocate(); return; }
-    case 'toggle-cells': { state.showCells = el.checked; if (el.checked && state.contentMode === 'blocks') state.contentMode = 'all'; renderLocate(); return; }
-    case 'toggle-status-color': { state.colorByStatus = el.checked; renderLocate(); return; }
-    case 'zoom': { state.zoom = Number(el.value) / 100; renderLocate(); return; }
+    case 'table-filter': { state.tableFilter = el.value; if (el.value !== 'all') { const t = (state.view.tables || []).find((x) => String(x.table_index) === String(el.value)); if (t) { state.pageIdx = t.page_idx; state.tablePanelKey = `${t.page_idx}:${t.table_index}`; } } state.tabScroll.locate = null; renderLocate(); return; }
+    case 'toggle-tables': { state.showTables = el.checked; if (el.checked && state.contentMode === 'blocks') state.contentMode = 'all'; state.tabScroll.locate = null; renderLocate(); return; }
+    case 'toggle-cells': { state.showCells = el.checked; if (el.checked && state.contentMode === 'blocks') state.contentMode = 'all'; state.tabScroll.locate = null; renderLocate(); return; }
+    case 'toggle-status-color': { state.colorByStatus = el.checked; state.tabScroll.locate = null; renderLocate(); return; }
+    case 'zoom': { state.zoom = Number(el.value) / 100; state.tabScroll.locate = null; renderLocate(); return; }
     case 'pf-profile': { state.promptForm.profile = el.value; state.promptForm.profileTouched = true; return; }
     case 'review-reference': { state.referenceId = el.value; return; }
     case 'review-profile': { state.profile = el.value; return; }
     case 'review-reviewer': { state.reviewer = el.value; localStorage.setItem('wf.reviewer', el.value); return; }
-    case 'cell-table-filter': { state.cellTableFilter = el.value; renderReviewSummaryAndBody(); return; }
-    case 'block-review-type': { state.blockReviewType = el.value; renderReviewSummaryAndBody(); return; }
+    case 'cell-table-filter': { state.cellTableFilter = el.value; state.tabScroll.review = null; renderReviewSummaryAndBody(); return; }
+    case 'block-review-type': { state.blockReviewType = el.value; state.tabScroll.review = null; renderReviewSummaryAndBody(); return; }
     default: break;
   }
 }
@@ -2492,10 +2604,10 @@ function handleInput(kind, el) {
     }
     case 'prompt-editor': { state.promptEditorText = el.value; state.promptEditorDirty = true; return; }
     case 'rules': { state.rulesText = el.value; state.rulesDirty = true; return; }
-    case 'field-search': { state.fieldSearch = el.value; const pos = el.selectionStart; renderReviewSummaryAndBody(); const again = document.querySelector('[data-input="field-search"]'); if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch { /* 忽略 */ } } return; }
-    case 'cell-search': { state.cellSearch = el.value; const pos = el.selectionStart; renderReviewSummaryAndBody(); const again = document.querySelector('[data-input="cell-search"]'); if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch { /* 忽略 */ } } return; }
+    case 'field-search': { state.fieldSearch = el.value; state.tabScroll.review = null; const pos = el.selectionStart; renderReviewSummaryAndBody(); const again = document.querySelector('[data-input="field-search"]'); if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch { /* 忽略 */ } } return; }
+    case 'cell-search': { state.cellSearch = el.value; state.tabScroll.review = null; const pos = el.selectionStart; renderReviewSummaryAndBody(); const again = document.querySelector('[data-input="cell-search"]'); if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch { /* 忽略 */ } } return; }
     case 'block-search': { state.blockSearch = el.value; const pos = el.selectionStart; refreshBlockList(); const again = document.querySelector('[data-input="block-search"]'); if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch { /* 忽略 */ } } return; }
-    case 'block-review-search': { state.blockReviewSearch = el.value; const pos = el.selectionStart; renderReviewSummaryAndBody(); const again = document.querySelector('[data-input="block-review-search"]'); if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch { /* 忽略 */ } } return; }
+    case 'block-review-search': { state.blockReviewSearch = el.value; state.tabScroll.review = null; const pos = el.selectionStart; renderReviewSummaryAndBody(); const again = document.querySelector('[data-input="block-review-search"]'); if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch { /* 忽略 */ } } return; }
     default: break;
   }
 }
@@ -2520,7 +2632,7 @@ function changePage(delta) {
   const pages = state.view.pages;
   const idx = pages.findIndex((p) => p.page_idx === state.pageIdx);
   const next = pages[Math.max(0, Math.min(pages.length - 1, (idx < 0 ? 0 : idx) + delta))];
-  if (next && next.page_idx !== state.pageIdx) { state.pageIdx = next.page_idx; state.selectedCellId = null; state.selectedBlockId = null; renderLocate(); }
+  if (next && next.page_idx !== state.pageIdx) { state.pageIdx = next.page_idx; state.selectedCellId = null; state.selectedBlockId = null; state.tabScroll.locate = null; renderLocate(); }
 }
 
 function applyPreset(name) {
@@ -2541,6 +2653,7 @@ function applyPreset(name) {
 async function focusCellInTask(taskId, cellId, pageIdx, tableIndex) {
   if (!taskId || taskId === state.currentId) { focusCell(cellId, pageIdx, tableIndex); return; }
   if (!state.tasks.some((t) => t.id === taskId)) { toast('所属任务已不存在', 'warn'); return; }
+  saveTabScrollFor(state.activeTab);
   state.pendingFocus = { cellId, pageIdx, tableIndex };
   state.activeTab = 'locate';
   $$('#tabs .tab').forEach((el) => el.classList.toggle('active', el.dataset.tab === 'locate'));
