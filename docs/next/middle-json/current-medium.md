@@ -169,6 +169,45 @@ Markdown、HTML、DOCX 与 Structured Content renderer 按 Span discriminator �
 分派。HTML versioned wire 使用明确 DOM metadata 往返恢复类型、样式、公式和
 链接，不从渲染后的标签字符串猜测语义。
 
+## 表格单元格扩展
+
+MinerU 在表格结构模型（UNet/LynxTSR，当前为 `basic` 档）提供单元格几何时，会在文档级
+`extensions.mineru_table_cells` 追加与原表格块并存的独立单元格块，不修改 `table`/`table_body`
+及九种渲染结果。该扩展不是 DocVortex 的公开 Block 类型，读取方需自行确认键存在。
+
+每个单元格块字段：`type` 固定为 `table_cell`；`page_idx` 为该页 `PageInfo.page_idx`；
+`table_index` 为同页父 `table` 块 `index`；`row`/`col` 为渲染后 HTML 表格的零基逻辑行列；
+`row_span`/`col_span` 为合并跨度；`bbox` 为与 Middle JSON 其它块一致的 `[0, 1]` 归一化页内框
+（页面经矫正时位于矫正后坐标系，原文定位需随其他块应用 `extensions.mineru_source_transforms`）；
+`text` 为可读文本（行内公式写作 `$...$`），`html` 为对应 `<td>` 原始内容片段。
+VLM/Flash 或原生表格路径没有单元格几何时不写入该扩展，行为保持原样。
+
+### VLM/Flash 附加单元格文件
+
+`standard`/`advanced`（VLM）、`flash` 与原生 TXT 表格路径只产出整表 HTML/文本。MinerU 会复用
+本地表格结构模型为该类表格额外定位单元格，写入独立文件 `table_cells.json`（不写入 Middle JSON、
+不改变既有块与渲染结果；Python API 可读 `ParseResult.table_cells`，CLI `middle_json` 输出在同目录
+写 `<stem>_table_cells.json`，ZIP 任务包内为 `table_cells.json`）。文件结构：
+
+```json
+{"schema": "mineru.table_cells", "version": 1, "cells": [
+  {"type": "table_cell", "page_idx": 0, "table_index": 9, "row": 0, "col": 0, "row_span": 1, "col_span": 1,
+   "bbox": [0.1326, 0.5186, 0.3081, 0.5472], "text": "Marks & Numbers", "html": "Marks &amp; Numbers",
+   "localized": true, "bbox_source": "fitted_grid", "text_anchored": true, "cell_source": "vlm_html",
+   "signals": {"text_source": "vlm_table_html", "vlm_block_score": null,
+               "ocr_match_count": 1, "ocr_match_mean_score": 0.9872}}
+]}
+```
+
+- `bbox_source`：`structure_grid`（表格 HTML 与物理网格维度一致，直接取物理网格）、`fitted_grid`
+  （以 OCR 文本为锚点拟合行列边界）、`unavailable`（结构模型不可用）；拟合边界退化时 `bbox` 为
+  `null`、`localized=false` 但保留 `bbox_source` 说明来源。
+- `cell_source`：`vlm_html`（行列与文本来自表格 HTML）或 `structure_model`（无 HTML 结构时直接取
+  结构模型单元格，如 Flash 纯文本表）。
+- `text_anchored`：该格边界是否有匹配 OCR token 支撑。`signals` 只原样携带可得原始识别信号
+  （OCR rec 分数均值与数量、VLM 块级 score；缺失为 `null`），不是校准后的置信度，不作为概率使用。
+- 跨页续表按页各自输出，不做跨页单元格合并。
+
 ## 缓存与协议
 
 通用接口只接受当前完整文档协议。Doclib 兼容转换 3.4.5、1.0 和两种 2.0 缓存，转换成功可命中和参与压缩；未知或损坏结果仍要求重新解析。

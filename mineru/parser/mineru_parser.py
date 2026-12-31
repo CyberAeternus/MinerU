@@ -48,15 +48,17 @@ class _PreparedInput:
     single_image_plan_json: str | None = None
     source_file_suffix: str | None = None
 
-    def result(self, middle_json: MiddleJson) -> ParseResult:
+    def result(self, middle_json: MiddleJson, extra_outputs: dict[str, object] | None = None) -> ParseResult:
         """单页图片记录实际编码计划，供本地或远程结果按原像素重放。"""
         if self.single_image_plan_json is not None:
             middle_json.extensions[SINGLE_PAGE_IMAGE_PLAN] = json.loads(self.single_image_plan_json)
+        table_cells = (extra_outputs or {}).get("table_cells")
         return ParseResult(
             middle_json=middle_json,
             derived_pdf_bytes=self.derived_pdf_bytes,
             pagination_plan_json=self.pagination_plan_json,
             pagination_plan_sha256=self.pagination_plan_sha256,
+            table_cells=table_cells if isinstance(table_cells, list) and table_cells else None,
         )
 
 
@@ -98,14 +100,14 @@ class MinerUParser(DocumentParser):
         with translate_document_errors(native_input=True):
             prepared = self._prepare_input(path, page_range, source_context)
         with translate_document_errors(native_input=prepared.file_suffix != "pdf"):
-            middle_json, _ = self._run_analysis(prepared)
+            middle_json, _, extra_outputs = self._run_analysis(prepared)
         if prepared.file_suffix == "pdf":
             self._insert_broken_pages(
                 middle_json.pages,
                 prepared.retained_page_indices,
                 prepared.broken_page_indices,
             )
-        return prepared.result(middle_json)
+        return prepared.result(middle_json, extra_outputs)
 
     async def parse_async(
         self,
@@ -123,18 +125,19 @@ class MinerUParser(DocumentParser):
         with translate_document_errors(native_input=True):
             prepared = await run_sync(self._prepare_input, path, page_range, source_context)
         with translate_document_errors(native_input=prepared.file_suffix != "pdf"):
-            middle_json, _ = await self._arun_analysis(prepared)
+            middle_json, _, extra_outputs = await self._arun_analysis(prepared)
         if prepared.file_suffix == "pdf":
             self._insert_broken_pages(
                 middle_json.pages,
                 prepared.retained_page_indices,
                 prepared.broken_page_indices,
             )
-        return prepared.result(middle_json)
+        return prepared.result(middle_json, extra_outputs)
 
-    def _run_analysis(self, prepared: _PreparedInput) -> tuple[MiddleJson, ModelJson]:
+    def _run_analysis(self, prepared: _PreparedInput) -> tuple[MiddleJson, ModelJson, dict[str, object]]:
         """将准备后的输入和实例连接配置传入同步分析入口。"""
-        return doc_analyze(
+        extra_outputs: dict[str, object] = {}
+        middle_json, model_json = doc_analyze(
             prepared.file_bytes,
             effort=self.effort,
             parse_mode=self.parse_mode,
@@ -145,11 +148,14 @@ class MinerUParser(DocumentParser):
             vlm_config=self.vlm_config,
             source_properties=prepared.source_properties,
             source_file_suffix=prepared.source_file_suffix,
+            extra_outputs=extra_outputs,
         )
+        return middle_json, model_json, extra_outputs
 
-    async def _arun_analysis(self, prepared: _PreparedInput) -> tuple[MiddleJson, ModelJson]:
+    async def _arun_analysis(self, prepared: _PreparedInput) -> tuple[MiddleJson, ModelJson, dict[str, object]]:
         """将准备后的输入和实例连接配置传入异步分析入口。"""
-        return await aio_doc_analyze(
+        extra_outputs: dict[str, object] = {}
+        middle_json, model_json = await aio_doc_analyze(
             prepared.file_bytes,
             effort=self.effort,
             parse_mode=self.parse_mode,
@@ -160,7 +166,9 @@ class MinerUParser(DocumentParser):
             vlm_config=self.vlm_config,
             source_properties=prepared.source_properties,
             source_file_suffix=prepared.source_file_suffix,
+            extra_outputs=extra_outputs,
         )
+        return middle_json, model_json, extra_outputs
 
     def _prepare_input(
         self,

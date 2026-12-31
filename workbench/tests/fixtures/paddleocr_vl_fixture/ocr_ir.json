@@ -1,0 +1,474 @@
+{
+  "schema_version": "ocr-ir/1",
+  "backend": {
+    "id": "paddleocr_vl",
+    "profile": "v1.8",
+    "engine": "paddleocr-vl-adapter (fixture)",
+    "version": "1.8.0-fixture"
+  },
+  "source": {
+    "file": "fixture_invoice_page0.pdf",
+    "sha256": "6ccbb5c57d00280b1d5997fc5f6ed8df7e3aeaf05ef8b5d26ecb87610c1b854e",
+    "page_count": 1
+  },
+  "capabilities": {
+    "block_bbox": true,
+    "cell_bbox": false,
+    "reading_order": true,
+    "html_tables": true,
+    "confidence": "layout_only",
+    "polygon": false,
+    "page_image": true,
+    "image_crops": true,
+    "multi_page_postprocess": [
+      "merge_tables",
+      "relevel_titles"
+    ],
+    "chart_seal_default_image": true
+  },
+  "pages": [
+    {
+      "index": 0,
+      "width": 1240,
+      "height": 1754,
+      "image": "pages/page_0.png"
+    }
+  ],
+  "blocks": [
+    {
+      "id": "p0-b0",
+      "page": 0,
+      "type": "header",
+      "source_label": "header",
+      "bbox": [
+        0.7,
+        0.067,
+        0.924,
+        0.11
+      ],
+      "source_bbox_px": [
+        868.0,
+        117.5,
+        1145.8,
+        192.9
+      ],
+      "text": "ARLANXEO Performance Elastomers",
+      "html": null,
+      "order": 0,
+      "parent_table": null,
+      "confidence": 0.88,
+      "image_path": null
+    },
+    {
+      "id": "p0-b1",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.137,
+        0.158,
+        0.466,
+        0.17
+      ],
+      "source_bbox_px": [
+        169.9,
+        277.1,
+        577.8,
+        298.2
+      ],
+      "text": "ARLANXEO Emulsion Rubber France S.A.S / 67610 La Wantzenau France",
+      "html": null,
+      "order": 1,
+      "parent_table": null,
+      "confidence": 0.94,
+      "image_path": null
+    },
+    {
+      "id": "p0-b2",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.137,
+        0.176,
+        0.331,
+        0.24
+      ],
+      "source_bbox_px": [
+        169.9,
+        308.7,
+        410.4,
+        421.0
+      ],
+      "text": "Symtake Chemical (HK) Co., Ltd.\nUnit1612, 16/F.,\nGolden Era Plaza\n39 Sai Yee Street\n00000 HONG KONG\nHONG KONG",
+      "html": null,
+      "order": 2,
+      "parent_table": null,
+      "confidence": 0.94,
+      "image_path": null
+    },
+    {
+      "id": "p0-b3",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.622,
+        0.175,
+        0.801,
+        0.23
+      ],
+      "source_bbox_px": [
+        771.3,
+        306.9,
+        993.2,
+        403.4
+      ],
+      "text": "ARLANXEO Emulsion Rubber\nFrance S.A.S\nRue du Ried\n67610 LA WANTZENAU\nFRANCE",
+      "html": null,
+      "order": 3,
+      "parent_table": null,
+      "confidence": 0.88,
+      "image_path": null
+    },
+    {
+      "id": "p0-b4",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.623,
+        0.306,
+        0.82,
+        0.348
+      ],
+      "source_bbox_px": [
+        772.5,
+        536.7,
+        1016.8,
+        610.4
+      ],
+      "text": "Contact person  \nShare See Jessie Lim  \nE-Mail jessie.lim@arlanxeo.com",
+      "html": null,
+      "order": 4,
+      "parent_table": null,
+      "confidence": 0.94,
+      "image_path": null
+    },
+    {
+      "id": "p0-b5",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.138,
+        0.395,
+        0.461,
+        0.412
+      ],
+      "source_bbox_px": [
+        171.1,
+        692.8,
+        571.6,
+        722.6
+      ],
+      "text": "Proforma Invoice No. 4200027963",
+      "html": null,
+      "order": 5,
+      "parent_table": null,
+      "confidence": 0.94,
+      "image_path": null
+    },
+    {
+      "id": "p0-b6",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.624,
+        0.392,
+        0.776,
+        0.409
+      ],
+      "source_bbox_px": [
+        773.8,
+        687.6,
+        962.2,
+        717.4
+      ],
+      "text": "Date 12/03/2026",
+      "html": null,
+      "order": 6,
+      "parent_table": null,
+      "confidence": 0.88,
+      "image_path": null
+    },
+    {
+      "id": "p0-b7",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.137,
+        0.42,
+        0.622,
+        0.463
+      ],
+      "source_bbox_px": [
+        169.9,
+        736.7,
+        771.3,
+        812.1
+      ],
+      "text": "NAF 2017Z SIRET 47937237700024\nR.C.S. STRASBOURG 479372377\nS.A.S A DIRECTOIRE ET CONSEIL DE SURVEILLANCE AU CAPITAL DE 27 396 790 EUROS\nVAT REG NO Our VAT REG NO FR90479372377",
+      "html": null,
+      "order": 7,
+      "parent_table": null,
+      "confidence": 0.94,
+      "image_path": null
+    },
+    {
+      "id": "p0-b8",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.137,
+        0.473,
+        0.884,
+        0.498
+      ],
+      "source_bbox_px": [
+        169.9,
+        829.6,
+        1096.2,
+        873.5
+      ],
+      "text": "According to our general conditions of sale and supply and to the express exclusion of any contradictory purchasing conditions, we supplied you with",
+      "html": null,
+      "order": 8,
+      "parent_table": null,
+      "confidence": 0.94,
+      "image_path": null
+    },
+    {
+      "id": "p0-b9",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.139,
+        0.825,
+        0.262,
+        0.839
+      ],
+      "source_bbox_px": [
+        172.4,
+        1447.0,
+        324.9,
+        1471.6
+      ],
+      "text": "Condition of delivery",
+      "html": null,
+      "order": 9,
+      "parent_table": null,
+      "confidence": 0.88,
+      "image_path": null
+    },
+    {
+      "id": "p0-b10",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.297,
+        0.826,
+        0.419,
+        0.839
+      ],
+      "source_bbox_px": [
+        368.3,
+        1448.8,
+        519.6,
+        1471.6
+      ],
+      "text": "FCA La Wantzenau",
+      "html": null,
+      "order": 10,
+      "parent_table": null,
+      "confidence": 0.94,
+      "image_path": null
+    },
+    {
+      "id": "p0-b11",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.137,
+        0.851,
+        0.197,
+        0.865
+      ],
+      "source_bbox_px": [
+        169.9,
+        1492.7,
+        244.3,
+        1517.2
+      ],
+      "text": "Payment",
+      "html": null,
+      "order": 11,
+      "parent_table": null,
+      "confidence": 0.94,
+      "image_path": null
+    },
+    {
+      "id": "p0-b12",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.298,
+        0.852,
+        0.401,
+        0.864
+      ],
+      "source_bbox_px": [
+        369.5,
+        1494.4,
+        497.2,
+        1515.5
+      ],
+      "text": "Cash in Advance",
+      "html": null,
+      "order": 12,
+      "parent_table": null,
+      "confidence": 0.88,
+      "image_path": null
+    },
+    {
+      "id": "p0-b13",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.298,
+        0.864,
+        0.84,
+        0.878
+      ],
+      "source_bbox_px": [
+        369.5,
+        1515.5,
+        1041.6,
+        1540.0
+      ],
+      "text": "On payment please indicate partner number 5193682 and invoice number 4200027963",
+      "html": null,
+      "order": 13,
+      "parent_table": null,
+      "confidence": 0.94,
+      "image_path": null
+    },
+    {
+      "id": "p0-b14",
+      "page": 0,
+      "type": "page_number",
+      "source_label": "page_number",
+      "bbox": [
+        0.843,
+        0.899,
+        0.924,
+        0.912
+      ],
+      "source_bbox_px": [
+        1045.3,
+        1576.8,
+        1145.8,
+        1599.6
+      ],
+      "text": "Page 1/2",
+      "html": null,
+      "order": 14,
+      "parent_table": null,
+      "confidence": 0.94,
+      "image_path": null
+    },
+    {
+      "id": "p0-b15",
+      "page": 0,
+      "type": "table",
+      "source_label": "table",
+      "bbox": [
+        0.133,
+        0.519,
+        0.932,
+        0.794
+      ],
+      "source_bbox_px": [
+        164.9,
+        910.3,
+        1155.7,
+        1392.7
+      ],
+      "text": "",
+      "html": "<table><tr><td>Marks &amp; Numbers</td><td>Article / Description</td><td>Gross Weight KG</td><td>Net Weight KG</td><td>Price USD</td><td>Total value USD</td></tr><tr><td rowspan=\"2\">Corporate logo1503025Krynac® 4975 FBATCH LW51119P03GROSS KGNET KGTARE KGMADE IN FRANCE314716 10</td><td rowspan=\"2\">Your PO 1503025Dated 05/03/2026Krynac® 4975 FOur Order No. 314716Delivery 80556874-10Goods issue date 12/03/2026Export Procedure 1000Import Code 4002590000Country of origin FranceBatch number: LW51119P03Packed in/on 25 Wooden box + Crate and PE Rose film</td><td>22,564.0001,794.225</td><td>22,564.000</td><td rowspan=\"2\">4,689.00/1000 KG</td><td rowspan=\"2\">105,802.60</td></tr><tr><td>24,358.225</td><td>22,564.000</td></tr><tr><td colspan=\"2\">Total Net AmountVAT 0.00%Total Gross Value</td><td>24,358.225</td><td>22,564.000</td><td></td><td>105,802.600.00105,802.60</td></tr></table>",
+      "order": 15,
+      "parent_table": null,
+      "confidence": 0.9,
+      "image_path": null
+    },
+    {
+      "id": "p0-b16",
+      "page": 0,
+      "type": "seal",
+      "source_label": "image/seal",
+      "bbox": [
+        0.63,
+        0.855,
+        0.78,
+        0.93
+      ],
+      "source_bbox_px": [
+        781.2,
+        1499.7,
+        967.2,
+        1631.2
+      ],
+      "text": "",
+      "html": null,
+      "order": 16,
+      "parent_table": null,
+      "confidence": 0.55,
+      "image_path": null
+    }
+  ],
+  "tables": [
+    {
+      "id": "p0-t0",
+      "page": 0,
+      "block_id": "p0-b15",
+      "bbox": [
+        0.133,
+        0.519,
+        0.932,
+        0.794
+      ],
+      "html": "<table><tr><td>Marks &amp; Numbers</td><td>Article / Description</td><td>Gross Weight KG</td><td>Net Weight KG</td><td>Price USD</td><td>Total value USD</td></tr><tr><td rowspan=\"2\">Corporate logo1503025Krynac® 4975 FBATCH LW51119P03GROSS KGNET KGTARE KGMADE IN FRANCE314716 10</td><td rowspan=\"2\">Your PO 1503025Dated 05/03/2026Krynac® 4975 FOur Order No. 314716Delivery 80556874-10Goods issue date 12/03/2026Export Procedure 1000Import Code 4002590000Country of origin FranceBatch number: LW51119P03Packed in/on 25 Wooden box + Crate and PE Rose film</td><td>22,564.0001,794.225</td><td>22,564.000</td><td rowspan=\"2\">4,689.00/1000 KG</td><td rowspan=\"2\">105,802.60</td></tr><tr><td>24,358.225</td><td>22,564.000</td></tr><tr><td colspan=\"2\">Total Net AmountVAT 0.00%Total Gross Value</td><td>24,358.225</td><td>22,564.000</td><td></td><td>105,802.600.00105,802.60</td></tr></table>",
+      "n_row": 4,
+      "n_col": 6,
+      "merged_across_pages": false,
+      "continued_from": null
+    }
+  ],
+  "table_cells": [],
+  "doc": {
+    "postprocess_markdown": "# Proforma Invoice (fixture)\n\nARLANXEO Performance Elastomers\n\nARLANXEO Emulsion Rubber France S.A.S / 67610 La Wantzenau France\n\nSymtake Chemical (HK) Co., Ltd.\nUnit1612, 16/F.,\nGolden Era Plaza\n39 Sai Yee Street\n00000 HONG KONG\nHONG KONG\n\nARLANXEO Emulsion Rubber\nFrance S.A.S\nRue du Ried\n67610 LA WANTZENAU\nFRANCE\n\nContact person  \nShare See Jessie Lim  \nE-Mail jessie.lim@arlanxeo.com\n\nProforma Invoice No. 4200027963\n\nDate 12/03/2026\n\nNAF 2017Z SIRET 47937237700024\nR.C.S. STRASBOURG 479372377\nS.A.S A DIRECTOIRE ET CONSEIL DE SURVEILLANCE AU CAPITAL DE 27 396 790 EUROS\nVAT REG NO Our VAT REG NO FR90479372377\n\nAccording to our general conditions of sale and supply and to the express exclusion of any contradictory purchasing conditions, we supplied you with\n\nCondition of delivery\n\nFCA La Wantzenau\n\nPayment\n\nCash in Advance\n\nOn payment please indicate partner number 5193682 and invoice number 4200027963\n\nPage 1/2\n\n<table><tr><td>Marks &amp; Numbers</td><td>Article / Description</td><td>Gross Weight KG</td><td>Net Weight KG</td><td>Price USD</td><td>Total value USD</td></tr><tr><td rowspan=\"2\">Corporate logo1503025Krynac® 4975 FBATCH LW51119P03GROSS KGNET KGTARE KGMADE IN FRANCE314716 10</td><td rowspan=\"2\">Your PO 1503025Dated 05/03/2026Krynac® 4975 FOur Order No. 314716Delivery 80556874-10Goods issue date 12/03/2026Export Procedure 1000Import Code 4002590000Country of origin FranceBatch number: LW51119P03Packed in/on 25 Wooden box + Crate and PE Rose film</td><td>22,564.0001,794.225</td><td>22,564.000</td><td rowspan=\"2\">4,689.00/1000 KG</td><td rowspan=\"2\">105,802.60</td></tr><tr><td>24,358.225</td><td>22,564.000</td></tr><tr><td colspan=\"2\">Total Net AmountVAT 0.00%Total Gross Value</td><td>24,358.225</td><td>22,564.000</td><td></td><td>105,802.600.00105,802.60</td></tr></table>\n"
+  },
+  "fixture": {
+    "synthetic": true,
+    "note": "合成 PaddleOCR-VL 样例 IR（非真实模型输出，仅用于工作台联调与测试）；页面布局文本取自真实发票任务的识别结果以演示跨后端块级对比。",
+    "source_sha256_note": "sha256 与真实 发票1.pdf 相同，用于演示同源跨后端参考任务。"
+  }
+}

@@ -40,6 +40,7 @@ from ..task_types import TaskStatus, task_status_url
 from ..tasks.contracts import TaskFileIdentity
 from ..types import PageInfo, Tier, validate_tier
 from .base import DocumentParser, ParseResult
+from .table_cells import TABLE_CELLS_FILE, parse_table_cells_document
 from .page_range import normalize_page_range_input
 from .execution_limits import DEFAULT_TASK_TIMEOUT_SECONDS, validate_timeout
 
@@ -920,6 +921,7 @@ def _parse_result_from_zip_bytes(
                     _inline_image_sidecars(mid_json, images)
             result = _parse_result_from_middle_json(mid_json)
             _read_pagination_sidecars(archive, result)
+            result.table_cells = _read_table_cells_from_zip(archive)
             return result
     except zipfile.BadZipFile as exc:
         raise _V1APIError("invalid_zip_output", "zip output is not a valid ZIP archive") from exc
@@ -930,6 +932,29 @@ def _parse_result_from_zip_bytes(
 _PLAN_LIMIT = 16 * 1024 * 1024
 _PDF_LIMIT = 256 * 1024 * 1024
 _PAGINATION_LIMIT = _PLAN_LIMIT + _PDF_LIMIT
+
+
+_TABLE_CELLS_LIMIT = 32 * 1024 * 1024
+
+
+def _read_table_cells_from_zip(archive: zipfile.ZipFile) -> list[dict[str, Any]] | None:
+    """读取可选的附加单元格 JSON；缺失或损坏时忽略，不影响主结果解析。"""
+    try:
+        member = archive.getinfo(TABLE_CELLS_FILE)
+    except KeyError:
+        return None
+    if member.file_size > _TABLE_CELLS_LIMIT:
+        logger.warning("Ignoring oversized table_cells.json in result archive: %s", member.file_size)
+        return None
+    try:
+        payload = json.loads(_read_bounded_member(archive, member, _TABLE_CELLS_LIMIT))
+    except Exception as exc:
+        logger.warning("Ignoring invalid table_cells.json in result archive: %s", exc)
+        return None
+    parsed = parse_table_cells_document(payload)
+    if parsed is None:
+        logger.warning("Ignoring malformed table_cells.json in result archive")
+    return parsed
 
 
 def _read_bounded_member(archive: zipfile.ZipFile, member: zipfile.ZipInfo, limit: int) -> bytes:

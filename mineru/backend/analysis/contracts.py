@@ -35,3 +35,6 @@ class AnalysisResult:
     layout_geometry: dict[str, Any] | None = None
     inline_images: dict[tuple[int, int], InlineImageGroup] = field(default_factory=dict)
     source_transforms: dict[str, list[list[float]]] = field(default_factory=dict)
+    table_cells: dict[tuple[int, int], dict[str, Any]] = field(default_factory=dict)
+    enhanced_table_cells: dict[tuple[int, int], dict[str, Any]] = field(default_factory=dict)
+    block_scores: dict[int, list[dict[str, Any]]] = field(default_factory=dict)

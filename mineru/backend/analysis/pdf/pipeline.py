@@ -167,6 +167,27 @@ def _build_pdf_analysis_result(
     # 规范化会删除 angle 并过滤无效块，先按对象保存裁图方向，再按最终索引登记。
     angles = {id(block): block.get("angle", 0) for page in model_list for block in page}
     _normalize_pdf_model_list(model_list)
+    # 版面检测分（块级弱信号）随扩展输出；按页记录 bbox/type，供后处理挂到 MiddleJson 块上。
+    block_scores: dict[int, list[dict[str, Any]]] = {}
+    for page_pos, page in enumerate(model_list):
+        entries: list[dict[str, Any]] = []
+        for block in page:
+            if not isinstance(block, dict):
+                continue
+            score = block.pop("_block_score", None)
+            if score is None or not math.isfinite(float(score)):
+                continue
+            bbox = block.get("bbox")
+            entries.append(
+                {
+                    "bbox": [float(value) for value in bbox] if isinstance(bbox, (list, tuple)) and len(bbox) == 4 else None,
+                    "type": str(block.get("type") or ""),
+                    "score": round(max(0.0, min(1.0, float(score))), 4),
+                    "source": "layout_model",
+                }
+            )
+        if entries:
+            block_scores[page_pos] = entries
     warn_text_loss(state.document, model_list, state.parse_mode)
     # 过滤空块后才有稳定的页内索引。定位依据不进入公开的 ModelJson。
     inline_images = {
@@ -174,6 +195,19 @@ def _build_pdf_analysis_result(
         for page_pos, page in enumerate(model_list)
         for index, block in enumerate(page)
         if INLINE_IMAGE_GROUP in block
+    }
+    # 表格单元格几何只在分析阶段有效，先移出原始块，避免进入严格 ModelJson。
+    table_cells = {
+        (page_pos, index): {"bbox": list(block["bbox"]), "cells": block.pop("_table_cells")}
+        for page_pos, page in enumerate(model_list)
+        for index, block in enumerate(page)
+        if "_table_cells" in block
+    }
+    enhanced_table_cells = {
+        (page_pos, index): {"bbox": list(block["bbox"]), "cells": block.pop("_vlm_table_cells")}
+        for page_pos, page in enumerate(model_list)
+        for index, block in enumerate(page)
+        if "_vlm_table_cells" in block
     }
     elapsed = time.perf_counter() - started_at
     with stage_timer("pdf.geometry"):
@@ -191,7 +225,18 @@ def _build_pdf_analysis_result(
     for diagnostic in diagnostics:
         logger.warning("{}: {}", diagnostic.code, diagnostic.message)
     transforms = {str(idx): page.to_source for idx, page in (rectified_pages or {}).items()}
-    return AnalysisResult(model_list, effort, state.parse_mode, elapsed, geometry, inline_images, transforms)
+    return AnalysisResult(
+        model_list,
+        effort,
+        state.parse_mode,
+        elapsed,
+        geometry,
+        inline_images,
+        transforms,
+        table_cells,
+        enhanced_table_cells,
+        block_scores,
+    )
 
 
 __all__ = ["analyze_pdf", "aio_analyze_pdf"]

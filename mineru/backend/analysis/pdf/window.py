@@ -901,6 +901,18 @@ def _finish_pdf_window(
             images_list,
             page_start_index=window.start,
         )
+    if any(
+        block.get("type") == "table" and block.get("content") and "_table_cells" not in block and "_vlm_table_cells" not in block
+        for page in window_model_list
+        for block in page
+    ):
+        from .table_cells import enhance_window_table_cells
+
+        try:
+            with basic_model_lock("table"), stage_timer("pdf.table_cells"):
+                enhance_window_table_cells(window_model_list, np_images, hybrid_model)
+        except Exception as exc:
+            logger.warning("Additional table cell localization failed: {}", exc)
     if window.index + 1 < window.total:
         complete_intermediate_window(hybrid_model.device)
     return window_model_list

@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "thresholds": {
+    "min_independent_sources_for_green": 1,
+    "require_primary_grounding": true,
+    "allow_rule_derived_corroboration": true,
+    "allow_human_confirm_green": true,
+    "cell_agree_similarity": 0.8,
+    "cell_conflict_similarity": 0.45,
+    "block_match_iou": 0.35
+  },
+  "field_aliases": {
+    "invoice_number": ["invoice_number", "invoice_no", "invoice_no.", "invoice_number_str", "fapiao_number", "fapiao_no", "bill_no", "number", "发票号码", "发票号", "发票代码", "发票代码号码", "票据号码"],
+    "invoice_date": ["invoice_date", "issue_date", "billing_date", "date", "开票日期", "开票时间", "日期"],
+    "buyer": ["buyer", "buyer_name", "purchaser", "purchaser_name", "buyer_tax_id", "购买方", "购方", "购买方名称", "购方名称", "买方"],
+    "seller": ["seller", "seller_name", "vendor", "vendor_name", "seller_tax_id", "销售方", "销方", "销售方名称", "销方名称", "卖方"],
+    "amount": ["amount", "net_amount", "amount_without_tax", "total_amount_without_tax", "subtotal", "金额", "不含税金额", "合计金额", "金额合计"],
+    "tax": ["tax", "tax_amount", "taxes", "税额", "合计税额", "增值税额"],
+    "total": ["total", "total_amount", "grand_total", "total_with_tax", "amount_with_tax", "价税合计", "价税合计小写", "价税合计(小写)", "含税金额", "合计"],
+    "total_in_words": ["total_in_words", "amount_in_words", "total_amount_in_words", "大写", "大写金额", "价税合计大写", "价税合计(大写)", "人民币大写"],
+    "line_items": ["line_items", "items", "item_list", "details", "lines", "rows", "明细", "明细行", "商品明细", "货物明细", "劳务明细"],
+    "waybill_number": ["waybill_number", "waybill_no", "bill_of_lading", "bl_no", "shipment_no", "运单号", "运单编号", "提单号", "提运单号", "накладная"],
+    "container_number": ["container_number", "container_no", "container_numbers", "箱号", "集装箱号", "集装箱号"],
+    "dispatch_station": ["dispatch_station", "from_station", "origin_station", "发站", "始发站", "发运站"],
+    "destination_station": ["destination_station", "to_station", "到站", "终到站", "目的站"],
+    "consignor": ["consignor", "shipper", "sender", "发货人", "托运人", "отправитель", "发起人"],
+    "consignee": ["consignee", "receiver", "收货人", "的收货人", "получатель"],
+    "dispatch_date": ["dispatch_date", "ship_date", "departure_date", "发运日期", "发车日期", "日期"],
+    "total_amount": ["total_amount", "total", "fee_total", "合计", "总金额", "费用合计", "合计金额"]
+  },
+  "profiles": {
+    "generic": {
+      "label": "通用",
+      "match_keywords": [],
+      "fields": {},
+      "relations": []
+    },
+    "invoice": {
+      "label": "发票",
+      "match_keywords": ["发票", "invoice", "价税合计", "税额", "增值税", "vat"],
+      "fields": {
+        "invoice_number": {"label": "发票号码", "pattern": ["^[A-Za-z0-9][A-Za-z0-9\\-]{5,29}$"], "required": true},
+        "invoice_date": {"label": "开票日期", "type": "date"},
+        "amount": {"label": "金额", "type": "money"},
+        "tax": {"label": "税额", "type": "money"},
+        "total": {"label": "价税合计", "type": "money", "required": true},
+        "total_in_words": {"label": "价税合计（大写）", "type": "chinese_amount_upper"},
+        "line_items": {"label": "明细行", "type": "array"}
+      },
+      "relations": [
+        {
+          "id": "amount_plus_tax_equals_total",
+          "type": "add_equals",
+          "operands": ["amount", "tax"],
+          "target": "total",
+          "tolerance": 0.01,
+          "label": "金额 + 税额 = 价税合计"
+        },
+        {
+          "id": "line_items_sum_equals_amount",
+          "type": "sum_field_equals",
+          "array": "line_items",
+          "amount_keys": ["amount", "金额", "tax_amount", "价税合计", "total", "金额合计", "小计"],
+          "target": "amount",
+          "tolerance": 0.05,
+          "label": "明细行合计 = 金额"
+        },
+        {
+          "id": "uppercase_equals_total",
+          "type": "uppercase_equals_number",
+          "uppercase": "total_in_words",
+          "number": "total",
+          "tolerance": 0.01,
+          "label": "大写金额 = 小写价税合计"
+        }
+      ]
+    },
+    "waybill": {
+      "label": "提运单",
+      "match_keywords": ["运单", "提运单", "waybill", "bill of lading", "накладная", "смгс", "container no", "箱号", "集装箱"],
+      "fields": {
+        "waybill_number": {"label": "运单号", "pattern": ["^[A-Za-z0-9][A-Za-z0-9\\-/_]{3,29}$"], "required": true},
+        "container_number": {"label": "箱号", "type": "container_number"},
+        "dispatch_date": {"label": "发运日期", "type": "date"}
+      },
+      "relations": []
+    }
+  },
+  "default_profile": "generic"
+}

@@ -9,6 +9,7 @@ import numpy as np
 from .....types import BBox
 from ....ocr.image import rgb_to_bgr
 from ....runtime.onnx import table_ort_session
+from ...cells import emit_table_cells
 from . import decode
 from .grid import build_cells
 from .reread import refine_cell_text
@@ -100,8 +101,38 @@ class LynxTSR:
             rgb_to_bgr(rgb), cells, structure.rows, structure.cols, self.ocr_engine if ocr_engine is None else ocr_engine
         )
         lines = [[] for _ in structure.rows[:-1]]
-        for cell in sorted(cells, key=lambda c: (c["row_nums"].start, c["column_nums"].start)):
+        records: list[dict[str, Any]] = []
+        ordered_cells = sorted(cells, key=lambda c: (c["row_nums"].start, c["column_nums"].start))
+        for cell in ordered_cells:
             rs, cs = cell["row_nums"], cell["column_nums"]
             attrs = (f' rowspan="{len(rs)}"' if len(rs) > 1 else "") + (f' colspan="{len(cs)}"' if len(cs) > 1 else "")
             lines[rs.start].append(f"<td{attrs}>{cell['cell text']}</td>")
+            bbox = [float(value) for value in cell["bbox"]]
+            # LynxTSR 单元格为网格矩形：多边形取矩形四角；confidence 为格内 OCR token 识别分均值（原始弱信号）。
+            record: dict[str, Any] = {
+                "row": int(rs.start),
+                "col": int(cs.start),
+                "row_span": int(len(rs)),
+                "col_span": int(len(cs)),
+                "bbox": bbox,
+                "html": cell["cell text"],
+                "polygon": [
+                    [round(bbox[0], 2), round(bbox[1], 2)],
+                    [round(bbox[2], 2), round(bbox[1], 2)],
+                    [round(bbox[2], 2), round(bbox[3], 2)],
+                    [round(bbox[0], 2), round(bbox[3], 2)],
+                ],
+            }
+            confidences = [
+                float(token["confidence"])
+                for token in cell.get("spans") or []
+                if isinstance(token.get("confidence"), (int, float))
+                and not isinstance(token.get("confidence"), bool)
+                and str(token.get("text") or "").strip()
+            ]
+            if confidences:
+                record["confidence"] = round(max(0.0, min(1.0, sum(confidences) / len(confidences))), 4)
+                record["confidence_source"] = "ocr_rec_mean"
+            records.append(record)
+        emit_table_cells(records)
         return "<table>" + "".join("<tr>" + "".join(line) + "</tr>" for line in lines) + "</table>"

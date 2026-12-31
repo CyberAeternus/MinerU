@@ -1,0 +1,385 @@
+{
+  "schema_version": "ocr-ir/1",
+  "backend": {
+    "id": "paddleocr_vl",
+    "profile": "v1.8",
+    "engine": "native",
+    "version": "paddleocr 3.8.0 (cells+polygon fixture)",
+    "models": {
+      "layout_detection": "PP-DocLayoutV4",
+      "vl_recognition": "PaddleOCR-VL-1.8-0.9B",
+      "table_cells": "fixture-structure"
+    }
+  },
+  "source": {
+    "file": "fixture_paddle_cells_polygon.pdf",
+    "sha256": "6ccbb5c57d00280b1d5997fc5f6ed8df7e3aeaf05ef8b5d26ecb87610c1b854e",
+    "page_count": 1
+  },
+  "capabilities": {
+    "block_bbox": true,
+    "cell_bbox": true,
+    "reading_order": true,
+    "html_tables": true,
+    "confidence": "layout_only",
+    "polygon": true,
+    "page_image": true,
+    "image_crops": true,
+    "multi_page_postprocess": [
+      "merge_tables",
+      "relevel_titles"
+    ],
+    "chart_seal_default_image": true
+  },
+  "pages": [
+    {
+      "index": 0,
+      "width": 1240,
+      "height": 1754,
+      "image": "pages/page_0.png"
+    }
+  ],
+  "blocks": [
+    {
+      "id": "p0-b0",
+      "page": 0,
+      "type": "header",
+      "source_label": "header_image",
+      "sub_type": "header_image",
+      "bbox": [
+        0.6998,
+        0.0675,
+        0.9243,
+        0.1102
+      ],
+      "polygon": [
+        [
+          0.7,
+          0.068
+        ],
+        [
+          0.925,
+          0.067
+        ],
+        [
+          0.924,
+          0.11
+        ],
+        [
+          0.699,
+          0.111
+        ]
+      ],
+      "source_bbox_px": [
+        867.8,
+        118.4,
+        1146.1,
+        193.3
+      ],
+      "text": "ARLANXEO Performance Elastomers",
+      "html": null,
+      "order": 0,
+      "parent_table": null,
+      "confidence": 0.7123,
+      "image_path": null
+    },
+    {
+      "id": "p0-b1",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.137,
+        0.158,
+        0.466,
+        0.17
+      ],
+      "polygon": null,
+      "text": "ARLANXEO Emulsion Rubber France S.A.S / 67610 La Wantzenau France",
+      "html": null,
+      "order": 1,
+      "parent_table": null,
+      "confidence": 0.655,
+      "image_path": null
+    },
+    {
+      "id": "p0-b2",
+      "page": 0,
+      "type": "doc_title",
+      "source_label": "doc_title",
+      "bbox": [
+        0.137,
+        0.12,
+        0.46,
+        0.15
+      ],
+      "polygon": [
+        [
+          0.137,
+          0.12
+        ],
+        [
+          0.46,
+          0.121
+        ],
+        [
+          0.458,
+          0.149
+        ],
+        [
+          0.139,
+          0.15
+        ]
+      ],
+      "text": "Proforma Invoice",
+      "html": null,
+      "order": 2,
+      "parent_table": null,
+      "confidence": 0.91,
+      "image_path": null
+    },
+    {
+      "id": "p0-b3",
+      "page": 0,
+      "type": "table",
+      "source_label": "table",
+      "bbox": [
+        0.133,
+        0.519,
+        0.932,
+        0.794
+      ],
+      "polygon": null,
+      "text": "",
+      "html": "<table><tr><td>Marks &amp; Numbers</td><td>Article / Description</td></tr><tr><td>Corporate logo 1503025</td><td>Your PO 1503025 Dated 05/03/2026</td></tr></table>",
+      "order": 3,
+      "parent_table": null,
+      "confidence": 0.88,
+      "image_path": null
+    },
+    {
+      "id": "p0-b4",
+      "page": 0,
+      "type": "text",
+      "source_label": "text",
+      "bbox": [
+        0.139,
+        0.825,
+        0.419,
+        0.839
+      ],
+      "polygon": null,
+      "text": "FCA La Wantzenau",
+      "html": null,
+      "order": 4,
+      "parent_table": null,
+      "confidence": 0.74,
+      "image_path": null
+    },
+    {
+      "id": "p0-b5",
+      "page": 0,
+      "type": "seal",
+      "source_label": "seal",
+      "sub_type": "seal",
+      "bbox": [
+        0.63,
+        0.6,
+        0.78,
+        0.72
+      ],
+      "polygon": [
+        [
+          0.705,
+          0.6
+        ],
+        [
+          0.78,
+          0.66
+        ],
+        [
+          0.705,
+          0.72
+        ],
+        [
+          0.63,
+          0.66
+        ]
+      ],
+      "text": "",
+      "html": null,
+      "order": 5,
+      "parent_table": null,
+      "confidence": 0.52,
+      "image_path": null
+    }
+  ],
+  "tables": [
+    {
+      "id": "p0-t0",
+      "page": 0,
+      "block_id": "p0-b3",
+      "bbox": [
+        0.133,
+        0.519,
+        0.932,
+        0.794
+      ],
+      "html": "<table><tr><td>Marks &amp; Numbers</td><td>Article / Description</td></tr><tr><td>Corporate logo 1503025</td><td>Your PO 1503025 Dated 05/03/2026</td></tr></table>",
+      "n_row": 2,
+      "n_col": 2,
+      "merged_across_pages": false,
+      "continued_from": null
+    }
+  ],
+  "table_cells": [
+    {
+      "id": "p0-t0-r0c0",
+      "table_id": "p0-t0",
+      "page": 0,
+      "row": 0,
+      "col": 0,
+      "row_span": 1,
+      "col_span": 1,
+      "bbox": [
+        0.133,
+        0.519,
+        0.5325,
+        0.6565
+      ],
+      "polygon": [
+        [
+          0.133,
+          0.519
+        ],
+        [
+          0.532,
+          0.52
+        ],
+        [
+          0.531,
+          0.656
+        ],
+        [
+          0.134,
+          0.655
+        ]
+      ],
+      "text": "Marks & Numbers",
+      "html": "Marks &amp; Numbers"
+    },
+    {
+      "id": "p0-t0-r0c1",
+      "table_id": "p0-t0",
+      "page": 0,
+      "row": 0,
+      "col": 1,
+      "row_span": 1,
+      "col_span": 1,
+      "bbox": [
+        0.5325,
+        0.519,
+        0.932,
+        0.6565
+      ],
+      "polygon": [
+        [
+          0.533,
+          0.52
+        ],
+        [
+          0.931,
+          0.519
+        ],
+        [
+          0.932,
+          0.655
+        ],
+        [
+          0.531,
+          0.656
+        ]
+      ],
+      "text": "Article / Description",
+      "html": "Article / Description"
+    },
+    {
+      "id": "p0-t0-r1c0",
+      "table_id": "p0-t0",
+      "page": 0,
+      "row": 1,
+      "col": 0,
+      "row_span": 1,
+      "col_span": 1,
+      "bbox": [
+        0.133,
+        0.6565,
+        0.5325,
+        0.794
+      ],
+      "polygon": [
+        [
+          0.134,
+          0.656
+        ],
+        [
+          0.531,
+          0.656
+        ],
+        [
+          0.532,
+          0.793
+        ],
+        [
+          0.133,
+          0.794
+        ]
+      ],
+      "text": "Corporate logo 1503025",
+      "html": "Corporate logo 1503025"
+    },
+    {
+      "id": "p0-t0-r1c1",
+      "table_id": "p0-t0",
+      "page": 0,
+      "row": 1,
+      "col": 1,
+      "row_span": 1,
+      "col_span": 1,
+      "bbox": [
+        0.5325,
+        0.6565,
+        0.932,
+        0.794
+      ],
+      "polygon": [
+        [
+          0.531,
+          0.656
+        ],
+        [
+          0.932,
+          0.656
+        ],
+        [
+          0.931,
+          0.794
+        ],
+        [
+          0.532,
+          0.793
+        ]
+      ],
+      "text": "Your PO 1503025 Dated 05/03/2026",
+      "html": "Your PO 1503025 Dated 05/03/2026"
+    }
+  ],
+  "doc": {
+    "postprocess_markdown": "# Proforma Invoice (fixture)\n\nARLANXEO Performance Elastomers\n\nARLANXEO Emulsion Rubber France S.A.S\n\nFCA La Wantzenau\n\n<table><tr><td>Marks &amp; Numbers</td><td>Article / Description</td></tr><tr><td>Corporate logo 1503025</td><td>Your PO 1503025 Dated 05/03/2026</td></tr></table>\n"
+  },
+  "fixture": {
+    "synthetic": true,
+    "note": "合成 PaddleOCR-VL 带单元格级坐标（table_cells）+ 多边形（polygon）样例 IR，非真实模型输出，仅用于工作台联调与测试；含 1 页 1 表 2×2 单元格（bbox+polygon）、4 个带 polygon 的块与 2 个无 polygon 的块。",
+    "source_sha256_note": "sha256 与真实 发票1.pdf 相同，用于演示同源跨后端 cell_and_block 参考复核。"
+  }
+}

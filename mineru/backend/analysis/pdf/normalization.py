@@ -138,7 +138,9 @@ def _normalize_pdf_model_list(model_list: list[list[dict[str, Any]]]) -> None:
             elif raw_type == _VLM_UNCLASSIFIED_TITLE_TYPE:
                 raise ValueError(f"Unclassified PDF title block: page_idx={page_idx}, block_idx={block_idx}")
             block.pop("angle", None)
-            block.pop("score", None)
+            raw_score = block.pop("score", None)
+            if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool):
+                block["_block_score"] = float(raw_score)
             block.pop("merge_prev", None)
             content = block.get("content")
             if isinstance(content, list):
