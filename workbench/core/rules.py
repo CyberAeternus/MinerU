@@ -216,6 +216,12 @@ def _find_amount_in_item(item: Any, amount_keys: list[str]) -> tuple[float | Non
 # ---------------------------------------------------------------------------
 
 
+def _fmt(value: float) -> str:
+    """金额/数值的紧凑可读格式（避免 :g 截断有效数字）。"""
+    text = f"{value:.6f}".rstrip("0").rstrip(".")
+    return text if text not in ("", "-0") else "0"
+
+
 def _result(
     rule_id: str,
     label: str,
@@ -362,7 +368,7 @@ def evaluate_rules(
                         f"money:{canonical_name}",
                         f"{label}金额格式",
                         "pass",
-                        f"「{label}」= {value!r} 解析为 {number:g}",
+                        f"「{label}」= {value!r} 解析为 {_fmt(number)}",
                         paths=[path],
                         detail={"value": number},
                     )
@@ -383,7 +389,7 @@ def evaluate_rules(
                         f"upper:{canonical_name}",
                         f"{label}大写金额格式",
                         "pass",
-                        f"「{label}」解析为 {number:g}",
+                        f"「{label}」解析为 {_fmt(number)}",
                         paths=[path],
                         detail={"value": number},
                     )
@@ -445,7 +451,7 @@ def evaluate_rules(
                 if abs(diff) <= tol:
                     res = _result(rel_id, label, "pass", f"{' + '.join(raw_operands.get(o, str(o)) for o in operands)} = {target_raw}（勾稽一致）", kind="relation", paths=paths, detail=detail, derived=True)
                 else:
-                    res = _result(rel_id, label, "fail", f"勾稽不一致：{total:g} ≠ {target_num:g}（差额 {diff:g}，容差 {tol:g}）", kind="relation", paths=paths, detail=detail, derived=True)
+                    res = _result(rel_id, label, "fail", f"勾稽不一致：{_fmt(total)} ≠ {_fmt(target_num)}（差额 {_fmt(diff)}，容差 {_fmt(tol)}）", kind="relation", paths=paths, detail=detail, derived=True)
         elif rtype == "sum_field_equals":
             array_name = str(rel.get("array") or "")
             target_name = str(rel.get("target") or "")
@@ -477,9 +483,9 @@ def evaluate_rules(
                     detail = {"sum": round(total, 6), "target": target_raw, "item_count": count, "difference": round(diff, 6), "tolerance": tol}
                     use_paths = paths + item_paths
                     if abs(diff) <= tol:
-                        res = _result(rel_id, label, "pass", f"{count} 条明细合计 {total:g} = {target_raw}（勾稽一致）", kind="relation", paths=use_paths, detail=detail, derived=True)
+                        res = _result(rel_id, label, "pass", f"{count} 条明细合计 {_fmt(total)} = {target_raw}（勾稽一致）", kind="relation", paths=use_paths, detail=detail, derived=True)
                     else:
-                        res = _result(rel_id, label, "fail", f"明细合计 {total:g} ≠ {target_raw}（差额 {diff:g}，容差 {tol:g}）", kind="relation", paths=use_paths, detail=detail, derived=True)
+                        res = _result(rel_id, label, "fail", f"明细合计 {_fmt(total)} ≠ {target_raw}（差额 {_fmt(diff)}，容差 {_fmt(tol)}）", kind="relation", paths=use_paths, detail=detail, derived=True)
         elif rtype == "uppercase_equals_number":
             upper_name = str(rel.get("uppercase") or "")
             number_name = str(rel.get("number") or "")
@@ -498,9 +504,9 @@ def evaluate_rules(
                     diff = upper_value - lower_value
                     detail = {"uppercase": upper_inst["value"], "uppercase_value": upper_value, "number": number_inst["value"], "number_value": lower_value, "difference": round(diff, 6)}
                     if abs(diff) <= tol:
-                        res = _result(rel_id, label, "pass", f"大写 {upper_value:g} = 小写 {lower_value:g}（一致）", kind="relation", paths=paths, detail=detail, derived=True)
+                        res = _result(rel_id, label, "pass", f"大写 {_fmt(upper_value)} = 小写 {_fmt(lower_value)}（一致）", kind="relation", paths=paths, detail=detail, derived=True)
                     else:
-                        res = _result(rel_id, label, "fail", f"大写 {upper_value:g} ≠ 小写 {lower_value:g}（差额 {diff:g}）", kind="relation", paths=paths, detail=detail, derived=True)
+                        res = _result(rel_id, label, "fail", f"大写 {_fmt(upper_value)} ≠ 小写 {_fmt(lower_value)}（差额 {_fmt(diff)}）", kind="relation", paths=paths, detail=detail, derived=True)
         elif rtype == "equals":
             left_name = str(rel.get("left") or "")
             right_name = str(rel.get("right") or "")
