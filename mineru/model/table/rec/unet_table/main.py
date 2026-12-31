@@ -13,6 +13,7 @@ from loguru import logger
 
 from .....types import BBox
 from ....registry import small_model_repo
+from ...cells import emit_table_cells
 from ..cell_ocr import recognize_lines, side_image, text_lines
 from ..cell_symbols import SymbolCell, recover_cell_symbols
 from .table_recover import TableRecover
@@ -20,6 +21,7 @@ from .table_structure_unet import TSRUnet
 from .utils import InputType, LoadImage
 from .utils_table_recover import (
     box_4_2_poly_to_box_4_1,
+    build_table_cell_records,
     gather_ocr_list_by_row,
     match_ocr_cell,
     plot_html_table,
@@ -55,6 +57,7 @@ class WiredTableOutput:
     cell_bboxes: Optional[np.ndarray] = None
     logic_points: Optional[np.ndarray] = None
     elapse: Optional[float] = None
+    cells: Optional[List[Dict[str, Any]]] = None
 
 
 class WiredTableRecognition:
@@ -137,6 +140,7 @@ class WiredTableRecognition:
                 for i, text in recover_cell_symbols(img, simple, text_height).items():
                     cell_box_det_map[i] = [text]
             pred_html = plot_html_table(logi_points, cell_box_det_map, polygons)
+            cells = build_table_cell_records(logi_points, cell_box_det_map, polygons)
             polygons = np.array(polygons).reshape(-1, 8)
             logi_points = np.array(logi_points)
             elapse = time.perf_counter() - s
@@ -144,7 +148,7 @@ class WiredTableRecognition:
         except Exception:
             logging.warning(traceback.format_exc())
             return WiredTableOutput("", None, None, 0.0)
-        return WiredTableOutput(pred_html, polygons, logi_points, elapse)
+        return WiredTableOutput(pred_html, polygons, logi_points, elapse, cells)
 
     def _recover_cross_cell_text(
         self,
@@ -323,4 +327,6 @@ class UnetTableModel:
         output = self.wired_table_model(
             rgb, tokens, structure=structure, atomic_token_indices=atomic, image_boxes=image_boxes, ocr_engine=ocr_engine
         )
+        if output.pred_html and output.cells:
+            emit_table_cells(output.cells)
         return output.pred_html or ""

@@ -854,23 +854,85 @@ def _trim_noise_edges(
     return row_start, row_end, col_start, col_end
 
 
-def plot_html_table(
+_RenderedTableLayout = Tuple[
+    List[List[Optional[Tuple[int, int, int, int, int]]]],
+    Dict[int, List[str]],
+    Optional[np.ndarray],
+    int,
+    int,
+    int,
+    int,
+]
+
+
+def _rendered_table_layout(
     logi_points: Union[np.ndarray, List],
     cell_box_map: Dict[int, List[str]],
     cell_bboxes: Optional[Union[np.ndarray, List]] = None,
-) -> str:
+) -> Optional[_RenderedTableLayout]:
+    """按同一裁剪与跨度规则生成渲染网格，供 HTML 与单元格几何共用。"""
     logic_points = _normalize_logic_points(logi_points)
     if logic_points.size == 0:
-        return "<html><body><table></table></body></html>"
-
+        return None
     cell_text_map = _normalize_cell_text_map(cell_box_map)
     normalized_bboxes = _normalize_cell_bboxes(cell_bboxes)
     grid, max_row, max_col = _build_table_grid(logic_points)
     row_sizes = _estimate_axis_sizes(logic_points, normalized_bboxes, "row", max_row)
     col_sizes = _estimate_axis_sizes(logic_points, normalized_bboxes, "col", max_col)
     row_start, row_end, col_start, col_end = _trim_noise_edges(grid, cell_text_map, row_sizes, col_sizes, max_row, max_col)
+    return grid, cell_text_map, normalized_bboxes, row_start, row_end, col_start, col_end
 
+
+def build_table_cell_records(
+    logi_points: Union[np.ndarray, List],
+    cell_box_map: Dict[int, List[str]],
+    cell_bboxes: Optional[Union[np.ndarray, List]] = None,
+) -> List[Dict[str, Any]]:
+    """返回与 HTML 渲染一致的行列、跨度、裁图坐标框和单元格片段。"""
+    layout = _rendered_table_layout(logi_points, cell_box_map, cell_bboxes)
+    if layout is None:
+        return []
+    grid, cell_text_map, normalized_bboxes, row_start, row_end, col_start, col_end = layout
+    if row_start > row_end or col_start > col_end:
+        return []
+
+    records: List[Dict[str, Any]] = []
+    for row in range(row_start, row_end + 1):
+        for col in range(col_start, col_end + 1):
+            cell = grid[row][col]
+            if cell is None:
+                continue
+            cell_idx, origin_row_start, origin_row_end, origin_col_start, origin_col_end = cell
+            clipped_row_start = max(origin_row_start, row_start)
+            clipped_col_start = max(origin_col_start, col_start)
+            if row != clipped_row_start or col != clipped_col_start:
+                continue
+            rect = _cell_bbox_rect(normalized_bboxes, cell_idx)
+            if rect is None:
+                continue
+            records.append(
+                {
+                    "row": row - row_start,
+                    "col": col - col_start,
+                    "row_span": min(origin_row_end, row_end) - clipped_row_start + 1,
+                    "col_span": min(origin_col_end, col_end) - clipped_col_start + 1,
+                    "bbox": [float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3])],
+                    "html": _cell_text(cell_text_map, cell_idx),
+                }
+            )
+    return records
+
+
+def plot_html_table(
+    logi_points: Union[np.ndarray, List],
+    cell_box_map: Dict[int, List[str]],
+    cell_bboxes: Optional[Union[np.ndarray, List]] = None,
+) -> str:
+    layout = _rendered_table_layout(logi_points, cell_box_map, cell_bboxes)
     table_html = "<html><body><table>"
+    if layout is None:
+        return table_html + "</table></body></html>"
+    grid, cell_text_map, _normalized_bboxes, row_start, row_end, col_start, col_end = layout
     if row_start > row_end or col_start > col_end:
         return table_html + "</table></body></html>"
 

@@ -175,6 +175,13 @@ def _build_pdf_analysis_result(
         for index, block in enumerate(page)
         if INLINE_IMAGE_GROUP in block
     }
+    # 表格单元格几何只在分析阶段有效，先移出原始块，避免进入严格 ModelJson。
+    table_cells = {
+        (page_pos, index): {"bbox": list(block["bbox"]), "cells": block.pop("_table_cells")}
+        for page_pos, page in enumerate(model_list)
+        for index, block in enumerate(page)
+        if "_table_cells" in block
+    }
     elapsed = time.perf_counter() - started_at
     with stage_timer("pdf.geometry"):
         geometry, diagnostics = extract_layout_geometry(state.document, None)
@@ -191,7 +198,7 @@ def _build_pdf_analysis_result(
     for diagnostic in diagnostics:
         logger.warning("{}: {}", diagnostic.code, diagnostic.message)
     transforms = {str(idx): page.to_source for idx, page in (rectified_pages or {}).items()}
-    return AnalysisResult(model_list, effort, state.parse_mode, elapsed, geometry, inline_images, transforms)
+    return AnalysisResult(model_list, effort, state.parse_mode, elapsed, geometry, inline_images, transforms, table_cells)
 
 
 __all__ = ["analyze_pdf", "aio_analyze_pdf"]

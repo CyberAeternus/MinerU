@@ -9,6 +9,7 @@ import numpy as np
 from .....types import BBox
 from ....ocr.image import rgb_to_bgr
 from ....runtime.onnx import table_ort_session
+from ...cells import emit_table_cells
 from . import decode
 from .grid import build_cells
 from .reread import refine_cell_text
@@ -100,8 +101,21 @@ class LynxTSR:
             rgb_to_bgr(rgb), cells, structure.rows, structure.cols, self.ocr_engine if ocr_engine is None else ocr_engine
         )
         lines = [[] for _ in structure.rows[:-1]]
-        for cell in sorted(cells, key=lambda c: (c["row_nums"].start, c["column_nums"].start)):
+        records: list[dict[str, Any]] = []
+        ordered_cells = sorted(cells, key=lambda c: (c["row_nums"].start, c["column_nums"].start))
+        for cell in ordered_cells:
             rs, cs = cell["row_nums"], cell["column_nums"]
             attrs = (f' rowspan="{len(rs)}"' if len(rs) > 1 else "") + (f' colspan="{len(cs)}"' if len(cs) > 1 else "")
             lines[rs.start].append(f"<td{attrs}>{cell['cell text']}</td>")
+            records.append(
+                {
+                    "row": int(rs.start),
+                    "col": int(cs.start),
+                    "row_span": int(len(rs)),
+                    "col_span": int(len(cs)),
+                    "bbox": [float(value) for value in cell["bbox"]],
+                    "html": cell["cell text"],
+                }
+            )
+        emit_table_cells(records)
         return "<table>" + "".join("<tr>" + "".join(line) + "</tr>" for line in lines) + "</table>"

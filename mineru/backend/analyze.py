@@ -18,6 +18,7 @@ from ..utils.logger import configure_global_log_level
 from ..version import __version__ as mineru_version
 from .analysis.contracts import AnalysisResult, AnalyzeEffort, OfficeSuffix, ParseMode
 from .postprocess.inline_images import attach_inline_images
+from .postprocess.table_cells import attach_table_cells
 
 _SUPPORTED_ANALYZE_EFFORTS = {"flash", "medium", "high", "xhigh"}
 
@@ -107,6 +108,7 @@ def doc_analyze(
         llm_aided_config=get_config().llm_aided,
     )
     attach_inline_images(middle_json, result.inline_images)
+    attach_table_cells(middle_json, result.table_cells)
     return middle_json, model_json
 
 
@@ -159,6 +161,7 @@ async def aio_doc_analyze(
     model_json = await run_sync(_build_model_json, result, file_suffix, page_index_map, source_properties, source_file_suffix)
     middle_json = await aio_model_json_to_middle_json(model_json, llm_aided_config=get_config().llm_aided)
     attach_inline_images(middle_json, result.inline_images)
+    attach_table_cells(middle_json, result.table_cells)
     return middle_json, model_json
 
 

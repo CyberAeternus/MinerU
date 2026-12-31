@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import html
 import math
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -26,6 +27,7 @@ from docvortex.geometry import rotate_bbox as _rotate_medium_table_bbox
 from loguru import logger
 
 from ....model.ocr.image import mask_formula_regions_for_ocr_det, rgb_to_bgr
+from ....model.table.cells import collect_table_cells
 from ....types import RAW_ALGORITHM, RAW_CAPTION, RAW_FORMULA_NUMBER, RAW_PHONETIC, BBox, BlockType
 from .constants import (
     BATCH_RATIO,
@@ -1262,6 +1264,7 @@ def _collect_medium_table_tasks(
                     "page_idx": page_idx,
                     "table_block": table_entry["table_block"],
                     "table_bbox": table_bbox,
+                    "page_size": page_size,
                     "angle": angle,
                     "table_img": rotated_crop,
                     # 方向检测使用原图，处理过印色、插图或公式的表格须用实际输入重新检测。
@@ -1367,6 +1370,55 @@ def _trim_medium_table_html(html_code: Any) -> str:
     return stripped_html
 
 
+_TABLE_CELL_EQ_RE = re.compile(r"<eq>(.*?)</eq>", re.IGNORECASE | re.DOTALL)
+_TABLE_CELL_IMG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+_TABLE_CELL_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _table_cell_text(fragment: str) -> str:
+    """把结构模型生成的单元格片段转成可读纯文本，保留行内公式定界符。"""
+    if not fragment:
+        return ""
+    text = _TABLE_CELL_EQ_RE.sub(lambda match: f"${match.group(1)}$", fragment)
+    text = _TABLE_CELL_IMG_RE.sub("", text)
+    text = _TABLE_CELL_TAG_RE.sub("", text)
+    return html.unescape(text).strip()
+
+
+def _page_table_cells(cells: list[dict[str, Any]], task: dict[str, Any]) -> list[dict[str, Any]]:
+    """把裁图坐标系的单元格框还原到原页归一化坐标，输出可定位的独立单元格记录。"""
+    page_width, page_height = task["page_size"]
+    table_x0, table_y0, _table_x1, _table_y1 = task["table_bbox"]
+    crop_height, crop_width = task["table_img"].shape[:2]
+    angle = int(task["angle"]) % 360
+    inverse_angle = (360 - angle) % 360
+    records: list[dict[str, Any]] = []
+    for cell in cells:
+        x0, y0, x1, y1 = (float(value) for value in cell["bbox"])
+        if angle:
+            x0, y0, x1, y1 = _rotate_medium_table_bbox((x0, y0, x1, y1), crop_width, crop_height, inverse_angle)
+        nx0 = min(1.0, max(0.0, (table_x0 + x0) / page_width))
+        ny0 = min(1.0, max(0.0, (table_y0 + y0) / page_height))
+        nx1 = min(1.0, max(0.0, (table_x0 + x1) / page_width))
+        ny1 = min(1.0, max(0.0, (table_y0 + y1) / page_height))
+        bbox = [round(nx0, 4), round(ny0, 4), round(nx1, 4), round(ny1, 4)]
+        if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
+            continue
+        fragment = str(cell.get("html") or "")
+        records.append(
+            {
+                "row": int(cell["row"]),
+                "col": int(cell["col"]),
+                "row_span": int(cell["row_span"]),
+                "col_span": int(cell["col_span"]),
+                "bbox": bbox,
+                "text": _table_cell_text(fragment),
+                "html": fragment,
+            }
+        )
+    return records
+
+
 def _apply_medium_table_recognition(
     local_model_context: HybridLocalModelContext,
     model_list: list[list[dict[str, Any]]],
@@ -1431,18 +1483,21 @@ def _recognize_medium_tables(
 
     def render(task: dict[str, Any], prepared: PreparedTable | None = None) -> None:
         """每次只写入当前表格，补读仍由结构模型按原有顺序触发。"""
-        html_code = recognize_table(
-            local_model_context,
-            task["table_img"],
-            task["ocr_result"],
-            task["atomic_token_indices"],
-            image_boxes=task["image_boxes"],
-            prepared=prepared,
-            joint=task["page_idx"] in joint_pages,
-            **({"ocr_engine": task["ocr_engine"]} if "ocr_engine" in task else {}),
-        )
+        with collect_table_cells() as structure_cells:
+            html_code = recognize_table(
+                local_model_context,
+                task["table_img"],
+                task["ocr_result"],
+                task["atomic_token_indices"],
+                image_boxes=task["image_boxes"],
+                prepared=prepared,
+                joint=task["page_idx"] in joint_pages,
+                **({"ocr_engine": task["ocr_engine"]} if "ocr_engine" in task else {}),
+            )
         if html_code:
             task["table_block"]["content"] = _trim_medium_table_html(html_code)
+            if cells := _page_table_cells(structure_cells, task):
+                task["table_block"]["_table_cells"] = cells
 
     if not getattr(local_model_context, "enable_table_overlap", False):
         _prepare_medium_table_ocr_results(table_ocr_model, table_tasks)

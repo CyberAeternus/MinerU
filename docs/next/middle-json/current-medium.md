@@ -169,6 +169,19 @@ Markdown、HTML、DOCX 与 Structured Content renderer 按 Span discriminator �
 分派。HTML versioned wire 使用明确 DOM metadata 往返恢复类型、样式、公式和
 链接，不从渲染后的标签字符串猜测语义。
 
+## 表格单元格扩展
+
+MinerU 在表格结构模型（UNet/LynxTSR，当前为 `basic` 档）提供单元格几何时，会在文档级
+`extensions.mineru_table_cells` 追加与原表格块并存的独立单元格块，不修改 `table`/`table_body`
+及九种渲染结果。该扩展不是 DocVortex 的公开 Block 类型，读取方需自行确认键存在。
+
+每个单元格块字段：`type` 固定为 `table_cell`；`page_idx` 为该页 `PageInfo.page_idx`；
+`table_index` 为同页父 `table` 块 `index`；`row`/`col` 为渲染后 HTML 表格的零基逻辑行列；
+`row_span`/`col_span` 为合并跨度；`bbox` 为与 Middle JSON 其它块一致的 `[0, 1]` 归一化页内框
+（页面经矫正时位于矫正后坐标系，原文定位需随其他块应用 `extensions.mineru_source_transforms`）；
+`text` 为可读文本（行内公式写作 `$...$`），`html` 为对应 `<td>` 原始内容片段。
+VLM/Flash 或原生表格路径没有单元格几何时不写入该扩展，行为保持原样。
+
 ## 缓存与协议
 
 通用接口只接受当前完整文档协议。Doclib 兼容转换 3.4.5、1.0 和两种 2.0 缓存，转换成功可命中和参与压缩；未知或损坏结果仍要求重新解析。
