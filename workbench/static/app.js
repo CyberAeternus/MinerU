@@ -1220,7 +1220,7 @@ function renderLocate() {
   if (!tables.length) {
     tableBrowserHtml = '<div class="notice">本次解析结果中没有识别到表格。</div>';
   } else {
-    const tableOptions = tables.map((t) => `<option value="${t.page_idx}:${esc(String(t.table_index))}" ${`${t.page_idx}:${t.table_index}` === tkey ? 'selected' : ''}>p${t.page_idx + 1} · 表${esc(String(t.table_index))} · ${t.rows || '?'}×${t.cols || '?'}${t.has_cells ? ` · ${t.cell_ids.length} 格` : (t.format === 'plain_text' ? ' · 纯文本' : ' · 整表HTML')}</option>`).join('');
+    const tableOptions = tables.map((t) => `<option value="${t.page_idx}:${esc(String(t.table_index))}" ${`${t.page_idx}:${t.table_index}` === tkey ? 'selected' : ''}>p${t.page_idx + 1} · 表${esc(String(t.table_index))} · ${t.rows || '?'}×${t.cols || '?'}${Number(t.rotation_deg) ? ` · 旋转${Number(t.rotation_deg)}°` : ''}${t.has_cells ? ` · ${t.cell_ids.length} 格` : (t.format === 'plain_text' ? ' · 纯文本' : ' · 整表HTML')}</option>`).join('');
     let gridHtml = '';
     if (activeTable) {
       const gridCells = activeTable.has_cells ? (activeTable.cells || []) : (activeTable.html_cells || []);
@@ -1272,8 +1272,10 @@ function renderLocate() {
       : '';
     const htmlSource = activeTable && activeTable.html ? `<details class="fold" style="margin-top:6px"><summary>表格 HTML 源码（只读${activeTable.cells_source ? ' · ' + esc(activeTable.cells_source) : ''}）</summary><pre class="raw" style="max-height:28vh;white-space:pre-wrap">${esc(activeTable.html)}</pre></details>` : '';
     const htmlVl18 = activeTable && activeTable.html_vl18 ? `<details class="fold" style="margin-top:6px"><summary>1.8 原 VLM HTML 对照（html_vl18，只读）</summary><pre class="raw" style="max-height:28vh;white-space:pre-wrap">${esc(activeTable.html_vl18)}</pre></details>` : '';
+    const rotDeg = activeTable && Number(activeTable.rotation_deg) ? Number(activeTable.rotation_deg) : 0;
+    const rotChip = rotDeg ? `<span class="chip" title="表格单元格检测前方向分类 + 逆旋转映射回原页坐标">旋转矫正 ${rotDeg}°${activeTable.rotation_source ? '（' + esc(activeTable.rotation_source) + '）' : ''}</span>` : '';
     tableBrowserHtml = `
-      <div class="tb-toolbar"><select data-change="table-panel" style="max-width:100%">${tableOptions}</select>${tsvBtn}</div>
+      <div class="tb-toolbar"><select data-change="table-panel" style="max-width:100%">${tableOptions}</select>${rotChip}${tsvBtn}</div>
       ${gridHtml}${note}${htmlSource}${htmlVl18}`;
   }
 

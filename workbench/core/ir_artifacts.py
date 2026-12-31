@@ -664,6 +664,8 @@ def cells_payload_from_ir(ir: dict[str, Any]) -> dict[str, Any]:
                 # 扩展字段（如 PaddleOCR-VL 新适配器）：保留透传，不参与校验但读取不丢失
                 "html_vl18": table.get("html_vl18") if isinstance(table.get("html_vl18"), str) else None,
                 "cells_source": table.get("cells_source") if isinstance(table.get("cells_source"), str) else None,
+                "rotation_deg": table.get("rotation_deg") if isinstance(table.get("rotation_deg"), (int, float)) and not isinstance(table.get("rotation_deg"), bool) else None,
+                "rotation_source": table.get("rotation_source") if isinstance(table.get("rotation_source"), str) else None,
             }
         )
 

@@ -27,7 +27,7 @@ from workbench.core import ocr_ir
 from workbench.core import pages as pages_mod
 from workbench.core import review as review_mod
 from workbench.core import rules as rules_mod
-from workbench.core.ocr_ir import OCR_IR_SCHEMA, validate_ir
+from workbench.core.ocr_ir import OCR_IR_SCHEMA, ir_stats, validate_ir
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "paddleocr_vl_fixture"
@@ -1111,3 +1111,137 @@ def test_cross_backend_rotated_page_uses_source_bbox_coordinates() -> None:
     # 旋转页表格配对按 source_bbox 命中（布局 bbox 的 IoU 为 0）
     from workbench.core.util import bbox_iou
     assert bbox_iou(p_table["bbox"], r_table["bbox"]) == 0.0
+
+
+def test_real_paddle_cells_rot_samples_validate_and_convert() -> None:
+    """旋转矫正新样例：rotation_deg/rotation_source 扩展字段保留；p2 4×9 方向正确；waybill 除 rotation 外与旧 cells 一致。"""
+    if not REAL_SAMPLE_ROOT.is_dir():
+        pytest.skip("未找到真实 PaddleOCR IR 样例目录")
+    inv_dir = REAL_SAMPLE_ROOT / "invoice1_cells_rot"
+    wb_dir = REAL_SAMPLE_ROOT / "waybill1_cells_rot"
+    if not (inv_dir / "ocr_ir.json").is_file() or not (wb_dir / "ocr_ir.json").is_file():
+        pytest.skip("未找到 *_cells_rot 真实样例")
+    inv, errs = ocr_ir.load_ir_file(inv_dir / "ocr_ir.json")
+    assert inv is not None and errs == []
+    assert ir_stats(inv) == {"pages": 3, "blocks": 48, "tables": 2, "table_cells": 53, "blocks_by_type": {"header": 2, "text": 38, "table": 2, "page_number": 2, "doc_title": 2, "seal": 2}}
+    assert all(len(b["polygon"]) == 4 for b in inv["blocks"])
+    t0, t2 = inv["tables"]
+    assert t0["id"] == "p0-t0" and (t0["n_row"], t0["n_col"]) == (6, 7)
+    assert t0["rotation_deg"] == 0.0 and t0.get("rotation_source") is None
+    assert t2["id"] == "p2-t0" and (t2["n_row"], t2["n_col"]) == (4, 9)
+    assert t2["rotation_deg"] == 270.0 and t2["rotation_source"] == "orientation_classifier"
+    assert t2.get("html_vl18") and t2.get("cells_source") == "table_recognition_v2"
+    p2_cells = [c for c in inv["table_cells"] if c["table_id"] == "p2-t0"]
+    assert len(p2_cells) == 36
+    assert sum(1 for c in p2_cells if (c.get("text") or "").strip()) == 20
+    assert max(c["row"] + c.get("row_span", 1) for c in p2_cells) == 4
+    assert max(c["col"] + c.get("col_span", 1) for c in p2_cells) == 9
+    assert any("发票号" == (c.get("text") or "").strip() for c in p2_cells)
+    assert all(len(c["polygon"]) == 4 for c in p2_cells)
+    payload = ir_artifacts.cells_payload_from_ir(inv)
+    vt2 = next(t for t in payload["tables"] if t["page_idx"] == 2)
+    assert (vt2["rows"], vt2["cols"], len(vt2["cells"])) == (4, 9, 36)
+    assert vt2["rotation_deg"] == 270.0 and vt2["rotation_source"] == "orientation_classifier"
+    assert sum(1 for c in vt2["cells"] if c["text"].strip()) == 20
+    # p2 单元格 bbox 已映射回原页坐标（与 MinerU 参考表 [0.315,0.118,0.446,0.919] 同区域）
+    xs = [v for c in vt2["cells"] for v in (c["bbox"][0], c["bbox"][2])]
+    ys = [v for c in vt2["cells"] for v in (c["bbox"][1], c["bbox"][3])]
+    assert 0.30 <= min(xs) and max(xs) <= 0.46 and 0.11 <= min(ys) and max(ys) <= 0.93
+
+    # waybill1_cells_rot：与旧 waybill1_cells 的 tables/cells 除 rotation 字段外完全相等
+    wb, werrs = ocr_ir.load_ir_file(wb_dir / "ocr_ir.json")
+    assert wb is not None and werrs == []
+    old_wb, _ = ocr_ir.load_ir_file(REAL_SAMPLE_ROOT / "waybill1_cells" / "ocr_ir.json")
+    assert old_wb is not None
+    assert wb["table_cells"] == old_wb["table_cells"]
+    assert len(wb["tables"]) == len(old_wb["tables"]) == 2
+    for t_new, t_old in zip(wb["tables"], old_wb["tables"]):
+        assert t_new.get("rotation_deg") == 0.0 and t_new.get("rotation_source") is None
+        diff = {k for k in set(t_new) | set(t_old) if t_new.get(k) != t_old.get(k)}
+        assert diff <= {"rotation_deg", "rotation_source"}, diff
+    payload_wb = ir_artifacts.cells_payload_from_ir(wb)
+    big = next(t for t in payload_wb["tables"] if t["table_index"] == 1)
+    assert (big["rows"], big["cols"], len(big["cells"])) == (36, 19, 97)
+
+
+def test_real_paddle_cells_rot_import_and_p2_grid_review_cell_and_block(tmp_path: Path) -> None:
+    """导入 rotation 样例；p2 旋转表 4×9 与 MinerU 参考同网格逐格对比（source_bbox 对齐，非全冲突）。"""
+    from fastapi.testclient import TestClient
+
+    from workbench.server import create_app
+
+    inv_dir = REAL_SAMPLE_ROOT / "invoice1_cells_rot"
+    wb_dir = REAL_SAMPLE_ROOT / "waybill1_cells_rot"
+    if not (inv_dir / "ocr_ir.json").is_file() or not (wb_dir / "ocr_ir.json").is_file():
+        pytest.skip("未找到 *_cells_rot 真实样例")
+    data_dir = tmp_path / "data"
+    app = create_app(data_dir=data_dir, repo_root=ROOT)
+    client = TestClient(app)
+    resp = client.post("/api/import-ir", json={"path": str(inv_dir)})
+    assert resp.status_code == 200, resp.text
+    tid = resp.json()["id"]
+    cells = client.get(f"/api/tasks/{tid}/cells").json()
+    assert cells["cell_bbox"] is True and cells["stats"]["cell_count"] == 53
+    vt2 = next(t for t in cells["tables"] if t["page_idx"] == 2)
+    assert (vt2["rows"], vt2["cols"], len(vt2["cells"])) == (4, 9, 36)
+    assert vt2["rotation_deg"] == 270.0 and vt2["rotation_source"] == "orientation_classifier"
+    assert vt2["html_vl18"] and vt2["cells_source"] == "table_recognition_v2"
+    assert sum(1 for c in vt2["cells"] if c["text"].strip()) == 20
+    assert all(len(c["polygon"]) == 4 for c in vt2["cells"])
+    assert client.get(f"/api/tasks/{tid}/overlay/2.png?mode=all&save=1").status_code == 200
+    # waybill rot 导入（36×19 仍正常）
+    resp2 = client.post("/api/import-ir", json={"path": str(wb_dir)})
+    assert resp2.status_code == 200, resp2.text
+    tid2 = resp2.json()["id"]
+    cells2 = client.get(f"/api/tasks/{tid2}/cells").json()
+    big = next(t for t in cells2["tables"] if t["table_index"] == 1)
+    assert (big["rows"], big["cols"], len(big["cells"])) == (36, 19, 97)
+    assert cells2["stats"]["cell_count"] == 98
+
+    # 跨后端 p2 旋转表逐格对比：主任务为 Paddle（原页坐标 polygon/bbox），参考模拟 MinerU（layout bbox 在旋转坐标系 + source_bbox 投影回原页）
+    ir, _ = ocr_ir.load_ir_file(inv_dir / "ocr_ir.json")
+    payload = ir_artifacts.cells_payload_from_ir(ir)
+    p2_table = next(t for t in payload["tables"] if t["page_idx"] == 2)
+    p2_cells = p2_table["cells"]
+    ref_cells = []
+    for c in p2_cells:
+        b = c["bbox"]
+        bbox_rot = [round(b[1], 6), round(b[0], 6), round(b[3], 6), round(b[2], 6)]  # 故意用旋转坐标系布局框
+        ref_cells.append({
+            "id": f"p2-t4-r{c['row']}c{c['col']}", "page_idx": 2, "table_index": 4, "row": c["row"], "col": c["col"],
+            "row_span": c["row_span"], "col_span": c["col_span"], "bbox": bbox_rot, "source_bbox": b, "text": c["text"], "html": c["html"],
+        })
+    ref_table = {
+        "page_idx": 2, "table_index": 4, "bbox": [0.081, 0.315, 0.882, 0.446], "source_bbox": p2_table["bbox"],
+        "html": p2_table["html"], "format": "html", "rows": 4, "cols": 9,
+        "cells": ref_cells, "html_cells": [], "html_rows": 4, "html_cols": 9, "has_cells": True,
+        "cell_ids": [c["id"] for c in ref_cells], "source": "middle_json",
+    }
+    primary = corpus_mod.Corpus(
+        task_id="paddle", tier="v1.8", parse_mode="ocr", file_suffix="pdf",
+        cells_payload={"cells": p2_cells, "tables": [p2_table], "source": "ocr_ir", "stats": {}},
+        middle_json=None, markdown="", blocks_payload={"blocks": []},
+        backend="paddleocr_vl", capabilities=ir_artifacts.ocr_ir.normalize_capabilities(ir["capabilities"]),
+    )
+    ref = corpus_mod.Corpus(
+        task_id="mineru", tier="standard", parse_mode="ocr", file_suffix="pdf",
+        cells_payload={"cells": ref_cells, "tables": [ref_table], "source": "middle_json", "stats": {}},
+        middle_json=None, markdown="", blocks_payload={"blocks": []}, backend="mineru",
+    )
+    thresholds = rules_mod.load_rules_config()["thresholds"]
+    diff = review_mod.compare_corpora(primary, ref, thresholds)
+    assert diff["compare_level"] == "cell_and_block"
+    assert diff["summary"]["tables_paired"] == 1 and diff["summary"]["grids_aligned"] == 1 and diff["summary"]["grids_mismatched"] == 0
+    t_report = diff["pages"][0]["tables"][0]
+    assert t_report["alignment"] == "grid_aligned"
+    assert t_report["stats"]["agree"] == 20 and t_report["stats"]["conflict"] == 0 and t_report["stats"]["ref_cells_empty"] == 16
+    # 单元格评估：非空格独立印证判绿并保留 polygon；空占位格 neutral
+    assessed = review_mod.assess_cells(owner=primary, other=ref, role="primary", human_cells={}, thresholds=thresholds)
+    assert len(assessed) == 36 and all(len(c["polygon"]) == 4 for c in assessed)
+    non_empty = [c for c in assessed if not c["empty"]]
+    empty = [c for c in assessed if c["empty"]]
+    assert len(non_empty) == 20 and {c["status"] for c in non_empty} == {"green"}
+    assert all(c["basis"] == "corroborated" for c in non_empty)
+    assert len(empty) == 16 and {c["status"] for c in empty} == {"neutral"}
+    matched = review_mod.match_cell_to_other(non_empty[0], primary, ref, thresholds)
+    assert matched["match_type"] == "cell" and matched["verdict"] == "agree" and matched["independent"] is True
