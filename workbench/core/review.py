@@ -225,6 +225,7 @@ def _loc_from_match(match: dict[str, Any]) -> dict[str, Any]:
         "bbox": match.get("bbox"),
         "source_bbox": match.get("source_bbox", match.get("bbox")),
         "layout_bbox": match.get("layout_bbox"),
+        "polygon": match.get("polygon"),
         "quote": match.get("quote", ""),
         "match": match.get("match"),
     }
@@ -494,6 +495,7 @@ def _cell_brief(cell: dict[str, Any]) -> dict[str, Any]:
         "col_span": cell.get("col_span", 1),
         "text": _short(cell.get("text", ""), 160),
         "bbox": cell.get("source_bbox") or cell.get("bbox"),
+        "polygon": cell.get("polygon"),
         "page_idx": cell.get("page_idx"),
     }
 
@@ -880,6 +882,7 @@ def assess_cells(
                 "col_span": cell.get("col_span", 1),
                 "bbox": cell.get("bbox"),
                 "source_bbox": cell.get("source_bbox") or cell.get("bbox"),
+                "polygon": cell.get("polygon"),
                 "text": text,
                 "html": cell.get("html", ""),
                 "display_text": display_text,
@@ -1660,6 +1663,7 @@ def _block_brief(block: dict[str, Any]) -> dict[str, Any]:
         "bbox": block.get("source_bbox") or block.get("bbox"),
         "source_bbox": block.get("source_bbox") or block.get("bbox"),
         "layout_bbox": block.get("bbox"),
+        "polygon": block.get("polygon"),
         "has_bbox": bool(block.get("bbox")),
     }
 
@@ -1896,6 +1900,7 @@ def assess_blocks(
                 "parent_table_index": block.get("parent_table_index"),
                 "bbox": block.get("bbox"),
                 "source_bbox": block.get("source_bbox") or block.get("bbox"),
+                "polygon": block.get("polygon"),
                 "text": text,
                 "display_text": display_text,
                 "empty": is_empty,

@@ -98,6 +98,58 @@ def check_bbox(value: Any, *, path: str) -> list[str]:
     return []
 
 
+def _extract_polygon(raw: Any) -> tuple[list[list[float]] | None, str | None]:
+    """解析归一化 polygon（[[x,y],...] / [{x,y},...] / 平铺偶数数组）并校验。返回 (点列表, 错误)。"""
+    if raw is None:
+        return None, None
+    if not isinstance(raw, (list, tuple)):
+        return None, "必须是 ≥3 个归一化 [x,y] 点组成的数组"
+    points: list[list[float]] = []
+    if len(raw) >= 3 and all(isinstance(p, (list, tuple)) and len(p) == 2 for p in raw):
+        for p in raw:
+            if not (_is_number(p[0]) and _is_number(p[1])):
+                return None, "含非数值坐标"
+            points.append([float(p[0]), float(p[1])])
+    elif len(raw) >= 3 and all(isinstance(p, dict) and "x" in p and "y" in p for p in raw):
+        for p in raw:
+            if not (_is_number(p["x"]) and _is_number(p["y"])):
+                return None, "含非数值坐标"
+            points.append([float(p["x"]), float(p["y"])])
+    elif len(raw) >= 6 and len(raw) % 2 == 0 and all(_is_number(v) for v in raw):
+        for i in range(0, len(raw), 2):
+            points.append([float(raw[i]), float(raw[i + 1])])
+    else:
+        return None, "必须是 ≥3 个归一化 [x,y] 点组成的数组（支持 [[x,y],...] / [{x,y},...] / 平铺偶数数组）"
+    if len(points) < 3:
+        return None, "至少需要 3 个点"
+    if any(min(x, y) < 0.0 or max(x, y) > 1.0 for x, y in points):
+        return None, "有点超出归一化范围 [0,1]"
+    area2 = 0.0
+    for i in range(len(points)):
+        x1, y1 = points[i]
+        x2, y2 = points[(i + 1) % len(points)]
+        area2 += x1 * y2 - x2 * y1
+    if abs(area2) / 2.0 <= 1e-12:
+        return None, "面积退化（所有点共线或重合）"
+    return points, None
+
+
+def normalize_polygon(value: Any) -> list[list[float]] | None:
+    """把 IR polygon 规范化为 [[x,y], ...]（归一化 [0,1]）；非法返回 None（不伪造、不裁剪）。"""
+    points, error = _extract_polygon(value)
+    return points if error is None else None
+
+
+def check_polygon(value: Any, *, path: str) -> list[str]:
+    """校验可选 polygon 字段：≥3 点、归一化 [0,1]、非退化。"""
+    if value is None:
+        return []
+    _points, error = _extract_polygon(value)
+    if error:
+        return [f"{path} {error}"]
+    return []
+
+
 def check_bbox_px(value: Any, *, path: str) -> list[str]:
     """校验像素 bbox（可选字段）：4 个非负数值。"""
     if value is None:
@@ -240,6 +292,7 @@ def validate_ir(data: Any) -> list[str]:
                 errors.append(f"{prefix}.confidence 必须是 [0,1] 数值或 null")
         if block.get("polygon") is not None and not norm_caps.get("polygon"):
             errors.append(f"{prefix}.polygon 非空但 capabilities.polygon=false（不支持的能力不得伪造）")
+        errors.extend(check_polygon(block.get("polygon"), path=f"{prefix}.polygon"))
         if page_indices and isinstance(block.get("page"), int) and block["page"] not in page_indices:
             errors.append(f"{prefix}.page={block['page']} 不在 pages 索引中")
         if isinstance(block.get("page"), int) and isinstance(block.get("order"), int):
@@ -320,6 +373,7 @@ def validate_ir(data: Any) -> list[str]:
         errors.extend(_check_str(cell.get("html"), path=f"{prefix}.html", allow_none=True))
         if cell.get("polygon") is not None and not norm_caps.get("polygon"):
             errors.append(f"{prefix}.polygon 非空但 capabilities.polygon=false（不支持的能力不得伪造）")
+        errors.extend(check_polygon(cell.get("polygon"), path=f"{prefix}.polygon"))
     return errors
 
 

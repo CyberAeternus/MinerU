@@ -17,6 +17,7 @@ from typing import Any
 from . import cells as cells_mod
 from . import ocr_ir
 from . import pages as pages_mod
+from .ocr_ir import normalize_polygon
 from .blocks import (
     IMAGE_LIKE_TYPES,
     block_content_text,
@@ -605,6 +606,7 @@ def cells_payload_from_ir(ir: dict[str, Any]) -> dict[str, Any]:
             "text": normalize_exact(raw.get("text") or ""),
             "html": str(raw.get("html") or ""),
             "confidence": raw.get("confidence") if isinstance(raw.get("confidence"), (int, float)) else None,
+            "polygon": normalize_polygon(raw.get("polygon")),
             "origin": "ocr_ir",
         }
         cells.append(record)
@@ -718,6 +720,7 @@ def blocks_payload_from_ir(ir: dict[str, Any], task_id: str = "") -> dict[str, A
                 "chars": len(text),
                 "continues_prev": False,
                 "confidence": raw.get("confidence") if isinstance(raw.get("confidence"), (int, float)) else None,
+                "polygon": normalize_polygon(raw.get("polygon")),
                 "source_label": raw.get("source_label"),
             }
         )

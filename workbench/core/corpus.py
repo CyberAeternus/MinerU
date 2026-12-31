@@ -136,7 +136,7 @@ class Corpus:
                     col=cell.get("col"),
                     cell_id=cell.get("id"),
                     bbox=cell.get("source_bbox") or cell.get("bbox"),
-                    meta={"table_cell": True, "layout_bbox": cell.get("bbox")},
+                    meta={"table_cell": True, "layout_bbox": cell.get("bbox"), "polygon": cell.get("polygon")},
                 )
             )
         for table in self.cells_payload.get("tables") or []:
@@ -206,6 +206,7 @@ class Corpus:
                         "index": blk.get("index"),
                         "parent_table_index": blk.get("parent_table_index"),
                         "layout_bbox": blk.get("bbox"),
+                        "polygon": blk.get("polygon"),
                     },
                 )
             )
@@ -330,6 +331,7 @@ class Corpus:
             "bbox": unit.bbox,
             "source_bbox": unit.bbox,
             "layout_bbox": unit.meta.get("layout_bbox") or unit.bbox,
+            "polygon": unit.meta.get("polygon"),
             "quote": (quote or "").strip()[:200],
             "match": kind,
             "independent": bool(unit.meta.get("independent")),

@@ -504,3 +504,21 @@ pre.raw { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px
 .backend-caps .cap-head { font-size: 13px; margin-bottom: 4px; }
 .cap-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .ir-import { margin-top: 10px; }
+
+/* IR 多边形叠加层（与 bbox 叠加同一坐标系：viewBox 0 0 1 1） */
+.poly-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.poly-shape { pointer-events: auto; cursor: pointer; vector-effect: non-scaling-stroke; stroke-width: 2px; transition: stroke-width .1s ease; }
+.poly-shape.poly-cell { stroke: #2563eb; fill: rgba(37, 99, 235, .06); }
+.poly-shape.poly-block { stroke: #7c3aed; fill: rgba(124, 58, 237, .05); }
+.poly-shape:hover { stroke-width: 3px; }
+.poly-shape.poly-cell:hover { fill: rgba(37, 99, 235, .16); }
+.poly-shape.poly-block:hover { fill: rgba(124, 58, 237, .14); }
+.poly-shape.s-green { stroke: var(--green-line); fill: rgba(22, 163, 74, .10); }
+.poly-shape.s-yellow { stroke: var(--amber-line); fill: rgba(217, 119, 6, .10); stroke-dasharray: 6 4; }
+.poly-shape.s-red { stroke: var(--red-line); stroke-width: 3px; fill: rgba(220, 38, 38, .12); }
+.poly-shape.s-neutral { stroke: var(--slate-400); fill: rgba(100, 116, 139, .05); }
+.poly-shape.selected { stroke: #111827; stroke-width: 4px; stroke-dasharray: none; fill: rgba(250, 204, 21, .25); }
+.poly-bbox-rect { fill: none; stroke: #94a3b8; stroke-width: 1px; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.poly-tag { font-family: var(--mono); font-size: 0.012px; fill: #0f172a; paint-order: stroke; stroke: #ffffff; stroke-width: 0.002px; opacity: 0; pointer-events: none; }
+.poly-shape:hover + .poly-tag, .poly-shape.selected + .poly-tag { opacity: 1; }
+.box.poly-legend { border: 2px solid #2563eb; background: rgba(37, 99, 235, .08); transform: skewX(-12deg); }

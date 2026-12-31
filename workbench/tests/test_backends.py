@@ -248,14 +248,22 @@ def test_backend_registry_matrix_and_paddle_unavailable(monkeypatch: pytest.Monk
     assert "WORKBENCH_PADDLE_ADAPTER_CMD" in paddle["unavailable_reason"]
     assert paddle["profiles"][0]["id"] == "v1.8"
     caps = paddle["profiles"][0]["capabilities"]
-    assert caps["cell_bbox"] is False and caps["block_bbox"] is True and caps["html_tables"] is True
-    assert caps["confidence"] == "layout_only" and caps["polygon"] is False
+    assert caps["cell_bbox"] is True and caps["block_bbox"] is True and caps["html_tables"] is True
+    assert caps["confidence"] == "layout_only" and caps["polygon"] is True
     assert caps["chart_seal_default_image"] is True
     assert caps["multi_page_postprocess"] == ["merge_tables", "relevel_titles"]
-    # 能力降级说明
+    badges = {b["key"]: b for b in paddle["profiles"][0]["capability_badges"]}
+    assert badges["cell_bbox"]["enabled"] is True and badges["polygon"]["enabled"] is True
+    assert "多边形" in badges["polygon"]["text"]
+    # 新能力不再触发单元格/多边形降级；仍保留布局级弱置信度说明
     deg = degradations_for(caps)
-    assert any("不提供单元格级坐标" in d for d in deg)
+    assert not any("不提供单元格级坐标" in d for d in deg)
+    assert not any("多边形坐标不支持" in d for d in deg)
     assert any("布局级弱置信度" in d for d in deg)
+    # 旧 IR/旧能力（cell_bbox=false, polygon=false）仍按降级文案
+    old_caps = {**caps, "cell_bbox": False, "polygon": False}
+    assert any("不提供单元格级坐标" in d for d in degradations_for(old_caps))
+    assert any("多边形坐标不支持" in d for d in degradations_for(old_caps))
     assert any("不提供单元格级坐标" in d for d in degradations_for(profile_capabilities("mineru", "flash")))
     assert backend_label("paddleocr_vl") == "PaddleOCR-VL"
 
@@ -341,8 +349,10 @@ def test_paddle_backend_subprocess_runs_adapter_and_degrades_cells(tmp_path: Pat
         assert summary["backend"] == "paddleocr_vl" and summary["backend_label"] == "PaddleOCR-VL"
         assert summary["tier"] == "v1.8"
         plan = summary["plan"]
-        assert plan["backend"] == "paddleocr_vl" and plan["capabilities"]["cell_bbox"] is False
-        assert plan["degradations"] and any("单元格级" in d for d in plan["degradations"])
+        # 注册表静态能力已更新（cell_bbox/polygon=true）；实际行为以适配器写出的 IR capabilities 为准（本测试 fixture 是旧 IR）
+        assert plan["backend"] == "paddleocr_vl" and plan["capabilities"]["cell_bbox"] is True
+        assert plan["capabilities"]["polygon"] is True
+        assert plan["degradations"] and any("布局级弱置信度" in d for d in plan["degradations"])
         manager.start_task(task_id)
         task = _wait_done(manager, task_id)
         assert task["status"] == "succeeded", task.get("error")
@@ -738,3 +748,177 @@ def test_real_paddle_ir_samples_if_present() -> None:
         assert ir_artifacts.markdown_from_ir(ir).strip()
     if not found:
         pytest.skip("真实样例目录为空")
+
+
+# ---------------------------------------------------------------------------
+# PaddleOCR-VL 单元格级 + 多边形（fixture）
+# ---------------------------------------------------------------------------
+
+CELLS_POLY_FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "paddleocr_vl_cells_polygon_fixture"
+
+
+def _cells_poly_fixture() -> dict[str, Any]:
+    data = json.loads((CELLS_POLY_FIXTURE_DIR / "ocr_ir.json").read_text(encoding="utf-8"))
+    assert data["fixture"]["synthetic"] is True
+    return data
+
+
+def test_ir_polygon_validation_rules() -> None:
+    ir = _cells_poly_fixture()
+    assert validate_ir(ir) == []
+    assert ir["capabilities"]["polygon"] is True
+    assert len(ir["table_cells"]) == 4 and all(len(c["polygon"]) == 4 for c in ir["table_cells"])
+    assert sum(1 for b in ir["blocks"] if b.get("polygon")) == 3
+    assert sum(1 for b in ir["blocks"] if not b.get("polygon")) == 3
+    # capabilities.polygon=false 时 blocks/table_cells 的非空 polygon 均被拒
+    off = json.loads(json.dumps(ir))
+    off["capabilities"]["polygon"] = False
+    errs = validate_ir(off)
+    assert any("blocks[0].polygon" in e and "polygon=false" in e for e in errs)
+    assert any("table_cells[0].polygon" in e and "polygon=false" in e for e in errs)
+    # 非法多边形：少于 3 点、越界、退化（共线）、类型错误
+    for bad_poly in (
+        [[0.1, 0.1], [0.2, 0.2]],
+        [[0.1, 0.1], [0.2, 0.2], [1.2, 0.3]],
+        [[0.1, 0.1], [0.3, 0.3], [0.5, 0.5]],
+        "not-a-polygon",
+        [[0.1, 0.1], [0.2, "x"], [0.3, 0.4]],
+    ):
+        bad = json.loads(json.dumps(ir))
+        bad["blocks"][0]["polygon"] = bad_poly
+        assert any("blocks[0].polygon" in e for e in validate_ir(bad)), bad_poly
+    # 支持平铺偶数数组与 {x,y} 点对象，规范化后均为 [[x,y],...]
+    flat = json.loads(json.dumps(ir))
+    flat["blocks"][1]["polygon"] = [0.1, 0.15, 0.45, 0.15, 0.45, 0.17, 0.1, 0.17]
+    assert validate_ir(flat) == []
+    assert ocr_ir.normalize_polygon(flat["blocks"][1]["polygon"])[0] == [0.1, 0.15]
+    pts_obj = json.loads(json.dumps(ir))
+    pts_obj["table_cells"][0]["polygon"] = [{"x": 0.13, "y": 0.52}, {"x": 0.53, "y": 0.52}, {"x": 0.53, "y": 0.65}, {"x": 0.13, "y": 0.65}]
+    assert validate_ir(pts_obj) == []
+    assert len(ocr_ir.normalize_polygon(pts_obj["table_cells"][0]["polygon"])) == 4
+    assert ocr_ir.normalize_polygon([[0.1, 0.1], [0.2, 0.2]]) is None
+
+
+def test_paddle_cells_polygon_ir_to_views_and_review_cell_and_block(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from workbench.server import create_app
+
+    fixture = _cells_poly_fixture()
+    sha = fixture["source"]["sha256"]
+    # 视图层：IR → cells/blocks 保留 polygon
+    cells_payload = ir_artifacts.cells_payload_from_ir(fixture)
+    assert cells_payload["source"] == "ocr_ir" and cells_payload["stats"]["cell_count"] == 4
+    assert all(len(c["polygon"]) == 4 for c in cells_payload["cells"])
+    assert cells_payload["tables"][0]["has_cells"] is True and cells_payload["tables"][0]["rows"] == 2 and cells_payload["tables"][0]["cols"] == 2
+    blocks_payload = ir_artifacts.blocks_payload_from_ir(fixture, "t")
+    by_id = {b["block_id"]: b for b in blocks_payload["blocks"]}
+    assert len(by_id["p0-b0"]["polygon"]) == 4 and by_id["p0-b1"]["polygon"] is None
+    assert len(by_id["p0-b5"]["polygon"]) == 4 and by_id["p0-b4"]["polygon"] is None
+
+    # 同源 MinerU 参考任务（2×2 单元格，与 fixture 同一表格 bbox/文本）
+    data_dir = tmp_path / "data"
+    ref_id = "20261231-000006-abcdef"
+    ref_dir = data_dir / ref_id
+    table = fixture["tables"][0]
+    cells_ext = []
+    for c in fixture["table_cells"]:
+        cells_ext.append({
+            "page_idx": 0, "table_index": 0, "row": c["row"], "col": c["col"],
+            "row_span": c["row_span"], "col_span": c["col_span"], "bbox": c["bbox"], "text": c["text"], "html": c["html"],
+        })
+    mj_blocks = [
+        {"type": "text", "index": 0, "bbox": [0.137, 0.158, 0.466, 0.17], "content": [{"type": "text", "content": "ARLANXEO Emulsion Rubber France S.A.S / 67610 La Wantzenau France"}]},
+        {"type": "table", "index": 99, "bbox": table["bbox"], "content": [{"type": "table_body", "index": 99, "bbox": table["bbox"], "content": table["html"]}]},
+    ]
+    middle = {
+        "schema": "docvortex.middle", "schema_version": "2.1",
+        "metadata": {"producer": {"name": "mineru", "version": "test"}},
+        "extensions": {"mineru": {"tier": "standard", "parse_mode": "ocr"}, "mineru_table_cells": cells_ext},
+        "pages": [{"page_idx": 0, "blocks": mj_blocks}],
+    }
+    _write_task_shell(ref_dir, task_id=ref_id, middle=middle, sha=sha, backend="mineru")
+    ref_task = json.loads((ref_dir / "task.json").read_text(encoding="utf-8"))
+    ref_task.update({"tier": "standard", "tier_actual": "standard", "filename": "fixture_paddle_cells_polygon.pdf"})
+    (ref_dir / "task.json").write_text(json.dumps(ref_task, ensure_ascii=False), encoding="utf-8")
+
+    app = create_app(data_dir=data_dir, repo_root=ROOT)
+    client = TestClient(app)
+    resp = client.post("/api/import-ir", json={"path": str(CELLS_POLY_FIXTURE_DIR)})
+    assert resp.status_code == 200, resp.text
+    imported = resp.json()
+    tid = imported["id"]
+    assert imported["backend"] == "paddleocr_vl" and imported["capabilities"]["cell_bbox"] is True
+    assert imported["capabilities"]["polygon"] is True and imported["capabilities"]["confidence"] == "layout_only"
+    # 单元格视图：cells 带 polygon，表格 2×2 含单元格
+    cells = client.get(f"/api/tasks/{tid}/cells").json()
+    assert cells["cell_bbox"] is True and cells["source"] == "ocr_ir"
+    assert cells["stats"]["cell_count"] == 4 and cells["stats"]["tables_with_cells"] == 1
+    assert all(len(c["polygon"]) == 4 for c in cells["cells"])
+    assert cells["tables"][0]["has_cells"] is True and cells["tables"][0]["rows"] == 2 and cells["tables"][0]["cols"] == 2
+    assert len(cells["tables"][0]["cell_ids"]) == 4 and len(cells["tables"][0]["html_cells"]) == 4
+    assert cells["backend_info"]["engine"] == "native"
+    blocks = client.get(f"/api/tasks/{tid}/blocks").json()
+    bmap = {b["block_id"]: b for b in blocks["blocks"]}
+    assert len(bmap["p0-b0"]["polygon"]) == 4 and bmap["p0-b1"]["polygon"] is None
+    # 页图 / 叠加图（含多边形渲染）200 PNG
+    assert client.get(f"/api/tasks/{tid}/pages/0/image").status_code == 200
+    ov = client.get(f"/api/tasks/{tid}/overlay/0.png?mode=all&save=1")
+    assert ov.status_code == 200 and ov.content.startswith(b"\x89PNG")
+    # 提示词（单元格接地）
+    pr = client.post(f"/api/tasks/{tid}/prompt", json={
+        "mode": "offline", "prompt": "提取 PO 号",
+        "example": {"po": "PO"},
+        "template": {"po": r"{{regex:Your PO (\d+)|group:1}}"},
+    })
+    assert pr.status_code == 200, pr.text
+    rec = pr.json()
+    assert rec["ok"] is True and rec["data"]["po"] == "1503025"
+    assert any(e.get("cell_id") == "p0-t0-r1c1" for e in rec.get("evidence") or [])
+    # 跨后端复核：两侧都有单元格 → cell_and_block；单元格评估保留 polygon
+    rv = client.post(f"/api/tasks/{tid}/review", json={"reference_task_id": ref_id, "profile": "auto"}).json()
+    assert rv["compare_level"] == "cell_and_block"
+    assert rv["diff"]["compare_level"] == "cell_and_block"
+    assert rv["plan"]["primary"]["backend"] == "paddleocr_vl" and rv["plan"]["reference"]["backend"] == "mineru"
+    assert rv["plan"]["reference"]["independent"] is True
+    assert len(rv["cells"]) == 4 and len(rv["reference_cells"]) == 4
+    assert all(len(c["polygon"]) == 4 for c in rv["cells"])
+    assert {c["status"] for c in rv["cells"]} == {"green"}
+    assert all(c["basis"] == "corroborated" for c in rv["cells"])
+    assert any("逐格" in n or "cell" in n for n in rv["diff"]["notes"])
+    # 带状态着色的多边形叠加图
+    ov2 = client.get(f"/api/tasks/{tid}/overlay/0.png?mode=all&statuses=1&save=1")
+    assert ov2.status_code == 200 and ov2.content.startswith(b"\x89PNG")
+    # 旧 IR 兼容：无 cells/polygon 的旧 fixture 仍按旧能力降级
+    old = client.post("/api/import-ir", json={"path": str(FIXTURE_DIR)}).json()
+    old_cells = client.get(f"/api/tasks/{old['id']}/cells").json()
+    assert old_cells["cell_bbox"] is False and old_cells["cells"] == []
+    assert "不提供单元格级坐标" in (old_cells["reason"] or "")
+
+
+def test_polygon_frontend_wiring() -> None:
+    import shutil
+    import subprocess
+
+    static_dir = Path(__file__).resolve().parents[1] / "static"
+    js = (static_dir / "app.js").read_text(encoding="utf-8")
+    css = (static_dir / "styles.css").read_text(encoding="utf-8")
+    for token in (
+        "function normalizePolygon(",
+        "function polygonDetailHtml(",
+        "addPolygonShape",
+        "poly-layer",
+        "poly-shape",
+        "poly-bbox-rect",
+        "poly-block",
+        "poly-cell",
+        "多边形（polygon）",
+        "多边形（IR polygon 实线为主",
+    ):
+        assert token in js, token
+    for token in (".poly-layer", ".poly-shape", ".poly-bbox-rect", ".poly-tag", ".poly-shape.selected"):
+        assert token in css, token
+    node = shutil.which("node")
+    if node:
+        res = subprocess.run([node, "--check", str(static_dir / "app.js")], capture_output=True, text=True, timeout=60, check=False)
+        assert res.returncode == 0, res.stderr

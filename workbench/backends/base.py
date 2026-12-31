@@ -76,7 +76,7 @@ def describe_capabilities(raw: Any) -> list[dict[str, Any]]:
         else:
             enabled = bool(caps.get(key))
             if key == "polygon":
-                text = "支持（当前两后端均为矩形 bbox）" if enabled else "不支持（统一矩形 bbox）"
+                text = "支持（多边形 polygon，缺省回退矩形 bbox）" if enabled else "不支持（统一矩形 bbox）"
             elif key == "chart_seal_default_image":
                 text = "图表/印章按图像输出" if enabled else "不适用"
             else:

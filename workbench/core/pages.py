@@ -355,24 +355,63 @@ def _page_order(task_meta: dict[str, Any], page_idx: int) -> int | None:
 # ---------------------------------------------------------------------------
 
 
+def _dashed_line(draw: Any, a: tuple[float, float], b: tuple[float, float], color: tuple[int, int, int], width: int, dash: int = 10, gap: int = 6) -> None:
+    """在两点之间画虚线。"""
+    ax, ay = a
+    bx, by = b
+    length = math.hypot(bx - ax, by - ay)
+    if length <= 0:
+        return
+    pos = 0.0
+    while pos < length:
+        end = min(pos + dash, length)
+        t0, t1 = pos / length, end / length
+        draw.line(
+            [(ax + (bx - ax) * t0, ay + (by - ay) * t0), (ax + (bx - ax) * t1, ay + (by - ay) * t1)],
+            fill=color,
+            width=width,
+        )
+        pos += dash + gap
+
+
 def _dashed_rect(draw: Any, box: list[float], color: tuple[int, int, int], width: int, dash: int = 10, gap: int = 6) -> None:
     """在 PIL 图上绘制虚线矩形。"""
     x0, y0, x1, y1 = box
     steps = [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]
-    for (ax, ay), (bx, by) in steps:
-        length = math.hypot(bx - ax, by - ay)
-        if length <= 0:
-            continue
-        pos = 0.0
-        while pos < length:
-            end = min(pos + dash, length)
-            t0, t1 = pos / length, end / length
-            draw.line(
-                [(ax + (bx - ax) * t0, ay + (by - ay) * t0), (ax + (bx - ax) * t1, ay + (by - ay) * t1)],
-                fill=color,
-                width=width,
-            )
-            pos += dash + gap
+    for a, b in steps:
+        _dashed_line(draw, a, b, color, width, dash, gap)
+
+
+def _polygon_pixels(polygon: Any, width: int, height: int) -> list[tuple[float, float]] | None:
+    """把归一化 polygon（[[x,y],...] 或 [{x,y},...]）换算为页图像素点；非法返回 None。"""
+    if not isinstance(polygon, (list, tuple)) or len(polygon) < 3:
+        return None
+    points: list[tuple[float, float]] = []
+    for item in polygon:
+        if isinstance(item, (list, tuple)) and len(item) == 2:
+            x, y = item[0], item[1]
+        elif isinstance(item, dict) and "x" in item and "y" in item:
+            x, y = item.get("x"), item.get("y")
+        else:
+            return None
+        if not isinstance(x, (int, float)) or isinstance(x, bool) or not isinstance(y, (int, float)) or isinstance(y, bool):
+            return None
+        if not (math.isfinite(float(x)) and math.isfinite(float(y))):
+            return None
+        points.append((float(x) * width, float(y) * height))
+    return points if len(points) >= 3 else None
+
+
+def _draw_polygon(draw: Any, points: list[tuple[float, float]], color: tuple[int, int, int], width: int, *, dashed: bool = False, dash: int = 8, gap: int = 5) -> None:
+    """在 PIL 图上按顶点顺序绘制多边形轮廓（实线或虚线）。"""
+    count = len(points)
+    for i in range(count):
+        a = points[i]
+        b = points[(i + 1) % count]
+        if dashed:
+            _dashed_line(draw, a, b, color, width, dash, gap)
+        else:
+            draw.line([a, b], fill=color, width=width)
 
 
 def _load_font(size: int) -> Any:
@@ -443,18 +482,32 @@ def render_overlay_png(
         label = f"T{table.get('table_index')}"
         draw.text((bbox[0] * w + 4, max(0, bbox[1] * h - 18)), label, fill=color, font=font)
 
+    any_polygon = False
     for cell in cells:
         box = cell.get("source_bbox") or cell.get("bbox")
-        if not box:
+        poly = _polygon_pixels(cell.get("polygon"), w, h)
+        if poly is not None:
+            any_polygon = True
+        if not box and poly is None:
             continue
         status = (statuses or {}).get(cell.get("id", ""), "neutral")
         color = STATUS_COLORS.get(status, STATUS_COLORS["neutral"])
-        rect = [box[0] * w, box[1] * h, box[2] * w, box[3] * h]
         width = 4 if status == "red" else 3 if status in ("green", "yellow") else 2
-        if status == "yellow":
-            _dashed_rect(draw, rect, color, width)
+        if poly is not None:
+            _draw_polygon(draw, poly, color, width, dashed=(status == "yellow"), dash=8, gap=5)
+            if box:
+                rect = [box[0] * w, box[1] * h, box[2] * w, box[3] * h]
+                _dashed_rect(draw, rect, (148, 163, 184), 1, dash=3, gap=3)
+            else:
+                xs = [p[0] for p in poly]
+                ys = [p[1] for p in poly]
+                rect = [min(xs), min(ys), max(xs), max(ys)]
         else:
-            draw.rectangle(rect, outline=color, width=width)
+            rect = [box[0] * w, box[1] * h, box[2] * w, box[3] * h]
+            if status == "yellow":
+                _dashed_rect(draw, rect, color, width)
+            else:
+                draw.rectangle(rect, outline=color, width=width)
         if (rect[2] - rect[0]) > 42 and (rect[3] - rect[1]) > 16:
             prefix = STATUS_LABELS.get(status, "")
             label = f"{prefix} {cell.get('row')},{cell.get('col')}".strip()
@@ -467,20 +520,33 @@ def render_overlay_png(
                 pass
             draw.text((tx, ty), label, fill=color, font=font)
 
-    # 非表格内容块：点虚线框 + 类型缩写 + block_id（按复核状态着色）
+    # 非表格内容块：点虚线框（或 IR polygon 实线）+ 类型缩写 + block_id（按复核状态着色）
     if show_blocks and isinstance(blocks_payload, dict):
         for block in blocks_payload.get("blocks", []):
             if not isinstance(block, dict) or block.get("page_idx") != page_idx:
                 continue
             box = block.get("source_bbox") or block.get("bbox")
-            if not box:
+            poly = _polygon_pixels(block.get("polygon"), w, h)
+            if poly is not None:
+                any_polygon = True
+            if not box and poly is None:
                 continue
             block_id = str(block.get("block_id") or "")
             status = (block_statuses or {}).get(block_id, "neutral")
             color = STATUS_COLORS.get(status, STATUS_COLORS["neutral"])
-            rect = [box[0] * w, box[1] * h, box[2] * w, box[3] * h]
             width = 4 if status == "red" else 3 if status in ("green", "yellow") else 2
-            _dashed_rect(draw, rect, color, width, dash=4, gap=4)
+            if poly is not None:
+                _draw_polygon(draw, poly, color, width, dashed=(status == "yellow"), dash=6, gap=4)
+                if box:
+                    rect = [box[0] * w, box[1] * h, box[2] * w, box[3] * h]
+                    _dashed_rect(draw, rect, (148, 163, 184), 1, dash=3, gap=3)
+                else:
+                    xs = [p[0] for p in poly]
+                    ys = [p[1] for p in poly]
+                    rect = [min(xs), min(ys), max(xs), max(ys)]
+            else:
+                rect = [box[0] * w, box[1] * h, box[2] * w, box[3] * h]
+                _dashed_rect(draw, rect, color, width, dash=4, gap=4)
             if (rect[2] - rect[0]) > 52 and (rect[3] - rect[1]) > 18:
                 prefix = STATUS_LABELS.get(status, "")
                 abbr = BLOCK_ABBR.get(str(block.get("sub_type") or block.get("type") or ""), BLOCK_ABBR.get(str(block.get("type") or ""), str(block.get("type") or "BLK").upper()[:4]))
@@ -493,12 +559,12 @@ def render_overlay_png(
                     pass
                 draw.text((tx, ty), label, fill=color, font=font)
 
-    # 图例（状态色 + 框线样式说明：实线=单元格，点虚线=非表格内容块/待复核）
+    # 图例（状态色 + 框线样式说明：实线=单元格，点虚线=非表格内容块/待复核，多边形=IR polygon）
     legend_items = [("green", "OK confirmed"), ("yellow", "REVIEW pending (dashed)"), ("red", "CONFLICT / invalid"), ("neutral", "empty / no review")]
     x, y = 12, 12
     line_h = 20
     box_w = 250
-    extra_lines = 2 if (show_blocks or show_cells) else 0
+    extra_lines = (2 if (show_blocks or show_cells) else 0) + (1 if any_polygon else 0)
     draw.rectangle([x - 4, y - 4, x + box_w, y + line_h * (len(legend_items) + extra_lines) + 2], fill=(255, 255, 255), outline=(148, 163, 184))
     for key, text in legend_items:
         c = STATUS_COLORS[key]
@@ -515,6 +581,10 @@ def render_overlay_png(
     if show_blocks:
         _dashed_rect(draw, [x, y + 4, x + 14, y + 14], (15, 23, 42), 2, dash=3, gap=3)
         draw.text((x + 22, y - 1), "dotted = non-table content block", fill=(15, 23, 42), font=legend_font)
+        y += line_h
+    if any_polygon:
+        draw.line([(x, y + 14), (x + 7, y + 3), (x + 14, y + 9), (x + 7, y + 14), (x, y + 14)], fill=(37, 99, 235), width=2)
+        draw.text((x + 22, y - 1), "polygon = IR polygon (thin dashed = bbox)", fill=(15, 23, 42), font=legend_font)
         y += line_h
 
     buffer = io.BytesIO()

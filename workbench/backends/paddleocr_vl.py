@@ -30,24 +30,28 @@ PLACEHOLDERS = ("{input}", "{output_dir}", "{pages}")
 
 _CAPS: dict[str, Any] = {
     "block_bbox": True,
-    "cell_bbox": False,
+    "cell_bbox": True,
     "reading_order": True,
     "html_tables": True,
     "confidence": "layout_only",
-    "polygon": False,
+    "polygon": True,
     "page_image": True,
     "image_crops": True,
     "multi_page_postprocess": ["merge_tables", "relevel_titles"],
     "chart_seal_default_image": True,
 }
 
-_CELL_PATH = "不提供单元格级坐标（capabilities.cell_bbox=false）：表格来自 label=table 的块（整表 HTML，只读浏览），页面仅做块级（表格区域 + 非表格内容块）定位叠加。"
+_CELL_PATH = (
+    "PaddleOCR-VL 1.8 单元格级定位：适配器 table_cells 提供 2×2/多格 bbox，并可带归一化多边形 polygon（≥3 点）；"
+    "表结构来自表格单元格检测/类似路径，表格 HTML 来自 label=table 块。实际是否提供以任务 IR 的 capabilities 为准："
+    "旧版 IR（cell_bbox=false / polygon=false）仍按块级 + 表格 HTML 只读降级；新 IR 支持单元格叠加与单元格复核。"
+)
 
 _PROFILES: list[dict[str, Any]] = [
     profile_descriptor(
         profile_id="v1.8",
         label="PaddleOCR-VL 1.8",
-        description="PaddleOCR-VL 1.8 外部适配器：版面块（含表格 HTML）+ 阅读顺序 + 默认多页后处理（restructure_pages：merge_tables + relevel_titles；--no-postprocess 时关闭，实际以 IR capabilities 为准）；不产出单元格级坐标；置信度仅布局级弱信号。",
+        description="PaddleOCR-VL 1.8 外部适配器：版面块（含表格 HTML）+ 阅读顺序 + 默认多页后处理（restructure_pages：merge_tables + relevel_titles；--no-postprocess 时关闭，实际以 IR capabilities 为准）；支持单元格级坐标（table_cells，可带 polygon 多边形）；置信度仅布局级弱信号。",
         capabilities=_CAPS,
         uses_vlm=True,
         uses_structure_model=False,
@@ -187,7 +191,7 @@ def describe(env: dict[str, str] | None = None, *, repo_root: Path | None = None
     return {
         "id": BACKEND_ID,
         "label": "PaddleOCR-VL",
-        "description": "外部 PaddleOCR-VL 适配器（子进程 CLI）：输出公共 IR ocr-ir/1；不提供单元格级坐标，表格为块级 HTML。",
+        "description": "外部 PaddleOCR-VL 适配器（子进程 CLI）：输出公共 IR ocr-ir/1；支持单元格级坐标与多边形（table_cells + polygon，实际以 IR capabilities 为准）；表格 HTML 来自块级 label=table。",
         "upload_supported": bool(status["available"]),
         "available": bool(status["available"]),
         "configured": bool(status["configured"]),

@@ -29,6 +29,48 @@ const shortText = (value, n = 60) => {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 };
 
+// ---------------------------------------------------------------------------
+// 多边形（IR polygon，归一化 [0,1]）：[[x,y],...] / [{x,y},...] / 平铺偶数数组 → [[x,y],...]
+// ---------------------------------------------------------------------------
+function normalizePolygon(raw) {
+  if (raw == null) return null;
+  let pts = null;
+  if (Array.isArray(raw)) {
+    if (raw.length >= 3 && raw.every((p) => Array.isArray(p) && p.length >= 2)) {
+      pts = raw.map((p) => [Number(p[0]), Number(p[1])]);
+    } else if (raw.length >= 3 && raw.every((p) => p && typeof p === 'object' && !Array.isArray(p) && 'x' in p && 'y' in p)) {
+      pts = raw.map((p) => [Number(p.x), Number(p.y)]);
+    } else if (raw.length >= 6 && raw.length % 2 === 0 && raw.every((v) => typeof v === 'number')) {
+      pts = [];
+      for (let i = 0; i < raw.length; i += 2) pts.push([Number(raw[i]), Number(raw[i + 1])]);
+    }
+  }
+  if (!pts) return null;
+  pts = pts.filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1);
+  if (pts.length < 3) return null;
+  // 面积退化（共线/重合）视为无效
+  let area2 = 0;
+  for (let i = 0; i < pts.length; i += 1) {
+    const [x1, y1] = pts[i]; const [x2, y2] = pts[(i + 1) % pts.length];
+    area2 += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(area2) / 2 > 1e-12 ? pts : null;
+}
+
+function polygonPointsAttr(pts) {
+  return pts.map(([x, y]) => `${x.toFixed(5)},${y.toFixed(5)}`).join(' ');
+}
+
+/** 详情面板的多边形信息：点数 + 可折叠归一化坐标 + 来源说明。 */
+function polygonDetailHtml(obj, sourceLabel = 'IR 多边形（output/ocr_ir.json）') {
+  const pts = normalizePolygon(obj && obj.polygon);
+  if (!pts) return '';
+  const coords = pts.map(([x, y]) => `[${x.toFixed(4)}, ${y.toFixed(4)}]`).join(', ');
+  return `<dt>多边形（polygon）</dt><dd>${pts.length} 点 <span class="muted small">（归一化 [0,1]，叠加以多边形实线为主，bbox 细虚线为参考）</span>
+    <details class="fold" style="margin-top:4px"><summary>归一化坐标（${pts.length} 点）</summary><div class="mono small" style="white-space:pre-wrap;max-width:380px;margin-top:4px">${esc(coords)}</div></details>
+    <div class="muted small" style="margin-top:2px">来源：${esc(sourceLabel)}</div></dd>`;
+}
+
 const STATUS_META = {
   green: { icon: '✓', label: '确定' },
   yellow: { icon: '!', label: '待复核' },
@@ -1032,6 +1074,17 @@ function renderLocate() {
     const pxw = pageMeta.px_w || 900; const pxh = pageMeta.px_h || 1270;
     const stageW = Math.round(pxw * state.zoom);
     const boxes = [];
+    const polyShapes = [];
+    const addPolygonShape = ({ obj, bb, cls, act, id, title, tag }) => {
+      const pts = normalizePolygon(obj && obj.polygon);
+      if (!pts) return false;
+      if (bb) polyShapes.push(`<rect class="poly-bbox-rect" x="${Number(bb[0]).toFixed(5)}" y="${Number(bb[1]).toFixed(5)}" width="${(Number(bb[2]) - Number(bb[0])).toFixed(5)}" height="${(Number(bb[3]) - Number(bb[1])).toFixed(5)}" />`);
+      polyShapes.push(`<polygon class="poly-shape ${cls}" points="${polygonPointsAttr(pts)}" data-act="${act}" data-id="${esc(id)}"><title>${esc(title)}</title></polygon>`);
+      const tx = bb ? Number(bb[0]) : pts[0][0];
+      const ty = bb ? Number(bb[1]) : pts[0][1];
+      polyShapes.push(`<text class="poly-tag" x="${tx.toFixed(5)}" y="${ty.toFixed(5)}" dx="0.004" dy="0.014">${esc(tag)}</text>`);
+      return true;
+    };
     if (showTables) {
       tablesOnPage.forEach((t, i) => {
         const bb = t.source_bbox || t.bbox;
@@ -1042,24 +1095,31 @@ function renderLocate() {
     if (showBlocks) {
       blocksOnPage.forEach((b) => {
         const bb = b.source_bbox || b.bbox;
-        if (!bb) return;
         const st = blockStatusMap[b.block_id] || '';
-        const cls = `block-box ${st ? 's-' + st : ''} ${state.selectedBlockId === b.block_id ? 'selected' : ''}`;
         const icon = st ? STATUS_META[st].icon + ' ' : '';
-        boxes.push(`<div class="${cls}" data-act="select-block" data-id="${esc(b.block_id)}" title="${esc(b.type_label || b.type)} ${esc(b.block_id)} · ${esc(shortText(b.text, 40))}${st ? ' · ' + STATUS_META[st].label : ''}" style="left:${bb[0] * 100}%;top:${bb[1] * 100}%;width:${(bb[2] - bb[0]) * 100}%;height:${(bb[3] - bb[1]) * 100}%"><span class="cb-label">${icon}${esc(blockAbbr(b))} ${esc(b.block_id)}</span></div>`);
+        const title = `${b.type_label || b.type} ${b.block_id} · ${shortText(b.text, 40)}${st ? ' · ' + STATUS_META[st].label : ''}`;
+        const polyCls = `poly-block ${st ? 's-' + st : ''} ${state.selectedBlockId === b.block_id ? 'selected' : ''}`.replace(/\s+/g, ' ').trim();
+        if (addPolygonShape({ obj: b, bb, cls: polyCls, act: 'select-block', id: b.block_id, title, tag: `${icon}${blockAbbr(b)} ${b.block_id}` })) return;
+        if (!bb) return;
+        const cls = `block-box ${st ? 's-' + st : ''} ${state.selectedBlockId === b.block_id ? 'selected' : ''}`;
+        boxes.push(`<div class="${cls}" data-act="select-block" data-id="${esc(b.block_id)}" title="${esc(title)}" style="left:${bb[0] * 100}%;top:${bb[1] * 100}%;width:${(bb[2] - bb[0]) * 100}%;height:${(bb[3] - bb[1]) * 100}%"><span class="cb-label">${icon}${esc(blockAbbr(b))} ${esc(b.block_id)}</span></div>`);
       });
     }
     if (showCells) {
       cellsOnPage.forEach((c) => {
         const bb = c.source_bbox || c.bbox;
-        if (!bb) return;
         const st = statusMap[c.id] || '';
-        const cls = `cell-box ${st ? 's-' + st : ''} ${state.selectedCellId === c.id ? 'selected' : ''}`;
         const icon = st ? STATUS_META[st].icon + ' ' : '';
-        boxes.push(`<div class="${cls}" data-act="select-cell" data-id="${esc(c.id)}" title="r${c.row}c${c.col} · ${esc(shortText(c.text, 40))}${st ? ' · ' + STATUS_META[st].label : ''}" style="left:${bb[0] * 100}%;top:${bb[1] * 100}%;width:${(bb[2] - bb[0]) * 100}%;height:${(bb[3] - bb[1]) * 100}%"><span class="cb-label">${icon}r${c.row}c${c.col}</span></div>`);
+        const title = `r${c.row}c${c.col} · ${shortText(c.text, 40)}${st ? ' · ' + STATUS_META[st].label : ''}`;
+        const polyCls = `poly-cell ${st ? 's-' + st : ''} ${state.selectedCellId === c.id ? 'selected' : ''}`.replace(/\s+/g, ' ').trim();
+        if (addPolygonShape({ obj: c, bb, cls: polyCls, act: 'select-cell', id: c.id, title, tag: `${icon}r${c.row}c${c.col}` })) return;
+        if (!bb) return;
+        const cls = `cell-box ${st ? 's-' + st : ''} ${state.selectedCellId === c.id ? 'selected' : ''}`;
+        boxes.push(`<div class="${cls}" data-act="select-cell" data-id="${esc(c.id)}" title="${esc(title)}" style="left:${bb[0] * 100}%;top:${bb[1] * 100}%;width:${(bb[2] - bb[0]) * 100}%;height:${(bb[3] - bb[1]) * 100}%"><span class="cb-label">${icon}r${c.row}c${c.col}</span></div>`);
       });
     }
-    pageHtml = `<div class="page-viewport" data-scroll-key="locate-page"><div class="page-stage" style="width:${stageW}px"><img id="page-img" src="${esc(pageMeta.image_url)}" alt="第 ${pageMeta.page_idx + 1} 页" draggable="false" style="width:${stageW}px;height:auto" /><div class="bbox-layer">${boxes.join('')}</div></div></div>`;
+    const polyLayer = polyShapes.length ? `<svg class="poly-layer" viewBox="0 0 1 1" preserveAspectRatio="none" aria-label="IR 多边形叠加层">${polyShapes.join('')}</svg>` : '';
+    pageHtml = `<div class="page-viewport" data-scroll-key="locate-page"><div class="page-stage" style="width:${stageW}px"><img id="page-img" src="${esc(pageMeta.image_url)}" alt="第 ${pageMeta.page_idx + 1} 页" draggable="false" style="width:${stageW}px;height:auto" /><div class="bbox-layer">${boxes.join('')}${polyLayer}</div></div></div>`;
   } else {
     pageHtml = `<div class="no-page-msg">该输入无法生成页图预览（仅 PDF / 图片支持页图叠加）；仍可在右侧浏览表格、单元格与内容块文本。</div>`;
   }
@@ -1109,6 +1169,7 @@ function renderLocate() {
         ${selectedBlock.parent_table_index != null ? `<dt>所属表格</dt><dd>table_index=${esc(String(selectedBlock.parent_table_index))}（表题/表注子块）</dd>` : ''}
         <dt>bbox（布局）</dt><dd class="mono">${bb ? '[' + bb.map((v) => v.toFixed(4)).join(', ') + ']' : '无 bbox'}</dd>
         <dt>叠加坐标</dt><dd class="mono">${sb ? '[' + sb.map((v) => v.toFixed(4)).join(', ') + ']' + (bb && JSON.stringify(sb) !== JSON.stringify(bb) ? '（已按逆变换投影回原文页）' : '') : '无 bbox'}</dd>
+        ${polygonDetailHtml(selectedBlock)}
         <dt>来源</dt><dd>${esc(selectedBlock.origin || 'middle_json')} · ${selectedBlock.origin === 'ocr_ir' ? 'output/ocr_ir.json' : 'output/document_blocks.json'}</dd>
         ${selectedBlock.confidence != null ? `<dt>置信度（${esc(CONFIDENCE_TEXT[confLevel] || confLevel)}）</dt><dd>${selectedBlock.confidence} <span class="muted small">（弱信号，不作为校准置信度）</span></dd>` : ''}
         ${selectedBlock.image_path ? `<dt>图像路径</dt><dd class="mono">${esc(selectedBlock.image_path)}</dd>` : ''}
@@ -1136,6 +1197,7 @@ function renderLocate() {
         <dt>行列 / 跨度</dt><dd>row=${selected.row}, col=${selected.col}, row_span=${selected.row_span || 1}, col_span=${selected.col_span || 1}</dd>
         <dt>bbox（布局）</dt><dd class="mono">[${(selected.bbox || []).map((v) => v.toFixed(4)).join(', ')}]</dd>
         <dt>叠加坐标</dt><dd class="mono">[${(selected.source_bbox || selected.bbox || []).map((v) => v.toFixed(4)).join(', ')}]${selected.source_bbox && JSON.stringify(selected.source_bbox) !== JSON.stringify(selected.bbox) ? '（已按逆变换投影回原文页）' : ''}</dd>
+        ${polygonDetailHtml(selected)}
         <dt>来源</dt><dd>${esc(selected.origin || '')}</dd>
         ${selected.confidence != null ? `<dt>模型置信度</dt><dd>${selected.confidence} <span class="muted small">（弱证据，不单独决定状态）</span></dd>` : ''}
         ${selected.signals ? `<dt>识别信号</dt><dd>${esc(signalsText(selected))} <span class="muted small">（原始、未校准，仅作弱证据）</span></dd>` : ''}
@@ -1240,7 +1302,8 @@ function renderLocate() {
           <span><span class="box" style="border:3px solid #dc2626;background:#fef2f2"></span>✕ 冲突/无效（红）</span>
           <span><span class="box" style="border:2px solid #2563eb;background:#eff6ff"></span>未复核/默认（蓝）</span>
           <span><span class="box" style="border:2px dotted #7c3aed;background:#f5f3ff"></span>非表格内容块（点虚线，标类型+block_id）</span>
-          <span class="muted">· 实线框=表格单元格（r行c列）；点框查看详情</span>
+          <span><span class="box poly-legend"></span>多边形（IR polygon 实线为主；同时有 bbox 时细虚线为参考矩形；无 polygon 回退 bbox）</span>
+          <span class="muted">· 实线框=表格单元格（r行c列）；点框/多边形查看详情</span>
         </div>
         ${pageHtml}
       </div>
