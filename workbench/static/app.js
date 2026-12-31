@@ -710,6 +710,7 @@ function renderTaskHeader() {
   chip.className = `status-chip ${t.status}`;
   chip.textContent = TASK_STATUS_LABEL[t.status] || t.status;
   const bits = [`识别后端 ${t.backend_label || t.backend || 'MinerU'}`, `档位 ${t.tier_actual || t.tier}${t.tier_actual && t.tier_actual !== t.tier ? `（请求 ${t.tier}）` : ''}${t.ir_import ? '（导入 IR）' : ''}`];
+  if (t.backend_info && (t.backend_info.engine || t.backend_info.version)) bits.push(`引擎 ${[t.backend_info.engine, t.backend_info.version].filter(Boolean).join(' ')}`);
   if (t.parse_mode) bits.push(`parse_mode=${t.parse_mode}`);
   if (t.summary) { if (t.summary.pages != null) bits.push(`${t.summary.pages} 页`); if (t.summary.tables != null) bits.push(`表格 ${t.summary.tables}`); if (t.summary.cells != null) bits.push(`单元格 ${t.summary.cells}`); if (t.summary.blocks != null) bits.push(`非表格内容块 ${t.summary.blocks}`); }
   if (t.elapsed_ms != null) bits.push(`耗时 ${fmtMs(t.elapsed_ms)}`);
@@ -1020,7 +1021,7 @@ function renderLocate() {
 
   // 工具栏
   const pageOptions = pages.map((p) => `<option value="${p.page_idx}" ${p.page_idx === state.pageIdx ? 'selected' : ''}>第 ${p.page_idx + 1} 页${p.has_transform ? '（已矫正）' : ''}${p.has_text_layer ? ' · 文本层 ' + p.text_layer_chars + ' 字' : ''}</option>`).join('');
-  const tableFilterOptions = ['<option value="all">全部表格</option>'].concat((view.tables || []).map((t) => `<option value="${esc(String(t.table_index))}" ${String(t.table_index) === String(state.tableFilter) ? 'selected' : ''}>p${t.page_idx + 1} 表${esc(t.table_index)} · ${t.rows}×${t.cols}${t.has_cells ? '' : (t.format === 'plain_text' ? '（纯文本）' : '（仅HTML）')}</option>`)).join('');
+  const tableFilterOptions = ['<option value="all">全部表格</option>'].concat((view.tables || []).map((t) => `<option value="${esc(String(t.table_index))}" ${String(t.table_index) === String(state.tableFilter) ? 'selected' : ''}>p${t.page_idx + 1} 表${esc(t.table_index)} · ${t.rows || '?'}×${t.cols || '?'}${t.has_cells ? '' : (t.format === 'plain_text' ? '（纯文本）' : '（仅HTML）')}</option>`)).join('');
   const modeOptions = (cellSupported
     ? [['all', '全部（表格单元格 + 内容块）'], ['cells', '仅表格单元格'], ['blocks', '仅非表格内容块']]
     : [['all', '全部（表格块区域 + 内容块）'], ['blocks', '仅非表格内容块']]
@@ -1073,6 +1074,7 @@ function renderLocate() {
   const summaryHtml = `<div class="cells-summary">
       ${backendChip(view)}
       <span class="chip tier">${esc(view.tier_actual || view.tier || '')}</span>
+      ${view.backend_info && (view.backend_info.engine || view.backend_info.version) ? `<span class="chip" title="backend.engine / backend.version（来自 IR）">引擎 ${esc([view.backend_info.engine, view.backend_info.version].filter(Boolean).join(' '))}</span>` : ''}
       <span class="chip">parse_mode ${esc(view.parse_mode || '—')}</span>
       <span class="chip">单元格 ${cellSupported ? (stats.cell_count ?? 0) : '不支持'}</span>
       <span class="chip">表格 ${stats.table_count ?? 0}${cellSupported ? `（有坐标 ${stats.tables_with_cells ?? 0}）` : '（整表 HTML 只读）'}</span>
@@ -1156,7 +1158,7 @@ function renderLocate() {
   if (!tables.length) {
     tableBrowserHtml = '<div class="notice">本次解析结果中没有识别到表格。</div>';
   } else {
-    const tableOptions = tables.map((t) => `<option value="${t.page_idx}:${esc(String(t.table_index))}" ${`${t.page_idx}:${t.table_index}` === tkey ? 'selected' : ''}>p${t.page_idx + 1} · 表${esc(String(t.table_index))} · ${t.rows}×${t.cols}${t.has_cells ? ` · ${t.cell_ids.length} 格` : (t.format === 'plain_text' ? ' · 纯文本' : ' · 整表HTML')}</option>`).join('');
+    const tableOptions = tables.map((t) => `<option value="${t.page_idx}:${esc(String(t.table_index))}" ${`${t.page_idx}:${t.table_index}` === tkey ? 'selected' : ''}>p${t.page_idx + 1} · 表${esc(String(t.table_index))} · ${t.rows || '?'}×${t.cols || '?'}${t.has_cells ? ` · ${t.cell_ids.length} 格` : (t.format === 'plain_text' ? ' · 纯文本' : ' · 整表HTML')}</option>`).join('');
     let gridHtml = '';
     if (activeTable) {
       const gridCells = activeTable.has_cells ? (activeTable.cells || []) : (activeTable.html_cells || []);
@@ -1166,6 +1168,10 @@ function renderLocate() {
       if (activeTable.has_cells) {
         for (const c of (view.cells || [])) if (c.page_idx === activeTable.page_idx && String(c.table_index) === String(activeTable.table_index)) cellIdByPos[`${c.row}:${c.col}`] = c.id;
       }
+      if (rowsN <= 0 || colsN <= 0) {
+        // n_row/n_col 为 null 且 HTML 也无法解析：不渲染栅格，只读 HTML 源码
+        gridHtml = `<div class="notice warn small" style="margin-top:6px">该表格行列数未知（n_row/n_col 为 null 或 HTML 无法解析），无法渲染只读栅格；仍可复制表格 HTML 或查看下方源码。</div>`;
+      } else {
       const grid = Array.from({ length: rowsN }, () => Array(colsN).fill(null));
       for (const gc of gridCells) {
         const r = gc.row; const c = gc.col;
@@ -1194,6 +1200,7 @@ function renderLocate() {
         rowsHtml += '</tr>';
       }
       gridHtml = `<div class="table-grid-wrap" data-scroll-key="table-grid"><table class="table-grid">${rowsHtml}</table></div>`;
+      }
     }
     const tsvBtn = activeTable ? `<button class="btn tiny" data-act="copy-table-tsv" data-key="${esc(tkey)}">复制表格 TSV</button><button class="btn tiny" data-act="copy-table-html" data-key="${esc(tkey)}">复制 HTML</button>` : '';
     const note = activeTable && (!activeTable.has_cells || !cellSupported)
@@ -2346,7 +2353,7 @@ function renderOutputTab() {
       <div class="kv">
         <dt>文件</dt><dd>${esc(t.filename)}（${fmtBytes(t.size_bytes)}）</dd>
         <dt>任务 ID</dt><dd><code>${esc(t.id)}</code> · 目录 <code>.orca/workbench/${esc(t.id)}/</code></dd>
-        <dt>识别后端</dt><dd>${backendChip(t)} 档位 <b>${esc(t.tier_actual || t.tier)}</b>${t.ir_import ? ' · 导入已有 IR（不重新识别）' : ''}${t.capabilities ? ` · 单元格级定位：${t.capabilities.cell_bbox ? '支持' : '不支持'} · 置信度：${esc(CONFIDENCE_TEXT[t.capabilities.confidence || 'none'] || '—')}` : ''}</dd>
+        <dt>识别后端</dt><dd>${backendChip(t)} 档位 <b>${esc(t.tier_actual || t.tier)}</b>${t.backend_info && (t.backend_info.engine || t.backend_info.version) ? ` · 引擎 ${esc([t.backend_info.engine, t.backend_info.version].filter(Boolean).join(' '))}` : ''}${t.ir_import ? ' · 导入已有 IR（不重新识别）' : ''}${t.capabilities ? ` · 单元格级定位：${t.capabilities.cell_bbox ? '支持' : '不支持'} · 置信度：${esc(CONFIDENCE_TEXT[t.capabilities.confidence || 'none'] || '—')}` : ''}</dd>
         <dt>实际执行</dt><dd>档位 <b>${esc(t.tier_actual || t.tier)}</b>${t.tier_actual && t.tier_actual !== t.tier ? `（请求 ${esc(t.tier)}）` : ''} · parse_mode <b>${esc(t.parse_mode || '—')}</b> · ${s.pages ?? '?'} 页 · 表格 ${s.tables ?? '?'} · 单元格 ${s.cells ?? 0}（${esc(s.cells_label || s.cell_source || '无单元格坐标')}） · 非表格内容块 ${s.blocks ?? 0}${s.blocks_by_type ? '（' + esc(Object.entries(s.blocks_by_type).map(([k, n]) => `${k}:${n}`).join('、')) + '）' : ''}</dd>
         <dt>耗时</dt><dd>${fmtMs(t.elapsed_ms)}${t.queue_ms != null ? `（排队 ${fmtMs(t.queue_ms)}）` : ''}</dd>
         <dt>源文件 SHA-256</dt><dd class="mono small">${esc(t.sha256 || '')}</dd>
@@ -2910,6 +2917,7 @@ async function copyTable(key, fmt) {
   if (!table) { toast('未找到表格', 'warn'); return; }
   if (fmt === 'html') { await copyText(table.html || ''); return; }
   const { grid, rowsN, colsN } = computeTableGrid(table);
+  if (rowsN <= 0 || colsN <= 0) { toast('该表格行列数未知，请使用「复制 HTML」', 'warn'); return; }
   const lines = [];
   for (let r = 0; r < rowsN; r += 1) {
     const cells = [];

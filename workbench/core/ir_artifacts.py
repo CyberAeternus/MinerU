@@ -646,6 +646,10 @@ def cells_payload_from_ir(ir: dict[str, Any]) -> dict[str, Any]:
                 "format": fmt,
                 "rows": rows,
                 "cols": cols,
+                "rows_known": rows > 0,
+                "cols_known": cols > 0,
+                "n_row": table.get("n_row") if isinstance(table.get("n_row"), int) else None,
+                "n_col": table.get("n_col") if isinstance(table.get("n_col"), int) else None,
                 "cells": table_cells,
                 "html_cells": html_grid["cells"],
                 "html_rows": html_grid["rows"],
@@ -694,13 +698,14 @@ def blocks_payload_from_ir(ir: dict[str, Any], task_id: str = "") -> dict[str, A
             continue
         bbox = normalize_bbox(raw.get("bbox"))
         text = normalize_exact(raw.get("text") or "")
+        sub_type = raw.get("sub_type") if isinstance(raw.get("sub_type"), str) and raw.get("sub_type") else None
         blocks.append(
             {
                 "block_id": str(raw.get("id") or ""),
                 "page_idx": int(raw.get("page", 0) or 0),
                 "type": btype,
-                "sub_type": None,
-                "type_label": block_type_label(btype, None),
+                "sub_type": sub_type,
+                "type_label": block_type_label(btype, sub_type),
                 "index": raw.get("order"),
                 "parent_table_index": _parent_table_index(raw.get("parent_table"), int(raw.get("page", 0) or 0)),
                 "bbox": bbox,
@@ -795,8 +800,17 @@ def read_ir_page_image(task_dir: Path, page_idx: int) -> bytes | None:
     return None
 
 
+def markdown_from_ir(ir: dict[str, Any]) -> str:
+    """读取 IR 自带 Markdown：优先 doc.postprocess_markdown，其次顶层 markdown。"""
+    doc = ir.get("doc") if isinstance(ir.get("doc"), dict) else {}
+    markdown = doc.get("postprocess_markdown") if isinstance(doc.get("postprocess_markdown"), str) else ""
+    if not markdown.strip() and isinstance(ir.get("markdown"), str):
+        markdown = ir.get("markdown") or ""
+    return markdown
+
+
 def copy_ir_bundle(source_dir: Path, output_dir: Path, ir: dict[str, Any], *, max_file_bytes: int = 120 * 1024 * 1024) -> list[str]:
-    """导入 IR 时复制页面图与 images/ 目录到任务 output/；返回复制的相对路径列表。"""
+    """导入 IR 时复制页面图、内容块裁剪图（blocks[].image_path）与 images/ 目录到任务 output/；返回复制的相对路径列表。"""
     copied: list[str] = []
     source_root = source_dir.resolve()
     output_root = output_dir.resolve()
@@ -822,21 +836,26 @@ def copy_ir_bundle(source_dir: Path, output_dir: Path, ir: dict[str, Any], *, ma
         shutil.copy2(src, target)
         copied.append(rel)
 
-    for page in ir.get("pages") or []:
-        if not isinstance(page, dict):
-            continue
-        rel = page.get("image")
-        if not isinstance(rel, str) or not rel or Path(rel).is_absolute():
-            continue
-        normalized = rel.replace("\\", "/").lstrip("/")
+    def copy_relative(rel_raw: Any) -> None:
+        if not isinstance(rel_raw, str) or not rel_raw or Path(rel_raw).is_absolute():
+            return
+        normalized = rel_raw.replace("\\", "/").lstrip("/")
         if ".." in Path(normalized).parts:
-            continue
+            return
         src = (source_root / normalized).resolve()
         try:
             src.relative_to(source_root)
         except ValueError:
-            continue
+            return
         safe_copy(src, normalized)
+
+    for page in ir.get("pages") or []:
+        if isinstance(page, dict):
+            copy_relative(page.get("image"))
+    # 内容块裁剪图（如 block_images/p0-b0.png、images/xxx.webp）
+    for block in ir.get("blocks") or []:
+        if isinstance(block, dict):
+            copy_relative(block.get("image_path"))
 
     images_dir = source_root / "images"
     if images_dir.is_dir():

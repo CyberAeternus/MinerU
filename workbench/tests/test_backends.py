@@ -251,6 +251,7 @@ def test_backend_registry_matrix_and_paddle_unavailable(monkeypatch: pytest.Monk
     assert caps["cell_bbox"] is False and caps["block_bbox"] is True and caps["html_tables"] is True
     assert caps["confidence"] == "layout_only" and caps["polygon"] is False
     assert caps["chart_seal_default_image"] is True
+    assert caps["multi_page_postprocess"] == ["merge_tables", "relevel_titles"]
     # 能力降级说明
     deg = degradations_for(caps)
     assert any("不提供单元格级坐标" in d for d in deg)
@@ -629,3 +630,111 @@ def test_capability_degradation_notes_and_helpers() -> None:
     # 无 bbox 的卡片式块保留 null（不伪造）
     assert all(b["bbox"] is not None for b in _fixture()["blocks"])
     _ = (blocks_mod, corpus_mod, rules_mod)
+
+
+# ---------------------------------------------------------------------------
+# 真实适配器对接修正：n_row/n_col 允许 null、block_images 导入复制、sub_type 展示
+# ---------------------------------------------------------------------------
+
+
+def test_ir_table_null_row_col_allowed_and_degraded_view() -> None:
+    base = json.loads(json.dumps(_fixture()))
+    base["tables"][0]["n_row"] = None
+    base["tables"][0]["n_col"] = None
+    assert validate_ir(base) == []
+    # HTML 可解析时：回退到 HTML 栅格行列
+    payload = ir_artifacts.cells_payload_from_ir(base)
+    table = payload["tables"][0]
+    assert table["n_row"] is None and table["n_col"] is None
+    assert (table["rows"], table["cols"]) == (4, 6) and table["rows_known"] is True and table["html_cells"]
+    # 无 HTML 且 n_row/n_col 为 null 时：rows/cols 为 0（未知），不崩溃、不伪造
+    broken = json.loads(json.dumps(base))
+    broken["tables"][0]["html"] = ""
+    broken["tables"][0]["n_row"] = None
+    broken["tables"][0]["n_col"] = None
+    assert validate_ir(broken) == []
+    payload2 = ir_artifacts.cells_payload_from_ir(broken)
+    table2 = payload2["tables"][0]
+    assert (table2["rows"], table2["cols"]) == (0, 0)
+    assert table2["rows_known"] is False and table2["cols_known"] is False
+    # 非整数仍被拒绝
+    bad = json.loads(json.dumps(base))
+    bad["tables"][0]["n_row"] = "16"
+    assert any("n_row" in e for e in validate_ir(bad))
+
+
+def test_import_ir_copies_block_images_and_preserves_relative_paths(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from workbench.server import create_app
+
+    # 构造带 block_images 裁剪图的 IR 目录（模拟真实 PaddleOCR-VL 产物）
+    sample_dir = tmp_path / "sample_ir"
+    (sample_dir / "pages").mkdir(parents=True)
+    (sample_dir / "block_images").mkdir(parents=True)
+    (sample_dir / "pages" / "page_0.png").write_bytes((FIXTURE_DIR / "pages" / "page_0.png").read_bytes())
+    (sample_dir / "block_images" / "p0-b0.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"block-image-bytes")
+    (sample_dir / "block_images" / "p0-b15.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"seal-crop")
+    ir = json.loads(json.dumps(_fixture()))
+    ir["blocks"][0]["image_path"] = "block_images/p0-b0.png"
+    ir["blocks"][0]["sub_type"] = "header_image"
+    seal = next(b for b in ir["blocks"] if b["type"] == "seal")
+    seal["image_path"] = "block_images/p0-b15.png"
+    seal["sub_type"] = "seal"
+    (sample_dir / "ocr_ir.json").write_text(json.dumps(ir, ensure_ascii=False), encoding="utf-8")
+
+    data_dir = tmp_path / "data"
+    app = create_app(data_dir=data_dir, repo_root=ROOT)
+    client = TestClient(app)
+    resp = client.post("/api/import-ir", json={"path": str(sample_dir)})
+    assert resp.status_code == 200, resp.text
+    task_id = resp.json()["id"]
+    task_dir = data_dir / task_id
+    assert (task_dir / "output" / "block_images" / "p0-b0.png").is_file()
+    assert (task_dir / "output" / "block_images" / "p0-b15.png").is_file()
+    img = client.get(f"/api/tasks/{task_id}/output/block_images/p0-b0.png")
+    assert img.status_code == 200 and img.content.startswith(b"\x89PNG")
+    img2 = client.get(f"/api/tasks/{task_id}/output/block_images/p0-b15.png")
+    assert img2.status_code == 200
+    # 视图保留 image_path 与 sub_type，类型标签体现 sub_type
+    blocks = client.get(f"/api/tasks/{task_id}/blocks").json()
+    by_id = {b["block_id"]: b for b in blocks["blocks"]}
+    assert by_id["p0-b0"]["image_path"] == "block_images/p0-b0.png"
+    assert by_id["p0-b0"]["sub_type"] == "header_image"
+    assert "header_image" in by_id["p0-b0"]["type_label"]
+    assert by_id[seal["id"]]["type_label"] == "印章" and by_id[seal["id"]]["image_path"] == "block_images/p0-b15.png"
+    # 页面图仍可用
+    assert client.get(f"/api/tasks/{task_id}/pages/0/image").status_code == 200
+
+
+def test_real_paddle_ir_samples_if_present() -> None:
+    """若本机存在 PaddleOCR 专家的真实 IR 样例则校验/转换（不存在时跳过，不依赖外部路径）。"""
+    sample_root = Path(r"C:\pro\src\paddleOCR\.orca\ir-samples")
+    if not sample_root.is_dir():
+        pytest.skip("未找到真实 PaddleOCR IR 样例目录")
+    found = False
+    for name in ("invoice1", "waybill1"):
+        sample_dir = sample_root / name
+        ir_file = sample_dir / "ocr_ir.json"
+        if not ir_file.is_file():
+            continue
+        found = True
+        ir, errors = ocr_ir.load_ir_file(ir_file)
+        assert ir is not None and errors == [], f"{name}: {errors[:5]}"
+        assert ir["backend"]["id"] == "paddleocr_vl" and ir["backend"]["profile"] == "v1.8"
+        assert ir["capabilities"]["cell_bbox"] is False and ir["table_cells"] == []
+        assert "merge_tables" in ir["capabilities"]["multi_page_postprocess"]
+        payload = ir_artifacts.cells_payload_from_ir(ir)
+        assert payload["cells"] == [] and payload["tables"]
+        for table in payload["tables"]:
+            assert table["has_cells"] is False and table["html"]
+        blocks_payload = ir_artifacts.blocks_payload_from_ir(ir, "real")
+        assert blocks_payload["stats"]["block_count"] > 0
+        for blk in ir["blocks"]:
+            ip = blk.get("image_path")
+            if isinstance(ip, str) and ip:
+                assert (sample_dir / ip).is_file(), ip
+        # 真实样例自带 markdown（doc 或顶层）
+        assert ir_artifacts.markdown_from_ir(ir).strip()
+    if not found:
+        pytest.skip("真实样例目录为空")

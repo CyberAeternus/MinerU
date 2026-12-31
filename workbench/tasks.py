@@ -866,8 +866,7 @@ class TaskManager:
             atomic_write_json(output_dir / "document_blocks.json", blocks_payload)
         except OSError:
             pass
-        doc = ir.get("doc") if isinstance(ir.get("doc"), dict) else {}
-        markdown = doc.get("postprocess_markdown") if isinstance(doc.get("postprocess_markdown"), str) else ""
+        markdown = ir_artifacts.markdown_from_ir(ir)
         if markdown and not (output_dir / "markdown.md").is_file():
             try:
                 atomic_write_bytes(output_dir / "markdown.md", markdown.encode("utf-8", errors="replace"))
@@ -923,6 +922,11 @@ class TaskManager:
                 "version": str(backend_info.get("version") or ""),
             }
             task["summary"] = summary
+            summary["backend"] = task.get("backend") or str(backend_info.get("id") or "mineru")
+            summary["backend_label"] = (task.get("backend_info") or {}).get("label") or backend_label(str(summary["backend"]))
+            summary["ir_import"] = bool(task.get("ir_import"))
+            summary["backend_engine"] = (task.get("backend_info") or {}).get("engine")
+            summary["backend_version"] = (task.get("backend_info") or {}).get("version")
             task["progress"] = {"stage": "done", "message": "解析完成" if event_kind == "parse" else "已导入 IR", "percent": 100}
             task["finished_at"] = task.get("finished_at") or now_iso()
             if elapsed_ms is not None:
@@ -1031,8 +1035,7 @@ class TaskManager:
             ir_file_bytes = ir_file.read_bytes()
             atomic_write_bytes(output_dir / ir_artifacts.IR_FILENAME, ir_file_bytes)
             copied_pages = ir_artifacts.copy_ir_bundle(base_dir, output_dir, ir)
-            doc = ir.get("doc") if isinstance(ir.get("doc"), dict) else {}
-            markdown = doc.get("postprocess_markdown") if isinstance(doc.get("postprocess_markdown"), str) else ""
+            markdown = ir_artifacts.markdown_from_ir(ir)
             if markdown:
                 atomic_write_bytes(output_dir / "markdown.md", markdown.encode("utf-8", errors="replace"))
             stats = ir_stats(ir)

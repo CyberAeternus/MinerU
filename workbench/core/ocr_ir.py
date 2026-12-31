@@ -276,8 +276,9 @@ def validate_ir(data: Any) -> list[str]:
             errors.append(f"{prefix}.block_id={block_id} 未在 blocks 中找到")
         errors.extend(check_bbox(table.get("bbox"), path=f"{prefix}.bbox"))
         errors.extend(_check_str(table.get("html"), path=f"{prefix}.html", allow_none=True))
-        errors.extend(_check_int(table.get("n_row"), path=f"{prefix}.n_row"))
-        errors.extend(_check_int(table.get("n_col"), path=f"{prefix}.n_col"))
+        # n_row/n_col 允许 null：后端 HTML 解析不出行列时按 null 写，工作台展示“未知”并退化为只读 HTML
+        errors.extend(_check_int(table.get("n_row"), path=f"{prefix}.n_row", allow_none=True))
+        errors.extend(_check_int(table.get("n_col"), path=f"{prefix}.n_col", allow_none=True))
         for key in ("merged_across_pages",):
             if key in table and not isinstance(table[key], bool):
                 errors.append(f"{prefix}.{key} 必须是布尔值")
