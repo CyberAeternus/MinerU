@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .blocks import block_type_label
 from .cells import interpolate_grid_bbox
 from .corpus import Corpus
 from .rules import canonical_for_key, evaluate_rules, leaf_key, load_rules_config, select_profile
@@ -45,10 +46,12 @@ def load_human_state(task_dir: Path) -> dict[str, Any]:
         data = {}
     fields = data.get("fields") if isinstance(data.get("fields"), dict) else {}
     cells = data.get("cells") if isinstance(data.get("cells"), dict) else {}
+    blocks = data.get("blocks") if isinstance(data.get("blocks"), dict) else {}
     return {
         "reviewer": str(data.get("reviewer") or ""),
         "fields": fields,
         "cells": cells,
+        "blocks": blocks,
         "updated_at": data.get("updated_at") or "",
     }
 
@@ -65,7 +68,8 @@ def set_human_decision(
     original_value: Any = None,
 ) -> dict[str, Any]:
     """更新一条人工复核决策（返回新状态，不落盘）。action=reset 时删除记录。"""
-    bucket = state.setdefault("fields" if target == "field" else "cells", {})
+    bucket_name = "fields" if target == "field" else ("blocks" if target == "block" else "cells")
+    bucket = state.setdefault(bucket_name, {})
     if action == "reset":
         bucket.pop(key, None)
     else:
@@ -215,7 +219,12 @@ def _loc_from_match(match: dict[str, Any]) -> dict[str, Any]:
         "row": match.get("row"),
         "col": match.get("col"),
         "cell_id": match.get("cell_id"),
+        "block_id": match.get("block_id"),
+        "block_type": match.get("block_type"),
+        "sub_type": match.get("sub_type"),
         "bbox": match.get("bbox"),
+        "source_bbox": match.get("source_bbox", match.get("bbox")),
+        "layout_bbox": match.get("layout_bbox"),
         "quote": match.get("quote", ""),
         "match": match.get("match"),
     }
@@ -229,7 +238,7 @@ def _dedupe_locations(matches: list[dict[str, Any]], origin_filter: set[str] | N
     for match in ordered:
         if origin_filter and match.get("origin") not in origin_filter:
             continue
-        key = (match.get("origin"), match.get("page_idx"), match.get("table_index"), match.get("row"), match.get("col"), match.get("cell_id"))
+        key = (match.get("origin"), match.get("page_idx"), match.get("table_index"), match.get("row"), match.get("col"), match.get("cell_id"), match.get("block_id"))
         if key in seen:
             continue
         seen.add(key)
@@ -537,12 +546,16 @@ def compare_corpora(primary: Corpus, ref: Corpus, thresholds: dict[str, Any]) ->
                 },
             }
         )
+    block_diff = compare_blocks(primary, ref, thresholds)
+    totals_with_blocks = {**totals, "blocks": block_diff["stats"]}
     return {
         "pages": page_reports,
-        "summary": totals,
+        "summary": totals_with_blocks,
+        "blocks": block_diff,
         "notes": [
             "表格配对按 bbox 重叠（IoU/包含度 ≥ 0.3）；网格行列一致时逐格比较，不一致时只做文本包含比较，避免把不同网格误报为冲突。",
             "跨档位对比时（如 standard VLM 表格 HTML vs basic TSR 单元格），两侧来自不同模型，文本一致才算相互印证。",
+            "非表格内容块（text/header/doc_title/image/table_caption 等）按同页位置重叠（IoU/包含度，阈值 block_match_iou）配对，再比较文本相似度；不一致/仅单侧的列在 blocks 明细中。",
         ],
     }
 
@@ -1159,11 +1172,15 @@ def assess_fields(
 
         def describe_locations(ground: dict[str, Any], prefix: str) -> None:
             cell_matches = ground.get("cell_matches") or []
+            block_matches = ground.get("block_matches") or []
             if cell_matches:
                 first = cell_matches[0]
                 add("grounded_cell", "ok", f"{prefix}单元格 p{first.get('page_idx')}·表{first.get('table_index')}·r{first.get('row')}c{first.get('col')} 中找到：“{_short(first.get('quote', ''), 60)}”")
+            elif block_matches:
+                first = block_matches[0]
+                add("grounded_block", "ok", f"{prefix}内容块 {first.get('block_id')}（{first.get('block_type')}·p{first.get('page_idx')}）中找到：“{_short(first.get('quote', ''), 60)}”")
             elif ground.get("grounded"):
-                origins = "、".join({"table_html": "表格 HTML", "block": "文本块", "markdown": "Markdown", "pdf_text_layer": "PDF 文本层"}.get(o, o) for o in ground.get("origins", []))
+                origins = "、".join({"table_html": "表格 HTML", "block": "非表格内容块", "markdown": "Markdown", "pdf_text_layer": "PDF 文本层"}.get(o, o) for o in ground.get("origins", []))
                 add("grounded_text", "ok", f"{prefix}在{origins}中找到该值")
             else:
                 add("ungrounded", "warn" if prefix == "" else "info", f"{prefix}未在识别结果中找到该值")
@@ -1477,6 +1494,26 @@ def run_review(
         )
     steps.append({"step": "单元格复核", "ms": int((time.perf_counter() - t2) * 1000), "detail": f"主任务 {len(primary_cells)} 格，参考任务 {len(reference_cells)} 格"})
 
+    # 非表格内容块复核（主任务 + 参考任务各自有内容块时都评）
+    t2b = time.perf_counter()
+    primary_blocks = assess_blocks(
+        owner=primary_corpus,
+        other=ref_corpus,
+        role="primary",
+        human_blocks=human_state.get("blocks") or {},
+        thresholds=thresholds,
+    )
+    reference_blocks: list[dict[str, Any]] = []
+    if ref_corpus is not None and (ref_corpus.blocks_payload.get("blocks") or []):
+        reference_blocks = assess_blocks(
+            owner=ref_corpus,
+            other=primary_corpus,
+            role="reference",
+            human_blocks=human_state.get("blocks") or {},
+            thresholds=thresholds,
+        )
+    steps.append({"step": "非表格内容块复核", "ms": int((time.perf_counter() - t2b) * 1000), "detail": f"主任务 {len(primary_blocks)} 块，参考任务 {len(reference_blocks)} 块"})
+
     # 跨来源对比
     t3 = time.perf_counter()
     diff: dict[str, Any] | None = None
@@ -1487,7 +1524,8 @@ def run_review(
         warnings.append("未选择参考任务：只有单一来源，无法交叉印证，自动判定最多只能到“待复核”（黄色）。")
 
     # 执行方案（复核）
-    sources: list[str] = ["主任务识别结果（单元格/表格 HTML/文本块/Markdown）"]
+    block_count = len(primary_blocks)
+    sources: list[str] = [f"主任务识别结果（表格单元格/表格 HTML/非表格内容块 {block_count} 块/Markdown）"]
     if ref_corpus is not None:
         sources.append(f"参考任务（{ref_corpus.tier}/{ref_corpus.parse_mode or '未知'}）{'，独立模型' if ref_independent else '，同档位复跑（非独立）'}")
     if primary_corpus.text_layer_pages:
@@ -1497,10 +1535,10 @@ def run_review(
     if structured_meta and structured_meta.get("mode") == "llm":
         sources.append(f"LLM 来源引用（模型 {structured_meta.get('model') or '未知'}；仅作核验与弱信号）")
     sources.append(f"规则集：{((config.get('profiles') or {}).get(profile) or {}).get('label', profile)}（{len((config.get('profiles') or {}).get(profile, {}).get('fields') or {})} 个字段规则，{len((config.get('profiles') or {}).get(profile, {}).get('relations') or [])} 条勾稽关系）")
-    if human_state.get("fields") or human_state.get("cells"):
+    if human_state.get("fields") or human_state.get("cells") or human_state.get("blocks"):
         sources.append("人工复核记录（review.json）")
     if structured_meta and structured_meta.get("mode") == "offline":
-        sources.append("离线模板映射（无 LLM；字段值来自确定性规则并自带单元格 provenance）")
+        sources.append("离线模板映射（无 LLM；字段值来自确定性规则并自带单元格/内容块 provenance）")
 
     plan = {
         "kind": "review",
@@ -1541,6 +1579,8 @@ def run_review(
         "fields": summarize_fields(fields),
         "cells": summarize_cells(primary_cells),
         "reference_cells": summarize_cells(reference_cells),
+        "blocks": summarize_statuses(primary_blocks),
+        "reference_blocks": summarize_statuses(reference_blocks),
     }
     return {
         "task_id": primary_meta.get("id"),
@@ -1554,6 +1594,8 @@ def run_review(
         "fields": fields,
         "cells": primary_cells,
         "reference_cells": reference_cells,
+        "blocks": primary_blocks,
+        "reference_blocks": reference_blocks,
         "diff": diff,
         "rules": {
             "profile": profile,
@@ -1566,3 +1608,440 @@ def run_review(
         "steps": steps,
         "warnings": warnings,
     }
+
+# ---------------------------------------------------------------------------
+# 非表格内容块复核与跨来源对齐
+# ---------------------------------------------------------------------------
+
+
+def summarize_statuses(items: list[dict[str, Any]]) -> dict[str, int]:
+    """统计任意带 status 的复核条目（用于非表格内容块）。"""
+    summary = {"green": 0, "yellow": 0, "red": 0, "neutral": 0, "total": len(items)}
+    for item in items:
+        if item.get("status") in summary:
+            summary[item["status"]] += 1
+    return summary
+
+
+def _block_brief(block: dict[str, Any]) -> dict[str, Any]:
+    """对比/证据展示用的内容块摘要。"""
+    return {
+        "block_id": block.get("block_id"),
+        "page_idx": block.get("page_idx"),
+        "type": block.get("type"),
+        "sub_type": block.get("sub_type"),
+        "type_label": block_type_label(block.get("type"), block.get("sub_type")),
+        "index": block.get("index"),
+        "text": _short(block.get("text", ""), 160),
+        "bbox": block.get("source_bbox") or block.get("bbox"),
+        "source_bbox": block.get("source_bbox") or block.get("bbox"),
+        "layout_bbox": block.get("bbox"),
+        "has_bbox": bool(block.get("bbox")),
+    }
+
+
+def _block_position_score(a: dict[str, Any], b: dict[str, Any]) -> tuple[float, float]:
+    """两个内容块的位置重叠得分（IoU 与包含度取大）与 IoU。"""
+    if not a.get("bbox") or not b.get("bbox"):
+        return 0.0, 0.0
+    iou = bbox_iou(a["bbox"], b["bbox"])
+    contain = max(bbox_contains(a["bbox"], b["bbox"]), bbox_contains(b["bbox"], a["bbox"]))
+    return max(iou, 0.7 * contain), iou
+
+
+def match_block_to_other(block: dict[str, Any], owner: Corpus, other: Corpus, thresholds: dict[str, Any]) -> dict[str, Any]:
+    """把非表格内容块与另一份解析结果对齐（同页位置 IoU + 文本相似度，位置不重合时文本兜底）。"""
+    match_min = float(thresholds.get("block_match_iou", 0.35))
+    agree_sim = float(thresholds.get("cell_agree_similarity", 0.8))
+    page_idx = int(block.get("page_idx", 0) or 0)
+    text = str(block.get("text") or "")
+    loose = normalize_loose(text)
+    result: dict[str, Any] = {
+        "available": True,
+        "match_type": "none",  # block | text | none
+        "verdict": "no_counterpart",  # agree | conflict | ref_empty | ref_has_text | ref_not_found | no_counterpart
+        "similarity": None,
+        "iou": None,
+        "ref_text": "",
+        "ref_block": None,
+        "reason": "",
+        "independent": _ref_independent(owner, other),
+    }
+    ref_blocks = [b for b in (other.blocks_payload.get("blocks") or []) if int(b.get("page_idx", 0) or 0) == page_idx]
+    best: dict[str, Any] | None = None
+    best_score = 0.0
+    best_iou = 0.0
+    if block.get("bbox"):
+        for rb in ref_blocks:
+            score, iou = _block_position_score(block, rb)
+            if rb.get("type") == block.get("type"):
+                score += 0.03
+            if score > best_score:
+                best, best_score, best_iou = rb, score, iou
+    if best is not None and best_score >= match_min:
+        ref_text = str(best.get("text") or "")
+        ref_loose = normalize_loose(ref_text)
+        has_text = bool(text.strip())
+        ref_has = bool(ref_text.strip())
+        sim = 1.0 if loose and loose == ref_loose else text_similarity(text, ref_text)
+        result.update({"match_type": "block", "iou": round(best_iou, 3), "similarity": round(sim, 3), "ref_text": ref_text, "ref_block": _block_brief(best)})
+        if not has_text and not ref_has:
+            result.update({"verdict": "agree", "reason": "与参考内容块位置对齐，两侧均无文本"})
+        elif not has_text:
+            result.update({"verdict": "ref_has_text", "reason": "本内容块为空，但参考任务同位置有文本"})
+        elif not ref_has:
+            result.update({"verdict": "ref_empty", "reason": "参考任务同位置内容块为空"})
+        elif sim >= agree_sim:
+            result.update({"verdict": "agree", "reason": f"与参考内容块文本一致（相似度 {sim:.2f}，位置 IoU {best_iou:.2f}）"})
+        else:
+            result.update({"verdict": "conflict", "reason": f"与参考内容块文本不一致（相似度 {sim:.2f}，位置 IoU {best_iou:.2f}）"})
+        return result
+    # 位置未对齐：文本兜底（同页内容中查找相同文本）
+    if loose and len(loose) >= 4:
+        matches = [
+            m
+            for m in other.find_string(text)
+            if (m.get("page_idx") == page_idx and m.get("origin") in ("block", "cell", "table_html")) or m.get("origin") == "markdown"
+        ]
+        if matches:
+            match = matches[0]
+            result.update({
+                "match_type": "text",
+                "verdict": "agree",
+                "similarity": 1.0,
+                "ref_text": text,
+                "ref_block": _loc_from_match(match),
+                "reason": f"参考任务{('（' + str(match.get('origin_label')) + '）') if match.get('origin_label') else ''}中找到相同文本（位置不重合）",
+            })
+            return result
+        result.update({"verdict": "ref_not_found", "reason": "参考任务中未找到同位置或相同文本的内容块"})
+        return result
+    if not text.strip():
+        result.update({"verdict": "ref_empty", "reason": "空内容块，参考任务无可比文本"})
+    else:
+        result.update({"verdict": "ref_not_found", "reason": "参考任务中未找到同位置或相同文本的内容块"})
+    return result
+
+
+def assess_blocks(
+    *,
+    owner: Corpus,
+    other: Corpus | None,
+    role: str,
+    human_blocks: dict[str, Any],
+    thresholds: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """对某一任务的非表格内容块逐块评估（状态：绿/黄/红/灰，与单元格同一套三色口径）。"""
+    assessments: list[dict[str, Any]] = []
+    blocks = owner.blocks_payload.get("blocks") or []
+    owner_task = owner.task_id
+    for block in blocks:
+        block_id = str(block.get("block_id") or "")
+        human_key = f"{owner_task}:{block_id}"
+        human = human_blocks.get(human_key)
+        text = str(block.get("text") or "")
+        btype = str(block.get("type") or "unknown")
+        sub_type = block.get("sub_type")
+        is_empty = not text.strip()
+        is_image = btype in ("image", "chart", "seal") or sub_type == "seal"
+        has_bbox = bool(block.get("bbox"))
+        ref = match_block_to_other(block, owner, other, thresholds) if other is not None else None
+        text_layer_agree: bool | None = None
+        if owner.pdf_text_layer_independent and len(normalize_loose(text)) >= 2:
+            layer = owner.text_layer_pages.get(int(block.get("page_idx", 0) or 0), "")
+            text_layer_agree = normalize_loose(text) in normalize_loose(layer) if layer else None
+
+        reasons: list[dict[str, str]] = []
+        status = "yellow"
+        basis = "single_source"
+        display_text = text
+
+        def add(code: str, level: str, message: str) -> None:
+            reasons.append({"code": code, "level": level, "text": message})
+
+        corroborations: list[str] = []
+        if ref is not None:
+            verdict = ref["verdict"]
+            if verdict == "agree":
+                if ref["independent"]:
+                    corroborations.append("reference")
+                    add("ref_agree", "ok", f"参考任务（{other.tier if other else ''}）{ref['reason']}，构成独立印证")
+                else:
+                    add("ref_same_source", "warn", f"参考任务{ref['reason']}，但同档位/同解析模式复跑不算独立来源")
+            elif verdict == "conflict":
+                add("ref_conflict", "error", ref["reason"])
+            elif verdict == "ref_has_text":
+                add("ref_has_text", "warn", ref["reason"])
+            elif verdict == "ref_empty":
+                add("ref_empty", "warn", ref["reason"])
+            elif verdict == "ref_not_found":
+                add("ref_not_found", "warn", ref["reason"])
+        if text_layer_agree:
+            corroborations.append("pdf_text_layer")
+            add("text_layer_agree", "ok", "PDF 文本层中也能找到该内容块文本，构成独立印证")
+        elif text_layer_agree is False:
+            add("text_layer_diff", "warn", "PDF 文本层中未找到该内容块文本")
+
+        if is_empty and is_image:
+            status, basis = "neutral", "image"
+            add("image_block", "info", f"图像块（{sub_type or btype}），无文本可复核")
+        elif is_empty:
+            if ref is not None and ref["verdict"] == "ref_has_text":
+                status, basis = "yellow", "ref_has_text"
+            else:
+                status, basis = "neutral", "empty"
+                add("empty", "info", "空内容块，无需复核")
+        elif not has_bbox:
+            if corroborations:
+                status, basis = "green", "corroborated"
+                add("corroborated", "ok", "文本兜底找到独立来源一致证据，判为确定")
+            else:
+                status, basis = "yellow", "no_bbox"
+                add("no_bbox", "warn", "内容块缺少 bbox，无法在页图定位/按位置对齐，需人工复核")
+            if ref is not None and ref["verdict"] == "conflict":
+                status, basis = "red", "cross_conflict"
+        elif ref is not None and ref["verdict"] == "conflict":
+            status, basis = "red", "cross_conflict"
+        elif corroborations:
+            status, basis = "green", "corroborated"
+            add("corroborated", "ok", "存在独立来源一致证据，判为确定")
+        else:
+            status, basis = "yellow", "single_source"
+            add("needs_review", "warn", "仅单一来源（或参考任务未找到同位置/相同文本），需人工复核后才能确定")
+
+        if isinstance(human, dict) and human.get("action") in ("confirmed", "modified", "flagged"):
+            action = human["action"]
+            if action == "confirmed":
+                status, basis = "green", "human_confirmed"
+                add("human_confirmed", "ok", f"制单员 {human.get('reviewer') or '（未署名）'} 已确认")
+            elif action == "modified":
+                status, basis = "green", "human_modified"
+                display_text = str(human.get("value", ""))
+                add("human_modified", "ok", f"制单员 {human.get('reviewer') or '（未署名）'} 修改为：{_short(display_text, 80)}")
+            elif action == "flagged":
+                status, basis = "red", "human_flagged"
+                add("human_flagged", "error", f"制单员 {human.get('reviewer') or '（未署名）'} 标记存疑/需复核")
+            if human.get("note"):
+                add("human_note", "info", f"复核备注：{human['note']}")
+        if basis == "corroborated" and is_empty:
+            status, basis = "neutral", "empty"
+
+        assessments.append(
+            {
+                "role": role,
+                "task_id": owner_task,
+                "block_id": block_id,
+                "human_key": human_key,
+                "page_idx": block.get("page_idx"),
+                "type": btype,
+                "sub_type": sub_type,
+                "type_label": block_type_label(btype, sub_type),
+                "index": block.get("index"),
+                "parent_table_index": block.get("parent_table_index"),
+                "bbox": block.get("bbox"),
+                "source_bbox": block.get("source_bbox") or block.get("bbox"),
+                "text": text,
+                "display_text": display_text,
+                "empty": is_empty,
+                "is_image": is_image,
+                "has_bbox": has_bbox,
+                "image_path": block.get("image_path") or "",
+                "status": status,
+                "status_label": STATUS_LABELS[status],
+                "status_icon": STATUS_ICONS[status],
+                "basis": basis,
+                "tier": owner.tier,
+                "reasons": reasons,
+                "evidence": {
+                    "reference": ref,
+                    "text_layer": {
+                        "available": bool(owner.text_layer_pages),
+                        "independent": owner.pdf_text_layer_independent,
+                        "agree": text_layer_agree,
+                    },
+                    "model_signal": {"available": False, "confidence": None, "note": "内容块未提供字段级模型置信度；LLM 引用核验作为独立证据在字段级展示。"},
+                },
+                "human": human if isinstance(human, dict) else None,
+            }
+        )
+    return assessments
+
+
+def compare_blocks(primary: Corpus, ref: Corpus, thresholds: dict[str, Any]) -> dict[str, Any]:
+    """跨来源非表格内容块对齐：同页位置重叠配对 + 文本相似度比较，列出不一致/仅单侧明细。"""
+    match_min = float(thresholds.get("block_match_iou", 0.35))
+    agree_sim = float(thresholds.get("cell_agree_similarity", 0.8))
+    p_blocks = [b for b in (primary.blocks_payload.get("blocks") or []) if b.get("bbox")]
+    r_blocks = [b for b in (ref.blocks_payload.get("blocks") or []) if b.get("bbox")]
+    pages = sorted({int(b.get("page_idx", 0) or 0) for b in p_blocks} | {int(b.get("page_idx", 0) or 0) for b in r_blocks})
+    stats = {"compared": 0, "agree": 0, "conflict": 0, "text_mismatch": 0, "only_primary": 0, "only_reference": 0, "both_empty": 0, "paired": 0}
+    all_items: list[dict[str, Any]] = []
+    page_reports: list[dict[str, Any]] = []
+    for page_idx in pages:
+        pb = [b for b in p_blocks if int(b.get("page_idx", 0) or 0) == page_idx]
+        rb = [b for b in r_blocks if int(b.get("page_idx", 0) or 0) == page_idx]
+        used: set[int] = set()
+        page_stats = {"compared": 0, "agree": 0, "conflict": 0, "text_mismatch": 0, "only_primary": 0, "only_reference": 0, "both_empty": 0, "paired": 0}
+        page_items: list[dict[str, Any]] = []
+
+        for p_blk in pb:
+            best_index = None
+            best_score = 0.0
+            best_iou = 0.0
+            for index, r_blk in enumerate(rb):
+                if index in used:
+                    continue
+                score, iou = _block_position_score(p_blk, r_blk)
+                if r_blk.get("type") == p_blk.get("type"):
+                    score += 0.03
+                if score > best_score:
+                    best_index, best_score, best_iou = index, score, iou
+            p_text = str(p_blk.get("text") or "")
+            p_loose = normalize_loose(p_text)
+            p_has = bool(p_text.strip())
+            if best_index is None or best_score < match_min:
+                if p_has:
+                    page_stats["only_primary"] += 1
+                    page_items.append({
+                        "status": "only_primary", "page_idx": page_idx, "iou": None, "similarity": None,
+                        "primary": _block_brief(p_blk), "reference": None,
+                        "reason": "参考任务同位置未找到对应内容块",
+                    })
+                continue
+            r_blk = rb[best_index]
+            used.add(best_index)
+            page_stats["paired"] += 1
+            r_text = str(r_blk.get("text") or "")
+            r_loose = normalize_loose(r_text)
+            r_has = bool(r_text.strip())
+            if not p_has and not r_has:
+                page_stats["compared"] += 1
+                page_stats["agree"] += 1
+                page_stats["both_empty"] += 1
+                continue
+            page_stats["compared"] += 1
+            sim = 1.0 if p_loose and p_loose == r_loose else text_similarity(p_text, r_text)
+            if not p_has or not r_has:
+                page_stats["text_mismatch"] += 1
+                page_items.append({
+                    "status": "text_missing", "page_idx": page_idx, "iou": round(best_iou, 3), "similarity": round(sim, 3),
+                    "primary": _block_brief(p_blk), "reference": _block_brief(r_blk),
+                    "reason": "一方有文本、另一方为空（可能漏识别或块类型不同）",
+                })
+            elif sim >= agree_sim:
+                page_stats["agree"] += 1
+            else:
+                page_stats["conflict"] += 1
+                page_items.append({
+                    "status": "conflict", "page_idx": page_idx, "iou": round(best_iou, 3), "similarity": round(sim, 3),
+                    "primary": _block_brief(p_blk), "reference": _block_brief(r_blk),
+                    "reason": f"内容块文本不一致（相似度 {sim:.2f}，位置 IoU {best_iou:.2f}）",
+                })
+        for index, r_blk in enumerate(rb):
+            if index in used:
+                continue
+            if str(r_blk.get("text") or "").strip():
+                page_stats["only_reference"] += 1
+                page_items.append({
+                    "status": "only_reference", "page_idx": page_idx, "iou": None, "similarity": None,
+                    "primary": None, "reference": _block_brief(r_blk),
+                    "reason": "主任务同位置未找到对应内容块",
+                })
+        for key in stats:
+            stats[key] += page_stats[key]
+        all_items.extend(page_items)
+        page_reports.append({"page_idx": page_idx, "stats": page_stats, "items": page_items[:60]})
+    return {
+        "stats": stats,
+        "pages": page_reports,
+        "items": all_items[:120],
+        "note": "非表格内容块按同页位置重叠（IoU/包含度，阈值 thresholds.block_match_iou）配对，再比较文本相似度（≥ cell_agree_similarity 判一致）；仅单侧/文本不一致的列在明细中。",
+    }
+
+
+def build_structured_final_document(
+    *,
+    task_id: str,
+    task_dir: Path,
+    task_meta: dict[str, Any],
+    data: Any,
+    human_state: dict[str, Any],
+) -> dict[str, Any]:
+    """构造 structured_final.json：最终确认版 data + 每个字段的来源（block_id/bbox/cell_id/quote）+ 人工记录。"""
+    from .corpus import build_corpus
+    from .validator import flatten_json_paths
+
+    merged, applied, warnings = apply_human_to_data(data, human_state.get("fields") or {})
+    corpus = None
+    try:
+        corpus = build_corpus(task_dir, task_meta)
+    except Exception:  # noqa: BLE001 - 来源导出失败不应阻断最终版导出
+        corpus = None
+    sources: dict[str, list[dict[str, Any]]] = {}
+    for path, value in flatten_json_paths(merged):
+        if isinstance(value, (list, dict)):
+            continue
+        if value is None or (isinstance(value, str) and not value.strip()):
+            continue
+        human = (human_state.get("fields") or {}).get(path)
+        if isinstance(human, dict) and human.get("action") == "modified":
+            sources[path] = [{
+                "origin": "human",
+                "origin_label": "人工修改",
+                "block_id": None,
+                "block_type": None,
+                "cell_id": None,
+                "page_idx": None,
+                "bbox": None,
+                "source_bbox": None,
+                "layout_bbox": None,
+                "quote": None,
+                "match": "human_modified",
+                "reviewer": human.get("reviewer") or "",
+                "value": value,
+                "original_value": human.get("original_value"),
+            }]
+            continue
+        if corpus is None:
+            continue
+        ground = corpus.ground_value(value)
+        entries: list[dict[str, Any]] = []
+        for match in (ground.get("matches") or [])[:5]:
+            entries.append({
+                "origin": match.get("origin"),
+                "origin_label": match.get("origin_label"),
+                "block_id": match.get("block_id"),
+                "block_type": match.get("block_type"),
+                "sub_type": match.get("sub_type"),
+                "cell_id": match.get("cell_id"),
+                "table_index": match.get("table_index"),
+                "row": match.get("row"),
+                "col": match.get("col"),
+                "page_idx": match.get("page_idx"),
+                "bbox": match.get("bbox"),
+                "source_bbox": match.get("source_bbox", match.get("bbox")),
+                "layout_bbox": match.get("layout_bbox"),
+                "quote": match.get("quote"),
+                "match": match.get("match"),
+            })
+        if entries:
+            sources[path] = entries
+    return {
+        "schema": "workbench.structured_final",
+        "version": 1,
+        "task_id": task_id,
+        "generated_at": _now(),
+        "note": "data 为最终确认版数据（已合并人工修改）；sources 为每个叶子字段的来源证据（非表格块 block_id / 单元格 cell_id / 表格 HTML / 文本层 / Markdown 及其 bbox）；human 为人工复核记录摘要。",
+        "data": merged,
+        "sources": sources,
+        "human": {
+            "reviewer": human_state.get("reviewer") or "",
+            "updated_at": human_state.get("updated_at") or "",
+            "fields": human_state.get("fields") or {},
+            "cells": human_state.get("cells") or {},
+            "blocks": human_state.get("blocks") or {},
+            "applied_paths": applied,
+            "warnings": warnings,
+        },
+    }
+

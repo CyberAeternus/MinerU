@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .corpus import Corpus
+from .corpus import Corpus, Unit
 from .rules import canonical_for_key, load_rules_config
 from .util import normalize_exact, normalize_loose
 
@@ -127,7 +127,7 @@ def _compile(pattern: str, flags: set[str]) -> re.Pattern[str] | None:
 
 
 def _provenance(unit: Any, quote: str, match: str = "template") -> dict[str, Any]:
-    """模板表达式命中的来源记录。"""
+    """模板表达式命中的来源记录（含内容块 block_id 与坐标）。"""
     return {
         "origin": unit.origin,
         "page_idx": unit.page_idx,
@@ -135,10 +135,46 @@ def _provenance(unit: Any, quote: str, match: str = "template") -> dict[str, Any
         "row": unit.row,
         "col": unit.col,
         "cell_id": unit.cell_id,
+        "block_id": unit.block_id,
+        "block_type": unit.block_type,
         "bbox": unit.bbox,
+        "source_bbox": unit.bbox,
+        "layout_bbox": unit.meta.get("layout_bbox") or unit.bbox,
         "quote": (quote or unit.text or "")[:200],
         "match": match,
     }
+
+
+def _unit_matches_types(unit: Any, want: set[str]) -> bool:
+    """判断非表格内容块是否属于指定类型（type 或 sub_type，如 seal）。"""
+    btype = str(unit.block_type or unit.meta.get("block_type") or "").lower()
+    sub_type = str(unit.meta.get("sub_type") or "").lower()
+    return (btype in want) or (bool(sub_type) and sub_type in want)
+
+
+def _filter_units(units: list[Any], options: dict[str, str] | None) -> list[Any]:
+    """按表达式选项过滤检索单元：`source:block|cell|markdown`、`types:text,doc_title,seal`。
+
+    `source:block` 只查非表格内容块；给出 `types` 时只保留对应类型的非表格内容块。
+    """
+    opts = options or {}
+    source = str(opts.get("source") or "").strip().lower()
+    types_raw = str(opts.get("types") or "").strip().lower()
+    if source:
+        if source in ("block", "blocks", "non_table", "nontable"):
+            units = [u for u in units if u.origin == "block"]
+        elif source in ("block+cell", "both", "block_cell"):
+            units = [u for u in units if u.origin in ("block", "cell", "table_html")]
+        elif source in ("cell", "cells", "table", "tables"):
+            units = [u for u in units if u.origin in ("cell", "table_html")]
+        elif source in ("markdown", "md"):
+            units = [u for u in units if u.origin == "markdown"]
+        elif source in ("text_layer", "textlayer", "layer"):
+            units = [u for u in units if u.origin == "pdf_text_layer"]
+    if types_raw:
+        want = {t.strip() for t in types_raw.split(",") if t.strip()}
+        units = [u for u in units if u.origin == "block" and _unit_matches_types(u, want)]
+    return units
 
 
 def _ordered_units(corpus: Corpus, *, include_markdown: bool = True) -> list[Any]:
@@ -235,8 +271,9 @@ def _extract_from_candidate(display_text: str, label_exact: str, pattern: re.Pat
         if match is None:
             return None
         value = match.group(1) if match.lastindex else match.group(0)
-        if not (value or "").strip() or _is_label_like(value):
+        if not (value or "").strip():
             return None
+        # 显式 value 正则命中的值由正则负责约束，不再用“像标签”的启发式拒绝（如 OCR / LODZ 等全大写值）
         return value.strip(), (match.group(0) or "").strip()
     if not rest.strip():
         return None
@@ -270,13 +307,21 @@ def _extract_from_neighbor(neighbor: Any, pattern: re.Pattern[str] | None, max_l
     return value, nb_clean[:max_len]
 
 
-def _search_label(corpus: Corpus, labels: list[str], value_pattern: str, max_len: int, flags: set[str]) -> tuple[Any, str, str] | None:
+def _search_label(
+    corpus: Corpus,
+    labels: list[str],
+    value_pattern: str,
+    max_len: int,
+    flags: set[str],
+    options: dict[str, str] | None = None,
+) -> tuple[Any, str, str] | None:
     """按标签顺序在语料中查找值；返回 (unit, value, quote) 或 None。
 
-    取值优先级：同单元格标签之后的文本 → 下方相邻单元格 → 右侧相邻单元格。
+    取值优先级：同单元格/内容块标签之后的文本 → 下方相邻单元格 → 右侧相邻单元格。
+    可用 `source:block` 限定只查非表格内容块，`types:text,doc_title` 限定内容块类型。
     """
     pattern = _compile(value_pattern, flags) if value_pattern else None
-    units = _ordered_units(corpus)
+    units = _filter_units(_ordered_units(corpus), options)
     for label in labels:
         label = label.strip()
         if not label:
@@ -307,12 +352,12 @@ def _looks_like_noise(value: str) -> bool:
     return False
 
 
-def _extract_regex(corpus: Corpus, pattern_text: str, group: int, flags: set[str]) -> tuple[Any, str, str] | None:
-    """在语料中正则搜索，返回 (unit, value, quote)。"""
+def _extract_regex(corpus: Corpus, pattern_text: str, group: int, flags: set[str], options: dict[str, str] | None = None) -> tuple[Any, str, str] | None:
+    """在语料中正则搜索，返回 (unit, value, quote)；支持 `source`/`types` 过滤（如只查非表格内容块）。"""
     pattern = _compile(pattern_text, flags)
     if pattern is None:
         return None
-    for unit in _ordered_units(corpus):
+    for unit in _filter_units(_ordered_units(corpus), options):
         text = _strip_html(unit.text) if unit.origin == "markdown" else unit.text
         match = pattern.search(text)
         if match is None:
@@ -327,6 +372,48 @@ def _extract_regex(corpus: Corpus, pattern_text: str, group: int, flags: set[str
         if value:
             return unit, value, match.group(0).strip()
     return None
+
+
+def _extract_from_block(corpus: Corpus, block_id: str, pattern_text: str, group: int, flags: set[str]) -> tuple[Any, str, str] | None:
+    """从指定 block_id 的非表格内容块取文本（或按正则提取），返回 (unit, value, quote)。"""
+    blocks = corpus.blocks_payload.get("blocks") if isinstance(corpus.blocks_payload, dict) else None
+    target = next((b for b in (blocks or []) if isinstance(b, dict) and str(b.get("block_id")) == str(block_id)), None)
+    if target is None:
+        return None
+    text = str(target.get("text") or "")
+    if not text.strip():
+        return None
+    if pattern_text:
+        pattern = _compile(pattern_text, flags)
+        if pattern is None:
+            return None
+        match = pattern.search(text)
+        if match is None:
+            return None
+        try:
+            value = match.group(group)
+        except (IndexError, re.error):
+            value = match.group(0)
+        if value is None:
+            value = match.group(0)
+        value = value.strip()
+        quote = match.group(0).strip()
+    else:
+        value = text.strip()
+        quote = text.strip()[:200]
+    if not value:
+        return None
+    unit = Unit(
+        unit_id=f"block:{target.get('block_id')}",
+        origin="block",
+        text=text,
+        page_idx=target.get("page_idx"),
+        bbox=target.get("source_bbox") or target.get("bbox"),
+        block_id=target.get("block_id"),
+        block_type=target.get("type"),
+        meta={"block_type": target.get("type"), "sub_type": target.get("sub_type"), "layout_bbox": target.get("bbox")},
+    )
+    return unit, value, quote
 
 
 def build_table_rows(corpus: Corpus, table_index: str | None, header_row: int = 0, header_mode: str = "first") -> tuple[list[dict[str, Any]] | None, str]:
@@ -456,9 +543,10 @@ def evaluate_template(template: Any, corpus: Corpus, config: dict[str, Any], pro
                 group = int(options.get("group", "1"))
             except ValueError:
                 group = 1
-            found = _extract_regex(corpus, arg, group, flags)
+            found = _extract_regex(corpus, arg, group, flags, options)
             if found is None:
-                unresolved.append(f"{path}（regex 未匹配：{arg[:60]}）")
+                scope = f"[source={options.get('source')}|types={options.get('types')}]" if (options.get("source") or options.get("types")) else ""
+                unresolved.append(f"{path}（regex 未匹配{scope}：{arg[:60]}）")
                 return None
             unit, value, quote = found
             evidence.append({"path": path, "quote": quote, "page": unit.page_idx, "table_index": unit.table_index, "row": unit.row, "col": unit.col, "cell_id": unit.cell_id, "match": "regex", **_prov_origin(unit)})
@@ -471,12 +559,26 @@ def evaluate_template(template: Any, corpus: Corpus, config: dict[str, Any], pro
                 max_len = int(options.get("max", "40"))
             except ValueError:
                 max_len = 40
-            found = _search_label(corpus, labels, pattern, max_len, flags)
+            found = _search_label(corpus, labels, pattern, max_len, flags, options)
             if found is None:
-                unresolved.append(f"{path}（未找到标签 {labels[0] if labels else arg!r} 的值）")
+                scope = f"[source={options.get('source')}|types={options.get('types')}]" if (options.get("source") or options.get("types")) else ""
+                unresolved.append(f"{path}（未找到标签 {labels[0] if labels else arg!r} 的值{scope}）")
                 return None
             unit, value, quote = found
             evidence.append({"path": path, "quote": quote, "page": unit.page_idx, "table_index": unit.table_index, "row": unit.row, "col": unit.col, "cell_id": unit.cell_id, "match": "label", **_prov_origin(unit)})
+            return value
+        if name == "block":
+            try:
+                group = int(options.get("group", "1") or 1)
+            except ValueError:
+                group = 1
+            pattern_text = options.get("value") or options.get("regex") or ""
+            found = _extract_from_block(corpus, arg, pattern_text, group, flags)
+            if found is None:
+                unresolved.append(f"{path}（内容块 {arg} 不存在、无文本或未匹配）")
+                return None
+            unit, value, quote = found
+            evidence.append({"path": path, "quote": quote, "page": unit.page_idx, "table_index": None, "row": None, "col": None, "cell_id": None, "match": "block", **_prov_origin(unit)})
             return value
         if name == "table_rows":
             header_row = 0
@@ -524,5 +626,15 @@ def evaluate_template(template: Any, corpus: Corpus, config: dict[str, Any], pro
 
 
 def _prov_origin(unit: Any) -> dict[str, Any]:
-    """来源单元的类型标签。"""
-    return {"origin": unit.origin, "source_label": {"cell": "单元格块", "table_html": "表格 HTML", "block": "文本块", "markdown": "Markdown", "pdf_text_layer": "PDF 文本层"}.get(unit.origin, unit.origin)}
+    """来源单元的来源标签、内容块 block_id 与坐标（写入 evidence / structured_final）。"""
+    return {
+        "origin": unit.origin,
+        "origin_label": {"cell": "单元格块", "table_html": "表格 HTML", "block": "非表格内容块", "markdown": "Markdown", "pdf_text_layer": "PDF 文本层"}.get(unit.origin, unit.origin),
+        "source_label": {"cell": "单元格块", "table_html": "表格 HTML", "block": "非表格内容块", "markdown": "Markdown", "pdf_text_layer": "PDF 文本层"}.get(unit.origin, unit.origin),
+        "block_id": unit.block_id,
+        "block_type": unit.block_type,
+        "sub_type": unit.meta.get("sub_type"),
+        "bbox": unit.bbox,
+        "source_bbox": unit.bbox,
+        "layout_bbox": unit.meta.get("layout_bbox") or unit.bbox,
+    }

@@ -2,10 +2,10 @@
 
 独立的 Web 工作台（默认 `127.0.0.1:7861`，不修改原版 Gradio WebUI / 7860），面向真实制单员复核场景：
 
-- **① 单元格定位**：原始页图 + 表格框/单元格 bbox 叠加（按复核状态着色），点击查看 text/html/行列/跨度/页码/坐标；整表浏览器（保留 rowspan/colspan）与复制。
-- **② 提示词结构化 JSON**：提示词 + 目标结构示例 / JSON Schema → LLM（OpenAI 兼容，可选）或离线模板（确定性，无 LLM 兜底）生成自定义结构 JSON；容错解析、Schema 校验、引用核验、历史重跑、可编辑保存。
-- **③ 复核对比与置信度**：跨来源（standard vs basic、PDF 文本层、结构化交叉抽取、规则勾稽）对比 + 字段/单元格三色分级（绿/黄/红 + 图标文字双标识）+ 人工确认/修改/标记闭环 + 最终确认版导出。
-- **④ 输出与下载**：markdown / middle_json / structured_content / table_cells / `_structured.json` / `_structured_final.json` / plan / run_log / task.log / review / 叠加图。
+- **① 内容块定位（表格单元格 + 非表格内容块）**：原始页图 + 表格框/单元格 bbox + 非表格内容块（text/doc_title/header/page_number/list/image(seal)/table_caption/table_footnote 等）点虚线 bbox 叠加（按复核状态着色）；可切换 全部 / 仅表格单元格 / 仅非表格内容块；点击查看类型、text/html、行列/跨度、block_id、bbox、页码、坐标；整表浏览器（保留 rowspan/colspan）、非表格块列表（按页/类型/状态筛选、复制）与复制。
+- **② 提示词结构化 JSON**：提示词 + 目标结构示例 / JSON Schema → LLM（OpenAI 兼容，可选）或离线模板（确定性，无 LLM 兜底）生成自定义结构 JSON；识别语料含非表格内容块（block_id/类型/页/文本），字段来源可指向单元格或内容块 block_id；容错解析、Schema 校验、引用核验、历史重跑、可编辑保存。
+- **③ 复核对比与置信度**：跨来源（standard vs basic、PDF 文本层、结构化交叉抽取、规则勾稽）对比 + 字段/单元格/非表格内容块统一三色分级（绿/黄/红 + 图标文字双标识）+ 人工确认/修改/标记闭环 + 最终确认版导出（含每字段来源 block_id/bbox/cell_id/quote）。
+- **④ 输出与下载**：markdown / middle_json / structured_content / table_cells / document_blocks / `_structured.json` / `_structured_final.json` / plan / run_log / task.log / review / 叠加图。
 - **执行方案与逻辑**：每次解析（开始前展示计划、结束后对照实际与耗时/偏差）、每次提示词生成、每次复核都显式给出「本次执行方案」与可读逻辑，写入任务目录 `plan.json` / `run_log.json`。
 
 ## 快速启动
@@ -42,16 +42,17 @@ workbench/
     util.py            原子写、文本归一化、JSON 容错提取、金额/日期/中文大写/bbox 工具
     validator.py       JSON Schema 子集校验 + 示例推断（宽松结构校验）
     cells.py           表格 HTML/纯文本栅格化、单元格记录归一化、附加 *table_cells*.json 容错读取
-    pages.py           pypdfium2 页图渲染（DocVortex 共享锁）、原文逆变换投影、状态叠加图 PNG
-    corpus.py          识别结果语料（单元格/表格 HTML/文本块/Markdown/PDF 文本层）与值接地
+    blocks.py          非表格内容块提取（text/doc_title/header/footer/page_number/list/image(seal)/equation/table_caption/table_footnote）→ document_blocks.json、类型标签与统计
+    pages.py           pypdfium2 页图渲染（DocVortex 共享锁）、原文逆变换投影、状态叠加图 PNG（单元格实线 + 内容块点虚线）
+    corpus.py          识别结果语料（单元格/表格 HTML/非表格内容块/Markdown/PDF 文本层）与值接地（带 cell_id / block_id / bbox）
     rules.py           可配置规则集：字段格式、金额勾稽、明细合计、大写金额等
-    review.py          跨来源对比、字段/单元格三色分级、人工确认状态与最终版合并
-    offline.py         离线模板表达式（{{label}} / {{regex}} / {{table_rows}} / {{field}}）与内置同义标签
+    review.py          跨来源对比（表格/单元格/内容块）、字段/单元格/内容块三色分级、人工确认状态、structured_final 来源导出
+    offline.py         离线模板表达式（{{label}} / {{regex}} / {{block:p0-b1}} / {{table_rows}} / {{field}}，支持 source:block / types:…）与内置同义标签
     llm.py             OpenAI 兼容调用、本机探测（Ollama/LM Studio 等）、错误映射、密钥脱敏
     prompt_mode.py     上下文裁剪、提示词消息、LLM 抽取重试、运行记录、run_log
   config/rules.json    默认规则档案（generic / invoice / waybill）与阈值
   static/              单页前端（index.html / styles.css / app.js，无外部依赖）
-  tests/test_workbench.py  34 个核心逻辑与 API 冒烟测试
+  tests/test_workbench.py  40 个核心逻辑与 API 冒烟测试
 ```
 
 ## 提示词模式
@@ -62,7 +63,7 @@ workbench/
 
 - 配置：页面 ② 填写 base_url / model / api_key（**api_key 只在本次请求内存中使用，不落盘、不写日志、不回显**）；或环境变量。
 - 本机探测：启动时及 `/api/llm/status` 并行探测 Ollama(11434)、LM Studio(1234)、本地 OpenAI 兼容服务(8000/8080) 和已配置环境变量；页面顶部状态胶囊与左下卡片明确提示是否可用及如何配置。
-- 流程：识别结果按字符预算裁剪（默认 12000 字符 ≈ 5~6k token；顺序：文档信息+页图尺寸 → 单元格行列文本 → 表格 HTML → Markdown，超出从后往前截断）→ 系统提示词要求只输出 `{"data":..., "evidence":[{"path","quote","page"}], "uncertain":[...]}` → 调用 `/chat/completions`（`response_format=json_object`，服务不支持时自动去掉重试）→ 容错解析 JSON（去围栏/提取平衡括号/修尾逗号）→ 按 Schema 校验；解析或校验失败时带错误信息重试（默认 2 次）→ 逐条核验 `evidence.quote` 是否真实存在于识别结果。
+- 流程：识别结果按字符预算裁剪（默认 12000 字符 ≈ 5~6k token；顺序：文档信息+页图尺寸 → **非表格内容块**（block_id/类型/页/bbox/文本）→ 单元格行列文本 → 表格 HTML → Markdown，超出从后往前截断）→ 系统提示词要求只输出 `{"data":..., "evidence":[{"path","quote","page","block_id"?}], "uncertain":[...]}`（非表格块字段须填 `block_id`）→ 调用 `/chat/completions`（`response_format=json_object`，服务不支持时自动去掉重试）→ 容错解析 JSON（去围栏/提取平衡括号/修尾逗号）→ 按 Schema 校验；解析或校验失败时带错误信息重试（默认 2 次）→ 逐条核验 `evidence.quote` 是否真实存在于识别结果，且若给出 `block_id` 必须真实存在于非表格内容块中（`block_exists`）。
 - 错误处理：未配置、连接失败（约 2 秒内快速失败）、超时、401/403、404、429、5xx 均给出中文可读错误，不挂死；错误消息已脱敏。
 - 无 LLM 时页面明确告知并提供“离线模板映射”兜底。
 
@@ -76,12 +77,19 @@ workbench/
 | `{{label:标签1;;标签2\|value:正则}}` | 按标签找值：同单元格标签后文本，或标签单元格的下方/右侧相邻单元格；`value:` 用正则（必须紧跟标签/匹配整个相邻单元格，避免抓到远处数字）；不写 `value:` 时取标签后文本（`\|max:N` 截断） |
 | `{{regex:正则\|group:1\|flags:i}}` | 在识别结果中正则搜索 |
 | `{{table_rows\|table:9\|header:0}}` | 把表格转为“表头→值”的对象数组；`header:none` 输出行数组 |
+| `\|source:block`（选项） | 限定 `label` / `regex` 只查**非表格内容块**（`source:cell` 只查表格单元格/表格 HTML，`both` 两者，`markdown` / `text_layer` 同理） |
+| `\|types:text,doc_title,seal`（选项） | 只保留指定类型/sub_type 的非表格内容块（`types` 隐含仅内容块） |
+| `{{block:p0-b1}}` / `{{block:p0-b1\|value:正则\|group:1}}` | 直接引用指定 block_id 的整个文本，或在其文本内按正则提取；evidence 记录该 block_id/block_type/bbox |
 | `{{none}}` | 显式 null |
 | 混合文本 `"单号：{{regex:...}}"` | 字符串插值 |
 
 留空模板时按目标结构示例的键自动生成；未匹配的表达式输出 `null` 并列入 `unresolved`。离线结果每个值都带来源单元格 provenance，复核阶段再独立接地。
 
-**与 LLM 模式的区别**：离线模式不做语义理解与推理，只做版式化抽取（标签/正则/表格），结果确定可复现；LLM 模式能处理自由版式与归纳，但不确定、需要模型服务，结果必须经程序接地与交叉印证后才可能标绿。
+**与 LLM 模式的区别**：离线模式不做语义理解与推理，只做版式化抽取（标签/正则/内容块/表格），结果确定可复现；LLM 模式能处理自由版式与归纳，但不确定、需要模型服务，结果必须经程序接地与交叉印证后才可能标绿。
+
+离线 evidence 与 `structured_final.json` 的来源：
+- evidence 项包含 `origin`（cell / table_html / block / markdown / pdf_text_layer）、`block_id`、`block_type`、`sub_type`、`bbox`（叠加坐标）、`layout_bbox`、`cell_id`、`quote`、`match`。
+- `_structured_final.json` 为 `{schema:"workbench.structured_final", version:1, task_id, generated_at, data, sources, human}`：`data` 是合并人工修改后的最终数据；`sources[字段路径]` 是该字段的接地来源列表（`origin/block_id/block_type/cell_id/bbox/source_bbox/layout_bbox/quote/match`，人工修改字段为 `origin:"human"` 且保留原值）；`human` 记录复核人、确认/修改/标记与 `applied_paths`。
 
 ## 复核与可信度（说明、依据与误判边界）
 
@@ -128,6 +136,13 @@ workbench/
 - 表格对比：同页按 bbox 配对；网格行列一致时按 `(row,col,span)` 逐格比较，行列不一致（如 VLM 28×13 vs TSR 37×10）时只做文本包含比较，避免把不同网格误报为冲突；
 - 同源一致性：单元格块文本 vs 同位置表格 HTML 文本（同一次解析，不算独立来源，不一致标红）。
 
+### 非表格内容块复核规则
+
+- `document_blocks.json` 中的每个非表格块与单元格同一套三色口径：绿=与参考任务同页内容块按位置重叠（IoU/包含度，阈值 `block_match_iou` 默认 0.35）配对且文本一致（或位置不重合但文本兜底找到相同内容，或 PDF 文本层独立找到）→ 构成独立印证；或人工确认/修改。
+- 黄=单一来源、参考任务未找到同位置/相同文本、或缺少 bbox（无法定位/按位置对齐）；红=与参考内容块文本不一致（位置对齐但文本不同，如提运单表题 standard 俄文 vs basic `)`）、或人工标记存疑；灰=图像/印章块无文本或空块。
+- 跨来源 diff 的 `blocks` 部分按页列出配对与不一致明细（主/参考 block_id、类型、相似度、IoU、理由）；内容块人工操作（确认/修改/标记/重置）写入 `review.json` 的 `blocks` 桶，键为 `<task_id>:<block_id>`。
+- 内容块接地同样进入字段级复核：字段值在内容块中找到时，理由显示“内容块 p0-b5（text·p0）中找到”，定位标签可点击跳到页图高亮该 block_id；规则校验对来自内容块的字段值同样适用。
+
 ### 已知误判/局限
 
 1. 扫描件且只有单一来源（无另一档位、无 PDF 文本层）时只能全标黄，需人工确认或补一个参考任务；
@@ -136,7 +151,8 @@ workbench/
 4. 数值/日期重新格式化后采用规范化匹配；数值 0 或极短值的接地偏弱，会降级为待复核；
 5. 页面编辑 `structured.json` 后，LLM 证据引用会按新值重新接地，旧 quote 可能不再适用；
 6. 离线模板是版式化启发式（标签/相邻单元格/正则），对非固定版式可能取不到或取错字段，结果需复核确认；
-7. standard/advanced 的 VLM 表格没有 middle_json 扩展坐标，坐标来自附加 `table_cells.json`（`756d591b` 已合入本分支；`ParseResult.save` 自动写出，bbox 由本机表结构模型拟合/对齐，`localized=false` 时无 bbox）。工作台优先读 `extensions.mineru_table_cells`，否则扫描输出目录中含 `table_cells` 的 JSON 并容错解析；`localized=false`/`bbox=null` 的记录跳过并说明；`signals`（`ocr_match_mean_score`、`vlm_block_score`、`bbox_source`、`text_anchored`）仅作弱证据展示，不参与绿/黄/红判定。合并后用真实 standard 任务验证：发票 55 格、提运单 131 格，叠加/复核/交叉对比正常。
+7. 非表格内容块只覆盖 `middle_json` 中实际存在的块：若某页整页被识别为表格（如提运单），非表格块只有表题/表注/印章（3 块），其余内容在单元格/表格 HTML 中；无 bbox 的块只能列表浏览、判黄；图像/印章块的文本来自 OCR，可能是噪声（如 `ab P00 7`），需两档一致或人工确认；内容块文本与表格内文本未做去重。
+8. standard/advanced 的 VLM 表格没有 middle_json 扩展坐标，坐标来自附加 `table_cells.json`（`756d591b` 已合入本分支；`ParseResult.save` 自动写出，bbox 由本机表结构模型拟合/对齐，`localized=false` 时无 bbox）。工作台优先读 `extensions.mineru_table_cells`，否则扫描输出目录中含 `table_cells` 的 JSON 并容错解析；`localized=false`/`bbox=null` 的记录跳过并说明；`signals`（`ocr_match_mean_score`、`vlm_block_score`、`bbox_source`、`text_anchored`）仅作弱证据展示，不参与绿/黄/红判定。合并后用真实 standard 任务验证：发票 55 格、提运单 131 格，叠加/复核/交叉对比正常。
 
 ## API 摘要
 
@@ -147,15 +163,15 @@ workbench/
 | POST | `/api/tasks` | multipart 上传（file, tier, page_range, ocr_mode, auto_start）；返回任务与执行方案 |
 | GET | `/api/tasks` `/api/tasks/{id}` | 列表 / 详情 |
 | POST | `/api/tasks/{id}/start` `/cancel`；DELETE `/api/tasks/{id}` | 确认开始 / 取消 / 删除 |
-| GET | `/api/tasks/{id}/log` `/plan` `/cells` `/artifacts` | 日志、执行方案与 run_log、单元格视图、产物列表 |
-| GET | `/api/tasks/{id}/pages/{page}/image` `/overlay/{page}.png?table=&statuses=&save=` | 页图、叠加图（可带复核状态着色并留档） |
+| GET | `/api/tasks/{id}/log` `/plan` `/cells` `/blocks` `/artifacts` | 日志、执行方案与 run_log、单元格视图、非表格内容块视图（读取/生成 output/document_blocks.json）、产物列表 |
+| GET | `/api/tasks/{id}/pages/{page}/image` `/overlay/{page}.png?table=&statuses=&mode=&save=` | 页图、叠加图（`mode=all\|cells\|blocks`，可带单元格+内容块复核状态着色并留档） |
 | GET | `/api/tasks/{id}/structured`；PUT 同路径 | 读取 / 保存编辑结构化 JSON |
 | POST | `/api/tasks/{id}/prompt` | 提示词模式（llm / offline） |
 | POST | `/api/offline/template` | 按示例生成离线模板 |
 | POST | `/api/tasks/{id}/review` | 运行复核（reference_task_id、profile、rules_config_text） |
-| POST | `/api/tasks/{id}/review/decision` | 人工 确认/修改/标记/重置（field 或 cell） |
+| POST | `/api/tasks/{id}/review/decision` | 人工 确认/修改/标记/重置（target=field / cell / block） |
 | GET | `/api/tasks/{id}/review/last` `/runs` `/runs/{run_id}` | 最近复核、运行历史 |
-| GET | `/api/tasks/{id}/files/{key}` | 下载：markdown / middle_json / structured_content / images.zip / table_cells / structured / structured_final / plan / run_log / task_log / review / review_last |
+| GET | `/api/tasks/{id}/files/{key}` | 下载：markdown / middle_json / structured_content / images.zip / table_cells / document_blocks / structured / structured_final（含 sources）/ plan / run_log / task_log / review / review_last |
 | GET | `/api/tasks/{id}/preview/markdown` `/preview/structured_content` `/output/{path}` | 预览与素材 |
 
 ## 安全与健壮性
@@ -172,7 +188,7 @@ C:\Users\Administrator\miniconda3\envs\mineru\python.exe -m pytest workbench/tes
 # 34 passed
 ```
 
-覆盖（34 个测试）：JSON 容错、Schema 校验/推断、单元格记录归一化与 sidecar 容错、规则（勾稽/日期/大写/箱号）、离线模板（标签/邻格/正则/表格/未解析）、字段与单元格分级（绿/黄/红/人工覆盖/LLM 引用弱信号/交叉抽取空值语义）、上下文裁剪、mock OpenAI 服务（重试、response_format 回退、401 与密钥脱敏、未配置/不可达）、执行方案偏差、API 冒烟。
+覆盖（40 个测试）：JSON 容错、Schema 校验/推断、单元格记录归一化与 sidecar 容错、**非表格内容块提取（类型/嵌套 content/公式/列表/印章/表题表注/旋转页逆变换/无 bbox）**、规则（勾稽/日期/大写/箱号）、离线模板（标签/邻格/正则/表格/未解析 + `source:block` / `types:` / `{{block:..}}` 与 block evidence）、字段/单元格/**内容块**分级（绿/黄/红/人工覆盖/LLM 引用弱信号/交叉抽取空值语义/块文本对齐与冲突）、**structured_final sources（block_id/bbox/human）**、上下文裁剪（含内容块节）、**LLM 引用 block_id 核验**、mock OpenAI 服务（重试、response_format 回退、401 与密钥脱敏、未配置/不可达）、执行方案偏差、API 冒烟（含 `/blocks`、document_blocks 下载、target=block 决策）。
 
 ## 与上游 / 其他 worker 的边界
 

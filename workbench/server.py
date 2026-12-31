@@ -304,6 +304,13 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
             raise ApiError(409, "task_not_ready", f"任务尚未成功完成（当前状态：{task.get('status')}）")
         return JSONResponse(manager.cells_view(task_id, refresh=bool(refresh)))
 
+    @api.get("/api/tasks/{task_id}/blocks")
+    def task_blocks(task_id: str, refresh: int = 0) -> JSONResponse:
+        task = manager.get_task(task_id)
+        if task.get("status") != "succeeded":
+            raise ApiError(409, "task_not_ready", f"任务尚未成功完成（当前状态：{task.get('status')}）")
+        return JSONResponse(manager.blocks_view(task_id, refresh=bool(refresh)))
+
     @api.get("/api/tasks/{task_id}/pages/{page_idx}/image")
     def page_image(task_id: str, page_idx: int) -> Response:
         directory = manager.task_dir(task_id)
@@ -314,13 +321,17 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
         return Response(data, media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
 
     @api.get("/api/tasks/{task_id}/overlay/{page_idx}.png")
-    def page_overlay(task_id: str, page_idx: int, table: str = "all", statuses: int = 0, save: int = 1) -> Response:
+    def page_overlay(task_id: str, page_idx: int, table: str = "all", statuses: int = 0, save: int = 1, mode: str = "all") -> Response:
         directory = manager.task_dir(task_id)
         task = manager.get_task(task_id)
         if task.get("status") != "succeeded":
             raise ApiError(409, "task_not_ready", "任务尚未成功完成，无法生成叠加图")
+        if mode not in ("all", "cells", "tables", "blocks"):
+            mode = "all"
         view = manager.cells_view(task_id)
+        blocks_payload = manager.blocks_view(task_id) if mode in ("all", "blocks") else None
         status_map: dict[str, str] | None = None
+        block_status_map: dict[str, str] | None = None
         if statuses:
             last = read_json_file(directory / "review_last.json", None)
             if isinstance(last, dict):
@@ -329,6 +340,11 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
                     for cell in last.get(bucket) or []:
                         if isinstance(cell, dict) and cell.get("task_id") == task_id and cell.get("cell_id"):
                             status_map[str(cell["cell_id"])] = str(cell.get("status") or "neutral")
+                block_status_map = {}
+                for bucket in ("blocks", "reference_blocks"):
+                    for blk in last.get(bucket) or []:
+                        if isinstance(blk, dict) and blk.get("task_id") == task_id and blk.get("block_id"):
+                            block_status_map[str(blk["block_id"])] = str(blk.get("status") or "neutral")
         data = pages_mod.render_overlay_png(
             directory,
             task,
@@ -337,6 +353,9 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
             statuses=status_map,
             table_filter=None if table in ("", "all") else table,
             save=bool(save),
+            blocks_payload=blocks_payload,
+            block_statuses=block_status_map,
+            mode=mode,
         )
         if data is None:
             raise ApiError(404, "overlay_unavailable", "该页无法生成叠加图（页图不可用）")
@@ -410,27 +429,38 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
         return export_path
 
     def _write_structured_final(task_id: str) -> Path | None:
-        """把人工修改合并进结构化 JSON 生成 structured_final.json。"""
+        """生成 structured_final.json：最终确认版 data + 每个字段来源（block_id/bbox/cell_id）+ 人工记录。"""
         directory = manager.task_dir(task_id)
         data = read_json_file(directory / "structured.json", None)
         if data is None:
             return None
+        task = manager.get_task(task_id)
         human = review_mod.load_human_state(directory)
-        merged, applied, warnings = review_mod.apply_human_to_data(data, human.get("fields") or {})
+        document = review_mod.build_structured_final_document(
+            task_id=task_id,
+            task_dir=directory,
+            task_meta=task,
+            data=data,
+            human_state=human,
+        )
         final_path = directory / "structured_final.json"
-        atomic_write_json(final_path, merged)
+        atomic_write_json(final_path, document)
         meta_path = directory / "structured_final.meta.json"
+        human_summary = document.get("human") or {}
+        fields_human = human.get("fields") or {}
         atomic_write_json(
             meta_path,
             {
-                "generated_at": now_iso(),
-                "human_applied_paths": applied,
-                "warnings": warnings,
-                "confirmed_fields": [p for p, r in (human.get("fields") or {}).items() if isinstance(r, dict) and r.get("action") == "confirmed"],
-                "modified_fields": [p for p, r in (human.get("fields") or {}).items() if isinstance(r, dict) and r.get("action") == "modified"],
-                "flagged_fields": [p for p, r in (human.get("fields") or {}).items() if isinstance(r, dict) and r.get("action") == "flagged"],
+                "generated_at": document.get("generated_at"),
+                "schema": document.get("schema"),
+                "human_applied_paths": human_summary.get("applied_paths") or [],
+                "warnings": human_summary.get("warnings") or [],
+                "confirmed_fields": [p for p, r in fields_human.items() if isinstance(r, dict) and r.get("action") == "confirmed"],
+                "modified_fields": [p for p, r in fields_human.items() if isinstance(r, dict) and r.get("action") == "modified"],
+                "flagged_fields": [p for p, r in fields_human.items() if isinstance(r, dict) and r.get("action") == "flagged"],
                 "reviewer": human.get("reviewer") or "",
                 "updated_at": human.get("updated_at") or "",
+                "sources_fields": len(document.get("sources") or {}),
             },
         )
         return final_path
@@ -457,6 +487,14 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
                 raise ApiError(409, "task_not_ready", "任务尚未成功完成")
             path = _write_table_cells_export(task_id)
             return FileResponse(path, media_type="application/json; charset=utf-8", filename=f"{stem}_table_cells.json")
+        if key == "document_blocks":
+            if task.get("status") != "succeeded":
+                raise ApiError(409, "task_not_ready", "任务尚未成功完成")
+            manager.blocks_view(task_id)
+            path = directory / "output" / "document_blocks.json"
+            if not path.is_file():
+                raise ApiError(404, "file_not_found", "尚未生成 document_blocks.json")
+            return FileResponse(path, media_type="application/json; charset=utf-8", filename=f"{stem}_document_blocks.json")
         if key == "structured_final":
             if task.get("status") != "succeeded":
                 raise ApiError(409, "task_not_ready", "任务尚未成功完成")
@@ -739,8 +777,8 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
         target = str(body.get("target") or "")
         key = str(body.get("key") or "")
         action = str(body.get("action") or "")
-        if target not in ("field", "cell"):
-            raise ApiError(400, "invalid_target", "target 只支持 field 或 cell")
+        if target not in ("field", "cell", "block"):
+            raise ApiError(400, "invalid_target", "target 只支持 field / cell / block")
         if not key:
             raise ApiError(400, "invalid_key", "缺少字段路径或单元格 key")
         if action not in ("confirmed", "modified", "flagged", "reset"):
@@ -756,10 +794,10 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
                     reviewer = ""
             else:
                 if not isinstance(value, str) or not value.strip():
-                    raise ApiError(400, "invalid_value", "修改单元格文本时必须提供非空字符串 value")
+                    raise ApiError(400, "invalid_value", "修改单元格/内容块文本时必须提供非空字符串 value")
                 value = value.strip()
-        if target == "cell":
-            human_key = key  # 前端传入 "<task_id>:<cell_id>"
+        if target in ("cell", "block"):
+            human_key = key  # 前端传入 "<task_id>:<cell_id|block_id>"
         else:
             human_key = key
         state = review_mod.load_human_state(directory)
@@ -772,18 +810,17 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
                     raise ApiError(400, "invalid_path", f"结构化 JSON 中不存在字段路径：{key}")
         elif action == "modified" and target == "cell":
             owner_task_id, _, cell_id = human_key.partition(":")
-            owner_dir = directory
-            if owner_task_id and owner_task_id != task_id:
-                owner_dir = manager.task_dir(owner_task_id)
-                owner_meta = manager.get_task(owner_task_id)
-                view = manager.cells_view(owner_task_id)
-            else:
-                owner_meta = task
-                view = manager.cells_view(task_id)
-            _ = owner_meta
+            view = manager.cells_view(owner_task_id if owner_task_id and owner_task_id != task_id else task_id)
             for cell in view.get("cells") or []:
                 if cell.get("id") == cell_id:
                     original_value = cell.get("text")
+                    break
+        elif action == "modified" and target == "block":
+            owner_task_id, _, block_id = human_key.partition(":")
+            bview = manager.blocks_view(owner_task_id if owner_task_id and owner_task_id != task_id else task_id)
+            for blk in bview.get("blocks") or []:
+                if blk.get("block_id") == block_id:
+                    original_value = blk.get("text")
                     break
         state = review_mod.set_human_decision(
             state,

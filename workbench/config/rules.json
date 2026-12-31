@@ -6,7 +6,8 @@
     "allow_rule_derived_corroboration": true,
     "allow_human_confirm_green": true,
     "cell_agree_similarity": 0.8,
-    "cell_conflict_similarity": 0.45
+    "cell_conflict_similarity": 0.45,
+    "block_match_iou": 0.35
   },
   "field_aliases": {
     "invoice_number": ["invoice_number", "invoice_no", "invoice_no.", "invoice_number_str", "fapiao_number", "fapiao_no", "bill_no", "number", "发票号码", "发票号", "发票代码", "发票代码号码", "票据号码"],

@@ -63,6 +63,7 @@ PARSE_LOGIC = [
             "3. 加载单元格：优先读 middle_json.extensions.mineru_table_cells；没有时在任务目录扫描附加的 *table_cells*.json（按同一字段语义容错解析：page_idx/table_index/row/col/row_span/col_span/bbox/text/html）。",
             "4. 页面预览：用 pypdfium2 按 2 倍缩放（约 144 DPI）渲染原始 PDF 页图并缓存；图片输入直接用原图。",
             "5. 叠加与定位：把单元格 bbox 按原始页坐标叠到页图上，点击任意单元格显示 text/html/行列/跨度/页码/坐标，可按表格筛选。",
+            "6. 非表格内容块：从 middle_json 提取 text/doc_title/header/footer/page_number/list/image(seal)/equation/table_caption/table_footnote 等独立块（表格的 caption/footnote 子块也提升为独立块），按页内 [0,1] bbox + 原文逆变换写附加文件 output/document_blocks.json（不改 middle_json）；页面与单元格一起叠加（点虚线框）、列表筛选、复核三色着色，提示词与 structured_final 可引用 block_id。",
         ],
     },
     {
@@ -310,6 +311,7 @@ REVIEW_LOGIC = [
             "跨任务：相同源文件（核对 SHA-256）的另一档位解析结果，如 standard VLM vs basic OCR；仅当档位或解析模式不同才算独立模型来源，同档位复跑不算独立。",
             "表格对比：按 bbox 配对表格；表格行列一致时按 (row,col,span) 逐格比较；网格行列不一致（如 VLM 28×13 vs TSR 37×10）时改为文本包含比较，避免把不同网格误报为冲突。",
             "结构化交叉抽取：若参考任务也生成了 structured.json，则按字段路径比较两边的值（数值按数值、日期按日期、其余宽松文本比较），不一致标红。",
+            "非表格内容块：同页内容块按位置重叠（IoU/包含度，阈值 block_match_iou）+ 文本相似度对齐，一致才算独立印证，不一致/仅单侧列出明细；单元格块与参考单元格块/HTML 栅格按 bbox 与文本相似度对齐。",
         ],
     },
     {

@@ -16,6 +16,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from .core import blocks as blocks_mod
 from .core import pages as pages_mod
 from .core.util import (
     atomic_write_bytes,
@@ -607,6 +608,8 @@ class TaskManager:
         try:
             cells_payload, middle_json = pages_mod.load_task_cells(directory, output_dir)
             page_metas = pages_mod.page_metas(directory, task, middle_json)
+            blocks_payload = blocks_mod.write_document_blocks(directory, str(task.get("id") or ""), middle_json)
+            block_stats = blocks_payload.get("stats") or {}
             summary = {
                 "pages": runner_meta.get("pages"),
                 "tables": cells_payload.get("stats", {}).get("table_count"),
@@ -622,6 +625,12 @@ class TaskManager:
                 "has_middle_json": (output_dir / "middle_json.json").exists(),
                 "has_structured_content": (output_dir / "structured_content.json").exists(),
                 "sidecar_warnings": cells_payload.get("warnings") or [],
+                "blocks": block_stats.get("block_count"),
+                "blocks_text": block_stats.get("text_blocks"),
+                "blocks_image": block_stats.get("image_blocks"),
+                "blocks_without_bbox": block_stats.get("without_bbox"),
+                "blocks_by_type": block_stats.get("by_type"),
+                "has_document_blocks": blocks_mod.document_blocks_path(directory).is_file(),
             }
         except Exception as exc:  # noqa: BLE001 - 统计失败不影响任务成功
             summary = {"error": f"统计产物失败：{type(exc).__name__}: {exc}", "pages": runner_meta.get("pages")}
@@ -639,6 +648,7 @@ class TaskManager:
             "tables": runner_meta.get("tables"),
             "cells": runner_meta.get("cells"),
             "cell_source": cells_payload.get("source") if cells_payload else None,
+            "blocks": (summary or {}).get("blocks") if isinstance(summary, dict) else None,
             "elapsed_ms": task.get("elapsed_ms"),
             "queue_ms": task.get("queue_ms"),
             "runner_elapsed_ms": runner_meta.get("elapsed_ms"),
@@ -672,6 +682,7 @@ class TaskManager:
             ("structured", directory / "structured.json", "structured.json（提示词结构化结果）"),
             ("structured_final", directory / "structured_final.json", "structured_final.json（人工确认最终版）"),
             ("table_cells", directory / "exports" / "table_cells.json", "table_cells.json（单元格块）"),
+            ("document_blocks", output / "document_blocks.json", "document_blocks.json（非表格内容块）"),
         ):
             files.append({"key": key, "label": label, "exists": path.is_file(), "size": path.stat().st_size if path.is_file() else 0, "url": f"/api/tasks/{directory.name}/files/{key}"})
         images_dir = output / "images"
@@ -747,6 +758,26 @@ class TaskManager:
         except OSError:
             pass
         return view
+
+    def blocks_view(self, task_id: str, *, refresh: bool = False) -> dict[str, Any]:
+        """获取非表格内容块视图（读取/生成 output/document_blocks.json）。"""
+        directory = self.task_dir(task_id)
+        task = self.get_task(task_id)
+        middle_json = pages_mod.load_middle_json(directory / "output")
+        payload = blocks_mod.load_or_build_document_blocks(directory, task_id, middle_json, refresh=refresh)
+        blocks = payload.get("blocks") or []
+        return {
+            "task_id": task_id,
+            "schema": payload.get("schema"),
+            "version": payload.get("version"),
+            "generated_at": payload.get("generated_at"),
+            "source": payload.get("source"),
+            "file": "output/document_blocks.json",
+            "coordinate_system": payload.get("coordinate_system"),
+            "stats": payload.get("stats") or blocks_mod.summarize_blocks(blocks),
+            "blocks": blocks,
+            "has_middle_json": isinstance(middle_json, dict),
+        }
 
     def read_log(self, task_id: str, *, tail: int | None = None) -> str:
         """读取任务日志文本（可选行数）。"""

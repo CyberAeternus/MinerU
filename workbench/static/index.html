@@ -78,9 +78,9 @@
         <h2>从左侧上传一个单据开始</h2>
         <p>上传 PDF / 图片 → 查看本次执行方案 → 确认解析 → 在页面上叠加单元格 bbox、按提示词生成结构化 JSON，并对每个字段/单元格做三色可信度复核。</p>
         <ul class="tips">
-          <li><b>① 单元格定位</b>：页图 + 单元格框叠加，点击查看 text/html/行列/跨度/坐标，整表浏览与复制。</li>
-          <li><b>② 提示词结构化 JSON</b>：提示词 + 目标结构示例/JSON Schema；LLM 模式（OpenAI 兼容）或离线模板兜底。</li>
-          <li><b>③ 复核对比与置信度</b>：接地 + 交叉印证（standard vs basic、PDF 文本层）+ 规则校验 + 人工确认 → 绿/黄/红。</li>
+          <li><b>① 内容块定位（表格单元格 + 非表格内容块）</b>：页图叠加单元格框与点虚线非表格块（text/header/doc_title/image/seal/table_caption 等），点击查看类型/文本/bbox/坐标，列表筛选与复制。</li>
+          <li><b>② 提示词结构化 JSON</b>：提示词 + 目标结构示例/JSON Schema；LLM 模式（OpenAI 兼容）或离线模板兜底；字段来源可指向表格单元格或非表格内容块 block_id。</li>
+          <li><b>③ 复核对比与置信度</b>：字段、单元格与非表格内容块统一三色；接地 + 交叉印证（standard vs basic、PDF 文本层）+ 规则校验 + 人工确认 → 绿/黄/红。</li>
         </ul>
         <p class="muted small">所有解析与复核默认在本机完成，文档不会上传到外部服务；只有你主动点击 LLM 模式发起的请求才会把裁剪后的识别结果发往所配置的 LLM 服务。</p>
       </section>

@@ -28,6 +28,7 @@ DEFAULT_THRESHOLDS: dict[str, Any] = {
     "allow_human_confirm_green": True,
     "cell_agree_similarity": 0.8,
     "cell_conflict_similarity": 0.45,
+    "block_match_iou": 0.35,
 }
 
 

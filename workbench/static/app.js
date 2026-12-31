@@ -116,6 +116,21 @@ const PRESETS = {
       dispatch_station: '发站', destination_station: '到站', total_amount: 0,
     },
   },
+  invoice_blocks: {
+    prompt: '从非表格内容块（text/doc_title/header 等）中提取发票号码、开票日期、购买方、销售方、抬头与交货条件，输出结构化 JSON；找不到的字段填 null。',
+    example: {
+      invoice_number: '发票号码', invoice_date: '开票日期', buyer: '购买方', seller: '销售方',
+      issuer_header: '抬头', delivery_term: '交货条件',
+    },
+    template: {
+      invoice_number: '{{regex:Invoice\\s*No\\.?\\s*([A-Za-z0-9]{6,20})|group:1|source:block}}',
+      invoice_date: '{{regex:Date\\s+(\\d{1,2}/\\d{1,2}/\\d{4})|group:1|source:block}}',
+      buyer: '{{regex:(Symtake Chemical\\s*\\(HK\\)[^\\n]{0,60})|group:1|source:block}}',
+      seller: '{{regex:(ARLANXEO Emulsion Rubber[^\\n]{0,60})|group:1|source:block}}',
+      issuer_header: '{{block:p0-b0}}',
+      delivery_term: '{{block:p0-b11}}',
+    },
+  },
 };
 
 const state = {
@@ -128,23 +143,26 @@ const state = {
   logic: null,
   activeTab: 'locate',
   // 定位页
-  pageIdx: 0, zoom: 0.75, tableFilter: 'all', showTables: true, showCells: true, colorByStatus: true,
-  selectedCellId: null, selectedTableKey: null, tablePanelKey: null,
+  blocksView: null,
+  pageIdx: 0, zoom: 0.75, tableFilter: 'all', showTables: true, showCells: true, showBlocks: true, contentMode: 'all', colorByStatus: true,
+  selectedCellId: null, selectedBlockId: null, selectedTableKey: null, tablePanelKey: null,
+  blockPageFilter: 'all', blockTypeFilter: 'all', blockStatusFilter: 'all', blockSearch: '',
   // 提示词页
   promptFormTaskId: null,
   promptRunning: false, promptError: null, promptResult: null,
   promptEditorText: null, promptEditorDirty: false,
   promptForm: {
     mode: 'offline', prompt: '', example: '', schema: '', template: '', templateNotes: [],
-    profile: 'auto', context: { max_chars: 12000, include_markdown: true, include_table_html: true, include_cells: true },
+    profile: 'auto', context: { max_chars: 12000, include_markdown: true, include_table_html: true, include_cells: true, include_blocks: true },
     llm: { base_url: '', model: '', api_key: '', timeout_s: 90 }, maxAttempts: 2, profileTouched: false,
   },
   // 复核页
   review: null, reviewRunning: false, reviewError: null,
   referenceId: '', profile: 'auto', reviewer: localStorage.getItem('wf.reviewer') || '',
   rulesDefault: null, rulesText: '', rulesDirty: false,
-  fieldFilter: 'all', fieldSearch: '', editingField: null, editingCell: null,
+  fieldFilter: 'all', fieldSearch: '', editingField: null, editingCell: null, editingBlock: null,
   cellFilter: 'all', cellTableFilter: 'all', cellSearch: '', reviewBucket: 'primary',
+  blockBucket: 'primary', blockReviewFilter: 'all', blockReviewType: 'all', blockReviewSearch: '',
   // 输出页
   mdMode: 'rendered', mdCache: {}, mdLoading: false,
   // 上传
@@ -304,6 +322,7 @@ function taskMetaLine(t) {
   if (s.pages != null) bits.push(`<span class="chip">${s.pages} 页</span>`);
   if (s.tables != null) bits.push(`<span class="chip">表格 ${s.tables}</span>`);
   if (s.cells != null) bits.push(`<span class="chip">单元格 ${s.cells}${s.cell_source ? '（' + esc(s.cells_label || s.cell_source) + '）' : ''}</span>`);
+  if (s.blocks != null) bits.push(`<span class="chip">非表格内容块 ${s.blocks}</span>`);
   if (t.elapsed_ms != null) bits.push(`<span class="chip">${fmtMs(t.elapsed_ms)}</span>`);
   bits.push(`<span class="chip">${esc(fmtTime(t.created_at))}</span>`);
   return bits.join('');
@@ -408,9 +427,12 @@ async function selectTask(id) {
   clearPolling();
   if (state.currentId !== id) {
     state.currentId = id;
-    state.view = null; state.artifacts = null; state.planData = null;
-    state.selectedCellId = null; state.pageIdx = 0; state.zoom = 0.75; state.tableFilter = 'all'; state.tablePanelKey = null;
-    state.review = null; state.reviewError = null; state.editingField = null; state.editingCell = null;
+    state.view = null; state.blocksView = null; state.artifacts = null; state.planData = null;
+    state.selectedCellId = null; state.selectedBlockId = null; state.pageIdx = 0; state.zoom = 0.75; state.tableFilter = 'all'; state.tablePanelKey = null;
+    state.showTables = true; state.showCells = true; state.showBlocks = true; state.contentMode = 'all';
+    state.blockPageFilter = 'all'; state.blockTypeFilter = 'all'; state.blockStatusFilter = 'all'; state.blockSearch = '';
+    state.review = null; state.reviewError = null; state.editingField = null; state.editingCell = null; state.editingBlock = null;
+    state.blockBucket = 'primary'; state.blockReviewFilter = 'all'; state.blockReviewType = 'all'; state.blockReviewSearch = '';
     state.promptResult = null; state.promptEditorText = null; state.promptEditorDirty = false; state.promptError = null;
     state.promptFormTaskId = null; state.mdCache = {};
     Object.assign(state.promptForm, { prompt: '', example: '', schema: '', template: '', templateNotes: [], profile: 'auto', profileTouched: false });
@@ -469,8 +491,9 @@ function schedulePoll() {
 
 async function loadSucceededData() {
   const id = state.currentId;
-  const [view, structured, artifacts, planData] = await Promise.all([
+  const [view, blocksView, structured, artifacts, planData] = await Promise.all([
     api(`/api/tasks/${id}/cells`).catch((e) => ({ __error: e.message })),
+    api(`/api/tasks/${id}/blocks`).catch((e) => ({ __error: e.message })),
     api(`/api/tasks/${id}/structured`).catch(() => ({ present: false, data: null, meta: null, runs: [] })),
     api(`/api/tasks/${id}/artifacts`).catch(() => null),
     api(`/api/tasks/${id}/plan`).catch(() => null),
@@ -478,6 +501,7 @@ async function loadSucceededData() {
   if (state.currentId !== id) return;
   state.view = view && !view.__error ? view : null;
   state.viewError = view && view.__error ? view.__error : null;
+  state.blocksView = blocksView && !blocksView.__error ? blocksView : null;
   state.artifacts = artifacts;
   state.planData = planData;
   state.structured = structured;
@@ -536,7 +560,7 @@ function renderTaskHeader() {
   const bits = [];
   bits.push(`档位 ${t.tier_actual || t.tier}${t.tier_actual && t.tier_actual !== t.tier ? `（请求 ${t.tier}）` : ''}`);
   if (t.parse_mode) bits.push(`parse_mode=${t.parse_mode}`);
-  if (t.summary) { if (t.summary.pages != null) bits.push(`${t.summary.pages} 页`); if (t.summary.tables != null) bits.push(`表格 ${t.summary.tables}`); if (t.summary.cells != null) bits.push(`单元格 ${t.summary.cells}`); }
+  if (t.summary) { if (t.summary.pages != null) bits.push(`${t.summary.pages} 页`); if (t.summary.tables != null) bits.push(`表格 ${t.summary.tables}`); if (t.summary.cells != null) bits.push(`单元格 ${t.summary.cells}`); if (t.summary.blocks != null) bits.push(`非表格内容块 ${t.summary.blocks}`); }
   if (t.elapsed_ms != null) bits.push(`耗时 ${fmtMs(t.elapsed_ms)}`);
   bits.push(`任务 ${t.id}`);
   $('#task-meta').textContent = bits.join(' · ');
@@ -642,9 +666,12 @@ function renderDownloadMenu() {
   const cells = [];
   cells.push(link(`/api/tasks/${id}/files/table_cells`, 'table_cells.json（单元格块）', null));
   sections.push(`<h5>表格单元格</h5>${cells.join('')}`);
+  const docBlocks = [];
+  docBlocks.push(link(`/api/tasks/${id}/files/document_blocks`, 'document_blocks.json（非表格内容块）', exists('document_blocks') ? byKey.document_blocks.size : null));
+  sections.push(`<h5>非表格内容块</h5>${docBlocks.join('')}`);
   const st = [];
   if (exists('structured')) st.push(link(byKey.structured.url, '_structured.json（结构化结果）', byKey.structured.size));
-  if (exists('structured_final')) st.push(link(byKey.structured_final.url, '_structured_final.json（人工确认最终版）', byKey.structured_final.size));
+  if (exists('structured_final')) st.push(link(byKey.structured_final.url, '_structured_final.json（最终确认版，含来源 block_id/bbox）', byKey.structured_final.size));
   if (!st.length) st.push('<div class="muted small" style="padding:4px 8px">尚未生成结构化 JSON（在 ② 提示词结构化页生成）</div>');
   sections.push(`<h5>结构化 JSON</h5>${st.join('')}`);
   const logsHtml = [];
@@ -727,29 +754,51 @@ function renderLocate() {
   const pageMeta = pages.find((p) => p.page_idx === state.pageIdx) || pages[0];
   if (pageMeta && pageMeta.page_idx !== state.pageIdx) state.pageIdx = pageMeta.page_idx;
   const statusMap = state.colorByStatus ? statusMapForTask(state.currentId) : {};
+  const blockStatusMap = state.colorByStatus ? blockStatusMapForTask(state.currentId) : {};
   const cellById = Object.fromEntries((view.cells || []).map((c) => [c.id, c]));
-  const selected = state.selectedCellId ? cellById[state.selectedCellId] : null;
+  const blocksView = state.blocksView || { blocks: [], stats: {} };
+  const allBlocks = blocksView.blocks || [];
+  const blockById = Object.fromEntries(allBlocks.map((b) => [b.block_id, b]));
+  const selectedBlock = state.selectedBlockId ? blockById[state.selectedBlockId] : null;
+  const selected = !selectedBlock && state.selectedCellId ? cellById[state.selectedCellId] : null;
   const cellsOnPage = (view.cells || []).filter((c) => c.page_idx === state.pageIdx && (state.tableFilter === 'all' || String(c.table_index) === String(state.tableFilter)));
   const tablesOnPage = (view.tables || []).filter((t) => t.page_idx === state.pageIdx && (state.tableFilter === 'all' || String(t.table_index) === String(state.tableFilter)));
+  const blocksOnPage = allBlocks.filter((b) => b.page_idx === state.pageIdx);
   const stats = view.stats || {};
+  const bstats = blocksView.stats || {};
+  const mode = state.contentMode || 'all';
+  const showTables = mode !== 'blocks' && state.showTables;
+  const showCells = mode !== 'blocks' && state.showCells;
+  const showBlocks = mode !== 'cells' && state.showBlocks;
 
   // 工具栏
   const pageOptions = pages.map((p) => `<option value="${p.page_idx}" ${p.page_idx === state.pageIdx ? 'selected' : ''}>第 ${p.page_idx + 1} 页${p.has_transform ? '（已矫正）' : ''}${p.has_text_layer ? ' · 文本层 ' + p.text_layer_chars + ' 字' : ''}</option>`).join('');
   const tableFilterOptions = ['<option value="all">全部表格</option>'].concat((view.tables || []).map((t) => `<option value="${esc(String(t.table_index))}" ${String(t.table_index) === String(state.tableFilter) ? 'selected' : ''}>p${t.page_idx + 1} 表${esc(t.table_index)} · ${t.rows}×${t.cols}${t.has_cells ? '' : (t.format === 'plain_text' ? '（纯文本）' : '（仅HTML）')}</option>`)).join('');
+  const modeOptions = [['all', '全部（表格单元格 + 非表格块）'], ['cells', '仅表格单元格'], ['blocks', '仅非表格内容块']].map(([v, label]) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${label}</option>`).join('');
 
   let pageHtml = '';
   if (pageMeta && pageMeta.image_url && pageMeta.render_kind !== 'none') {
     const pxw = pageMeta.px_w || 900; const pxh = pageMeta.px_h || 1270;
     const stageW = Math.round(pxw * state.zoom);
     const boxes = [];
-    if (state.showTables) {
+    if (showTables) {
       tablesOnPage.forEach((t, i) => {
         const bb = t.source_bbox || t.bbox;
         if (!bb) return;
         boxes.push(`<div class="table-box" style="left:${bb[0] * 100}%;top:${bb[1] * 100}%;width:${(bb[2] - bb[0]) * 100}%;height:${(bb[3] - bb[1]) * 100}%"><span class="tb-label">表 ${esc(String(t.table_index))}</span></div>`);
       });
     }
-    if (state.showCells) {
+    if (showBlocks) {
+      blocksOnPage.forEach((b) => {
+        const bb = b.source_bbox || b.bbox;
+        if (!bb) return;
+        const st = blockStatusMap[b.block_id] || '';
+        const cls = `block-box ${st ? 's-' + st : ''} ${state.selectedBlockId === b.block_id ? 'selected' : ''}`;
+        const icon = st ? STATUS_META[st].icon + ' ' : '';
+        boxes.push(`<div class="${cls}" data-act="select-block" data-id="${esc(b.block_id)}" title="${esc(b.type_label || b.type)} ${esc(b.block_id)} · ${esc(shortText(b.text, 40))}${st ? ' · ' + STATUS_META[st].label : ''}" style="left:${bb[0] * 100}%;top:${bb[1] * 100}%;width:${(bb[2] - bb[0]) * 100}%;height:${(bb[3] - bb[1]) * 100}%"><span class="cb-label">${icon}${esc(blockAbbr(b))} ${esc(b.block_id)}</span></div>`);
+      });
+    }
+    if (showCells) {
       cellsOnPage.forEach((c) => {
         const bb = c.source_bbox || c.bbox;
         if (!bb) return;
@@ -761,7 +810,7 @@ function renderLocate() {
     }
     pageHtml = `<div class="page-viewport"><div class="page-stage" style="width:${stageW}px"><img id="page-img" src="${esc(pageMeta.image_url)}" alt="第 ${pageMeta.page_idx + 1} 页" draggable="false" style="width:${stageW}px;height:auto" /><div class="bbox-layer">${boxes.join('')}</div></div></div>`;
   } else {
-    pageHtml = `<div class="no-page-msg">该输入无法生成页图预览（仅 PDF / 图片支持页图叠加）；仍可在右侧浏览表格与单元格文本。</div>`;
+    pageHtml = `<div class="no-page-msg">该输入无法生成页图预览（仅 PDF / 图片支持页图叠加）；仍可在右侧浏览表格、单元格与内容块文本。</div>`;
   }
 
   // 汇总说明
@@ -775,16 +824,45 @@ function renderLocate() {
       <span class="chip">parse_mode ${esc(view.parse_mode || '—')}</span>
       <span class="chip">单元格 ${stats.cell_count ?? 0}</span>
       <span class="chip">表格 ${stats.table_count ?? 0}（有坐标 ${stats.tables_with_cells ?? 0}）</span>
+      <span class="chip">非表格内容块 ${bstats.block_count ?? 0}</span>
       <span class="muted">${sourceLine}</span>
-      <span class="muted">本页 ${totalOnPage} 格${cellsOnPage.length !== totalOnPage ? `（当前筛选 ${cellsOnPage.length}）` : ''}</span>
+      <span class="muted">本页 ${totalOnPage} 格 · ${blocksOnPage.length} 块${cellsOnPage.length !== totalOnPage ? `（当前筛选 ${cellsOnPage.length} 格）` : ''}</span>
     </div>`;
   const noCellsNotice = !view.source
-    ? `<div class="notice warn" style="margin-bottom:10px"><b>未识别到可定位的单元格</b>：${esc(view.reason || '本次解析没有单元格坐标')}${(view.warnings || []).length ? '<br>附加文件告警：' + esc(view.warnings.join('；')) : ''}${view.tables && view.tables.length ? `<br>右侧仍可浏览 ${view.tables.length} 张整表（HTML 栅格），但无法在页图上逐格定位。` : ''}</div>`
+    ? `<div class="notice warn" style="margin-bottom:10px"><b>未识别到可定位的单元格</b>：${esc(view.reason || '本次解析没有单元格坐标')}${(view.warnings || []).length ? '<br>附加文件告警：' + esc(view.warnings.join('；')) : ''}${allBlocks.length ? `<br>本任务仍有 ${allBlocks.length} 个非表格内容块可在页图上定位（见下方内容块列表）。` : ''}${view.tables && view.tables.length ? `<br>右侧仍可浏览 ${view.tables.length} 张整表（HTML 栅格），但无法在页图上逐格定位。` : ''}</div>`
     : '';
 
-  // 单元格详情
-  let detailHtml = `<div class="cd-empty">点击页图上的单元格框，或点击右侧表格中的单元格查看详情。</div>`;
-  if (selected) {
+  // 内容块 / 单元格详情
+  let detailHtml = `<div class="cd-empty">点击页图上的<b>点虚线框（非表格内容块）</b>或<b>实线框（单元格）</b>，或点击右侧列表查看详情。</div>`;
+  if (selectedBlock) {
+    const st = blockStatusMap[selectedBlock.block_id];
+    const reviewBlock = findReviewBlock(selectedBlock.block_id);
+    const bb = selectedBlock.bbox; const sb = selectedBlock.source_bbox || bb;
+    const img = selectedBlock.image_path ? `<img class="cd-image" src="/api/tasks/${state.currentId}/output/${esc(selectedBlock.image_path)}" alt="内容块图像" />` : '';
+    detailHtml = `
+      <div class="flex items-center gap-8 wrap" style="margin-bottom:6px">
+        ${st ? badge(st) : '<span class="muted small">未复核（可在 ③ 复核页运行复核后按状态着色）</span>'}
+        <span class="chip">${esc(selectedBlock.type_label || selectedBlock.type)}</span>
+        <span class="muted small mono">${esc(selectedBlock.block_id)}</span>
+      </div>
+      <div class="cd-text">${esc(selectedBlock.text) || '<span class="muted">（无文本，图像/印章块）</span>'}</div>
+      <dl class="cd-grid">
+        <dt>类型</dt><dd>${esc(selectedBlock.type)}${selectedBlock.sub_type ? ' / ' + esc(selectedBlock.sub_type) : ''}（${esc(selectedBlock.type_label || '')}）</dd>
+        <dt>页码</dt><dd>第 ${selectedBlock.page_idx + 1} 页（page_idx=${selectedBlock.page_idx}）</dd>
+        ${selectedBlock.parent_table_index != null ? `<dt>所属表格</dt><dd>table_index=${esc(String(selectedBlock.parent_table_index))}（表题/表注子块）</dd>` : ''}
+        <dt>bbox（布局）</dt><dd class="mono">${bb ? '[' + bb.map((v) => v.toFixed(4)).join(', ') + ']' : '无 bbox'}</dd>
+        <dt>叠加坐标</dt><dd class="mono">${sb ? '[' + sb.map((v) => v.toFixed(4)).join(', ') + ']' + (bb && JSON.stringify(sb) !== JSON.stringify(bb) ? '（已按逆变换投影回原文页）' : '') : '无 bbox'}</dd>
+        <dt>来源</dt><dd>${esc(selectedBlock.origin || 'middle_json')} · output/document_blocks.json</dd>
+        ${selectedBlock.image_path ? `<dt>图像路径</dt><dd class="mono">${esc(selectedBlock.image_path)}</dd>` : ''}
+      </dl>
+      ${img}
+      ${reviewBlock ? `<div style="margin-top:8px"><div class="small muted">复核依据（来自最近一次复核）：</div>${reasonsList(reviewBlock.reasons)}</div>` : ''}
+      <div class="action-row">
+        <button class="btn tiny" data-act="copy-text" data-text="${esc(selectedBlock.text || '')}">复制文本</button>
+        <button class="btn tiny" data-act="copy-text" data-text="${esc(selectedBlock.block_id)}">复制 block_id</button>
+        <button class="btn tiny ghost" data-act="content-mode-set" data-mode="blocks">只看非表格块</button>
+      </div>`;
+  } else if (selected) {
     const st = statusMap[selected.id];
     const reviewCell = findReviewCell(selected.id);
     const html = selected.html || '';
@@ -878,9 +956,11 @@ function renderLocate() {
           <button class="btn tiny" data-act="next-page" ${pages.length <= 1 ? 'disabled' : ''}>下一页 ▶</button>
           <span class="muted small">${pageMeta ? `第 ${pageMeta.page_idx + 1} / ${pages.length} 页${pageMeta.has_transform ? ' · 已矫正（框已投影回原页）' : ''}` : ''}</span>
           <span class="grow-spacer"></span>
+          <label class="small muted">显示 <select data-change="content-mode">${modeOptions}</select></label>
           <label class="small muted">表格 <select data-change="table-filter">${tableFilterOptions}</select></label>
           <label class="checkbox"><input type="checkbox" data-change="toggle-tables" ${state.showTables ? 'checked' : ''} /> 表格框</label>
           <label class="checkbox"><input type="checkbox" data-change="toggle-cells" ${state.showCells ? 'checked' : ''} /> 单元格框</label>
+          <label class="checkbox"><input type="checkbox" data-change="toggle-blocks" ${state.showBlocks ? 'checked' : ''} /> 非表格块</label>
           <label class="checkbox"><input type="checkbox" data-change="toggle-status-color" ${state.colorByStatus ? 'checked' : ''} ${state.review ? '' : 'disabled title="先在 ③ 复核页运行复核"'} /> 按复核状态着色</label>
           <span class="zoom">缩放 <input type="range" min="40" max="220" step="10" value="${Math.round(state.zoom * 100)}" data-change="zoom" /> <span class="muted small">${Math.round(state.zoom * 100)}%</span></span>
           <button class="btn tiny soft-blue" data-act="open-overlay">保存叠加图 PNG</button>
@@ -888,21 +968,147 @@ function renderLocate() {
         <div style="margin-top:8px">${summaryHtml}</div>
         <div class="legend" style="margin:8px 0">
           <span><span class="box" style="border:2px solid #16a34a;background:#f0fdf4"></span>✓ 确定（绿）</span>
-          <span><span class="box" style="border:2px dashed #d97706;background:#fffbeb"></span>! 待复核（黄）</span>
+          <span><span class="box" style="border:2px dashed #d97706;background:#fffbeb"></span>! 待复核（黄，虚线）</span>
           <span><span class="box" style="border:3px solid #dc2626;background:#fef2f2"></span>✕ 冲突/无效（红）</span>
           <span><span class="box" style="border:2px solid #2563eb;background:#eff6ff"></span>未复核/默认（蓝）</span>
-          <span class="muted">· 框内标注 r行c列；虚线=待复核；点框查看详情</span>
+          <span><span class="box" style="border:2px dotted #7c3aed;background:#f5f3ff"></span>非表格内容块（点虚线，标类型+block_id）</span>
+          <span class="muted">· 实线框=表格单元格（r行c列）；点框查看详情</span>
         </div>
         ${pageHtml}
       </div>
       <div class="cell-side">
-        <div class="card cell-detail"><div class="section-title"><h3>单元格详情</h3></div>${detailHtml}</div>
+        <div class="card cell-detail"><div class="section-title"><h3>内容块 / 单元格详情</h3></div>${detailHtml}</div>
         <div class="card table-browser">
           <div class="section-title"><h3>表格浏览器</h3><span class="muted small">按表格/行列展示每个单元格块，可复制</span></div>
           ${tableBrowserHtml}
         </div>
+        <div class="card block-browser">
+          <div class="section-title"><h3>非表格内容块（列表）</h3><span class="muted small">按页/类型/状态筛选，点击定位；可复制</span></div>
+          <div id="block-list-box">${blockListHtml()}</div>
+        </div>
       </div>
     </div>`;
+}
+
+function blockStatusMapForTask(taskId) {
+  const map = {};
+  const r = state.review;
+  if (!r) return map;
+  for (const bucket of ['blocks', 'reference_blocks']) {
+    for (const b of (r[bucket] || [])) {
+      if (b.task_id === taskId && b.block_id) map[b.block_id] = b.status;
+    }
+  }
+  return map;
+}
+
+function blockAbbr(b) {
+  const map = { text: 'TXT', paragraph: 'TXT', doc_title: 'TITLE', title: 'TITLE', header: 'HDR', footer: 'FTR', page_number: 'PGN', list: 'LIST', code: 'CODE', image: 'IMG', seal: 'SEAL', chart: 'CHART', equation: 'EQ', interline_equation: 'EQ', table_caption: 'CAP', table_footnote: 'FNT', caption: 'CAP', footnote: 'FNT' };
+  const key = b.sub_type === 'seal' ? 'seal' : String(b.type || '');
+  return map[key] || key.slice(0, 4).toUpperCase() || 'BLK';
+}
+
+function filteredBlocksForList() {
+  const bv = state.blocksView || {};
+  const blocks = bv.blocks || [];
+  const statusMap = state.colorByStatus ? blockStatusMapForTask(state.currentId) : {};
+  const filtered = blocks.filter((b) => {
+    if (state.blockPageFilter !== 'all' && String(b.page_idx) !== String(state.blockPageFilter)) return false;
+    if (state.blockTypeFilter !== 'all') { const key = b.sub_type === 'seal' ? 'seal' : String(b.type); if (key !== state.blockTypeFilter) return false; }
+    if (state.blockStatusFilter !== 'all') {
+      const st = statusMap[b.block_id] || 'unreviewed';
+      if (state.blockStatusFilter === 'unreviewed') { if (st !== 'unreviewed') return false; }
+      else if (st !== state.blockStatusFilter) return false;
+    }
+    if (state.blockSearch && !`${b.text || ''} ${b.block_id || ''} ${b.type || ''} ${b.type_label || ''}`.toLowerCase().includes(state.blockSearch.toLowerCase())) return false;
+    return true;
+  });
+  return { bv, blocks, statusMap, filtered };
+}
+
+function blockListHtml() {
+  const bv = state.blocksView;
+  if (!bv) return state.view ? '<div class="notice">尚未加载非表格内容块视图（仅支持带 middle_json 的任务）。</div>' : '';
+  const { blocks, statusMap, filtered } = filteredBlocksForList();
+  const stats = bv.stats || {};
+  if (!blocks.length) return '<div class="notice">本任务未识别到非表格内容块（middle_json 中没有 text/title/header/page_number/list/image/seal/table_caption 等块；若整页被识别为表格，其内容在「表格浏览器」与单元格中）。</div>';
+  const pages = [...new Set(blocks.map((b) => b.page_idx))].sort((a, b) => a - b);
+  const types = Object.entries(stats.by_type || {});
+  const rows = filtered.slice(0, 300).map((b) => {
+    const st = statusMap[b.block_id];
+    const hasB = !!(b.source_bbox || b.bbox);
+    return `<tr class="${state.selectedBlockId === b.block_id ? 'row-selected' : ''}" data-act="select-block" data-id="${esc(b.block_id)}" style="cursor:pointer">
+      <td>${st ? badge(st, true) : '<span class="muted small">未复核</span>'}</td>
+      <td class="mono small nowrap">${esc(b.block_id)}<div class="muted">${esc(b.type_label || b.type)}${hasB ? '' : ' · 无bbox'}</div></td>
+      <td class="field-value">${esc(shortText(b.text, 120)) || '<span class="muted">（无文本，图像/印章块）</span>'}</td>
+      <td class="nowrap"><button class="btn tiny ghost" data-act="copy-text" data-text="${esc(b.text || '')}">复制</button></td>
+    </tr>`;
+  }).join('');
+  const typeOpts = types.map(([k, n]) => `<option value="${esc(k)}" ${state.blockTypeFilter === k ? 'selected' : ''}>${esc((stats.by_type_label || {})[k] || k)}（${n}）</option>`).join('');
+  const statusOpts = [['all', '全部状态'], ['green', '✓ 确定'], ['yellow', '! 待复核'], ['red', '✕ 冲突'], ['neutral', '· 空/图像块'], ['unreviewed', '未复核']].map(([k, l]) => `<option value="${k}" ${state.blockStatusFilter === k ? 'selected' : ''}>${l}</option>`).join('');
+  return `
+    <div class="filter-row">
+      <span class="muted small">共 ${stats.block_count ?? blocks.length} 块（有文本 ${stats.text_blocks ?? '?'} · 图像/印章 ${stats.image_blocks ?? 0}${stats.table_child_blocks ? ' · 表题/表注 ' + stats.table_child_blocks : ''}${stats.without_bbox ? ' · 无 bbox ' + stats.without_bbox : ''}）· 来源：middle_json → output/document_blocks.json</span>
+    </div>
+    <div class="filter-row">
+      <select data-change="block-page-filter"><option value="all">全部页</option>${pages.map((p) => `<option value="${p}" ${String(state.blockPageFilter) === String(p) ? 'selected' : ''}>第 ${p + 1} 页</option>`).join('')}</select>
+      <select data-change="block-type-filter"><option value="all">全部类型</option>${typeOpts}</select>
+      <select data-change="block-status-filter">${statusOpts}</select>
+      <input type="text" class="search" data-input="block-search" placeholder="搜索内容块文本/block_id…" value="${esc(state.blockSearch)}" />
+      <button class="btn tiny" data-act="copy-visible-blocks">复制可见块</button>
+      <span class="muted small">显示 ${filtered.length} / ${blocks.length}${filtered.length > 300 ? '（最多 300 行）' : ''}</span>
+    </div>
+    ${stats.without_bbox ? `<div class="notice warn small" style="margin-bottom:6px">有 ${stats.without_bbox} 个内容块缺少 bbox，无法在页图叠加定位，仅可在列表中浏览/复制。</div>` : ''}
+    <div class="table-scroll" style="max-height:36vh"><table class="review-table"><thead><tr><th style="width:84px">状态</th><th style="width:128px">block_id / 类型</th><th>文本</th><th style="width:64px">复制</th></tr></thead><tbody>${rows || '<tr><td colspan="4"><div class="notice">没有符合筛选条件的内容块。</div></td></tr>'}</tbody></table></div>`;
+}
+
+function refreshBlockList() {
+  const box = $('#block-list-box');
+  if (box) box.innerHTML = blockListHtml();
+}
+
+function findReviewBlock(blockId) {
+  const r = state.review;
+  if (!r) return null;
+  for (const bucket of ['blocks', 'reference_blocks']) {
+    for (const b of (r[bucket] || [])) {
+      if (b.task_id === state.currentId && b.block_id === blockId) return b;
+    }
+  }
+  return null;
+}
+
+function selectBlock(blockId) {
+  const bv = state.blocksView || {};
+  const block = (bv.blocks || []).find((b) => b.block_id === blockId);
+  state.selectedBlockId = blockId; state.selectedCellId = null;
+  if (block && block.page_idx != null && block.page_idx !== state.pageIdx) state.pageIdx = block.page_idx;
+  if (state.contentMode === 'cells') state.contentMode = 'all';
+  state.showBlocks = true;
+  if (state.activeTab === 'locate') renderLocate();
+}
+
+function focusBlock(blockId, pageIdx) {
+  if (!blockId) return;
+  state.selectedBlockId = blockId; state.selectedCellId = null;
+  if (pageIdx != null) state.pageIdx = pageIdx;
+  state.contentMode = 'all'; state.showBlocks = true;
+  state.activeTab = 'locate';
+  $$('#tabs .tab').forEach((el) => el.classList.toggle('active', el.dataset.tab === 'locate'));
+  ['locate', 'prompt', 'review', 'output'].forEach((name) => { const p = $(`#tab-${name}`); if (p) p.classList.toggle('hidden', name !== 'locate'); });
+  renderLocate();
+  const img = $('#page-img');
+  if (img && img.scrollIntoView) img.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+async function focusBlockInTask(taskId, blockId, pageIdx) {
+  if (!taskId || taskId === state.currentId) { focusBlock(blockId, pageIdx); return; }
+  if (!state.tasks.some((t) => t.id === taskId)) { toast('所属任务已不存在', 'warn'); return; }
+  state.pendingFocusBlock = { blockId, pageIdx };
+  state.activeTab = 'locate';
+  $$('#tabs .tab').forEach((el) => el.classList.toggle('active', el.dataset.tab === 'locate'));
+  toast('正在切换到所属任务并定位内容块…', 'info', 1800);
+  await selectTask(taskId);
 }
 
 function signalsText(cell) {
@@ -928,13 +1134,17 @@ function findReviewCell(cellId) {
 
 function selectCell(cellId) {
   state.selectedCellId = cellId;
+  state.selectedBlockId = null;
+  if (state.contentMode === 'blocks') state.contentMode = 'all';
   if (state.activeTab === 'locate') renderLocate();
 }
 
 function focusCell(cellId, pageIdx, tableIndex) {
   if (!cellId) return;
-  state.selectedCellId = cellId;
+  state.selectedCellId = cellId; state.selectedBlockId = null;
   if (pageIdx != null) state.pageIdx = pageIdx;
+  if (state.contentMode === 'blocks') state.contentMode = 'all';
+  state.showCells = true;
   state.tableFilter = 'all';
   state.tablePanelKey = tableIndex != null ? `${pageIdx}:${tableIndex}` : null;
   state.activeTab = 'locate';
@@ -966,6 +1176,7 @@ function renderPromptTab() {
         <div class="preset-row">
           <span class="muted small" style="align-self:center">预设：</span>
           <button class="btn tiny soft-blue" data-act="preset" data-preset="invoice">发票通用</button>
+          <button class="btn tiny soft-blue" data-act="preset" data-preset="invoice_blocks">发票（文本块字段）</button>
           <button class="btn tiny soft-blue" data-act="preset" data-preset="waybill">提运单</button>
           <button class="btn tiny ghost" data-act="preset" data-preset="clear">清空</button>
         </div>
@@ -986,7 +1197,7 @@ function renderPromptTab() {
           <textarea id="pf-template" class="mono" rows="9" data-input="pf" data-field="template" placeholder='{"invoice_number": "{{field:invoice_number}}", "invoice_date": "{{field:invoice_date}}", "line_items": "{{table_rows}}"}'>${esc(f.template)}</textarea>
           <div class="inline-options">
             <button class="btn tiny soft-blue" data-act="gen-template">按示例生成离线模板</button>
-            <span class="muted small">表达式：<code>{{label:标签|value:正则}}</code> · <code>{{regex:正则|group:1}}</code> · <code>{{table_rows|table:9}}</code> · <code>{{field:规范字段}}</code> · <code>{{none}}</code></span>
+            <span class="muted small">表达式：<code>{{label:标签|value:正则}}</code> · <code>{{regex:正则|group:1}}</code> · <code>{{block:p0-b1|value:正则}}</code> · <code>{{table_rows|table:9}}</code> · <code>{{field:规范字段}}</code> · <code>{{none}}</code>；可用 <code>|source:block</code> 只查非表格内容块、<code>|types:text,doc_title,seal</code> 限定块类型</span>
           </div>
           <div class="inline-options">
             <label class="small muted">规则档案 <select id="pf-profile" data-change="pf-profile" style="width:auto;padding:3px 6px;font-size:12px">${profileOptions()}</select></label>
@@ -1011,6 +1222,7 @@ function renderPromptTab() {
           <summary>上下文裁剪选项（控制 token 量）</summary>
           <div class="inline-options">
             <label class="small muted">字符预算 <input type="number" min="1500" max="60000" step="500" data-input="pf-ctx" data-field="max_chars" value="${esc(String(f.context.max_chars))}" /> <span class="muted">（约 ${Math.round(f.context.max_chars / 2.2)} tokens 估算）</span></label>
+            <label class="checkbox"><input type="checkbox" data-input="pf-ctx" data-field="include_blocks" ${f.context.include_blocks !== false ? 'checked' : ''} /> 包含非表格内容块（block_id/类型/页/文本）</label>
             <label class="checkbox"><input type="checkbox" data-input="pf-ctx" data-field="include_cells" ${f.context.include_cells ? 'checked' : ''} /> 包含单元格行列文本</label>
             <label class="checkbox"><input type="checkbox" data-input="pf-ctx" data-field="include_table_html" ${f.context.include_table_html ? 'checked' : ''} /> 包含表格 HTML</label>
             <label class="checkbox"><input type="checkbox" data-input="pf-ctx" data-field="include_markdown" ${f.context.include_markdown ? 'checked' : ''} /> 包含 Markdown</label>
@@ -1039,8 +1251,8 @@ function updatePromptModeUI() {
   const desc = $('#prompt-mode-desc');
   if (desc) {
     desc.innerHTML = f.mode === 'offline'
-      ? '<b>离线模板映射</b>：不调用 LLM，按标签/正则/表格规则确定性取值，每个值直接来自识别文本并带单元格来源。适合版式固定的发票/运单；字段对不上时输出 null 并列出未解析项。'
-      : '<b>LLM 结构化</b>：把裁剪后的识别结果（单元格 → 表格 HTML → Markdown）与提示词/目标结构一起发给 OpenAI 兼容 /chat/completions，要求只输出 JSON 并附原文引用；程序再核验引用与接地。<b>与离线模式的区别</b>：LLM 能理解语义、处理自由版式与归纳，但结果不确定且需要外部/本地模型服务。';
+      ? '<b>离线模板映射</b>：不调用 LLM，按标签/正则/内容块/表格规则确定性取值，每个值直接来自识别文本并带单元格 cell_id 或非表格内容块 block_id 来源（可用 <code>|source:block</code>、<code>{{block:p0-b1}}</code> 指定只从非表格内容块取值）。适合版式固定的发票/运单；字段对不上时输出 null 并列出未解析项。'
+      : '<b>LLM 结构化</b>：把裁剪后的识别结果（非表格内容块 block_id/类型/页/文本 → 单元格 → 表格 HTML → Markdown）与提示词/目标结构一起发给 OpenAI 兼容 /chat/completions，要求只输出 JSON 并附原文引用与 block_id；程序再核验引用与接地。<b>与离线模式的区别</b>：LLM 能理解语义、处理自由版式与归纳，但结果不确定且需要外部/本地模型服务。';
   }
   const off = $('#pf-offline-block'); const llmBlock = $('#pf-llm-block');
   if (off) off.style.display = f.mode === 'offline' ? '' : 'none';
@@ -1098,8 +1310,12 @@ function renderPromptResult() {
   }
   let evidenceHtml = '';
   if (rec && (rec.evidence_checks || []).length) {
-    const rows = rec.evidence_checks.slice(0, 80).map((c) => `<tr><td class="mono">${esc(c.path || '')}</td><td>${esc(shortText(c.quote, 80))}</td><td>${c.verified ? '<span class="badge green small"><span class="ic">✓</span>已核验</span>' : '<span class="badge red small"><span class="ic">✕</span>未找到</span>'}</td><td>${c.matches && c.matches.length ? c.matches.map((m) => `<span class="loc-chip" data-act="loc-jump" data-page="${m.page_idx}" data-origin="${esc(m.origin || '')}" data-cell="${esc(m.cell_id || '')}" ${m.row != null ? `data-row="${m.row}" data-col="${m.col}"` : ''} ${m.table_index != null ? `data-table="${esc(String(m.table_index))}"` : ''}>${esc(locLabel(m))}</span>`).join('') : ''}</td></tr>`).join('');
-    evidenceHtml = `<details class="fold" open><summary>来源引用核验（${rec.evidence_checks.length} 条，已核验 ${rec.evidence_checks.filter((c) => c.verified).length} 条）</summary><table class="evidence-table"><thead><tr><th>字段路径</th><th>引用 quote</th><th>核验</th><th>定位</th></tr></thead><tbody>${rows}</tbody></table></details>`;
+    const rows = rec.evidence_checks.slice(0, 80).map((c) => {
+      const blockNote = c.block_id ? `<div class="small">block_id ${esc(c.block_id)}：${c.block_exists === false ? '<span style="color:var(--red)">不存在</span>' : '<span style="color:var(--green)">已存在</span>'}</div>` : '';
+      const locChips = (c.matches || []).map((m) => `<span class="loc-chip" data-act="loc-jump" data-page="${m.page_idx}" data-origin="${esc(m.origin || '')}" data-cell="${esc(m.cell_id || '')}" data-block="${esc(m.block_id || '')}" ${m.row != null ? `data-row="${m.row}" data-col="${m.col}"` : ''} ${m.table_index != null ? `data-table="${esc(String(m.table_index))}"` : ''}>${esc(locLabel(m))}</span>`).join('');
+      return `<tr><td class="mono">${esc(c.path || '')}</td><td>${esc(shortText(c.quote, 80))}</td><td>${c.verified ? '<span class="badge green small"><span class="ic">✓</span>已核验</span>' : '<span class="badge red small"><span class="ic">✕</span>未核验</span>'}${blockNote}</td><td>${locChips}</td></tr>`;
+    }).join('');
+    evidenceHtml = `<details class="fold" open><summary>来源引用核验（${rec.evidence_checks.length} 条，已核验 ${rec.evidence_checks.filter((c) => c.verified).length} 条）— 引用可指向表格单元格或非表格内容块（block_id）</summary><table class="evidence-table"><thead><tr><th>字段路径</th><th>引用 quote / block_id</th><th>核验</th><th>定位</th></tr></thead><tbody>${rows}</tbody></table></details>`;
   }
   let planHtml = '';
   if (rec && rec.plan) planHtml += renderPlanCard(rec.plan, rec.steps, '本次生成方案（提示词模式）');
@@ -1117,13 +1333,13 @@ function renderPromptResult() {
         <button class="btn tiny" data-act="copy-json">复制</button>
         <button class="btn tiny soft-blue" data-act="save-structured" ${hasData ? '' : 'disabled'}>保存编辑</button>
         <a class="btn tiny primary ${hasData && (st.present || rec) ? '' : 'disabled'}" href="/api/tasks/${state.currentId}/files/structured" ${hasData && (st.present || rec) ? '' : 'onclick="return false"'}>下载 _structured.json</a>
-        <a class="btn tiny" href="/api/tasks/${state.currentId}/files/structured_final" title="合并人工修改后的最终确认版">下载最终确认版</a>
+        <a class="btn tiny" href="/api/tasks/${state.currentId}/files/structured_final" title="最终确认版：data + 每个字段来源（block_id/bbox/cell_id/quote）+ 人工记录">下载最终确认版</a>
       </div>
     </div>
     ${errorHtml}${validationHtml}
     <textarea id="prompt-editor" class="result-editor" spellcheck="false" data-input="prompt-editor" placeholder="生成的结构化 JSON 会显示在这里；可编辑后点“保存编辑”${st.present ? '' : ''}">${esc(editorText)}</textarea>
     <div class="flex gap-8 wrap" style="margin-top:6px">
-      <span class="muted small">结构化 JSON 用于 ③ 复核页的字段复核；页面编辑后保存会重新生成 <code>structured.json</code>，并在确认/修改时导出 <code>structured_final.json</code>。</span>
+      <span class="muted small">结构化 JSON 用于 ③ 复核页的字段复核；页面编辑后保存会重新生成 <code>structured.json</code>，并在确认/修改时导出 <code>structured_final.json</code>（含 <code>data</code> 与每字段来源 <code>sources</code>：block_id/bbox/cell_id/quote）。</span>
     </div>
     ${unresolvedHtml}${notesHtml}${evidenceHtml}${planHtml}
     ${historyHtml}
@@ -1134,11 +1350,12 @@ function renderPromptResult() {
 function locLabel(m) {
   const parts = [];
   if (m.page_idx != null) parts.push(`p${m.page_idx}`);
+  if (m.block_id) { parts.push(m.block_id); if (m.block_type) parts.push(String(m.block_type)); return parts.join('·'); }
   if (m.table_index != null && m.origin !== 'markdown' && m.origin !== 'block') parts.push(`表${m.table_index}`);
   if (m.row != null && m.col != null) parts.push(`r${m.row}c${m.col}`);
   if (m.origin === 'markdown') parts.push('MD');
   if (m.origin === 'pdf_text_layer') parts.push('文本层');
-  if (m.origin === 'block') parts.push('文本块');
+  if (m.origin === 'block') parts.push('内容块');
   return parts.join('·') || '原文';
 }
 
@@ -1409,15 +1626,19 @@ function renderReviewSummaryAndBody() {
     return;
   }
   const sf = r.summary.fields || {}; const sc = r.summary.cells || {}; const src = r.summary.reference_cells || {};
+  const sb = r.summary.blocks || {}; const srb = r.summary.reference_blocks || {};
   const diffSummary = (r.diff && r.diff.summary) || null;
+  const diffBlocks = (diffSummary && diffSummary.blocks) || null;
   sum.innerHTML = `<div class="review-summary">
     <div class="sum-card"><div class="sc-title">结构化字段（${sf.total || 0}）</div><div class="sc-nums"><span class="n-green">✓ 确定 ${sf.green || 0}</span><span class="n-yellow">! 待复核 ${sf.yellow || 0}</span><span class="n-red">✕ 冲突/无效 ${sf.red || 0}</span></div></div>
     <div class="sum-card"><div class="sc-title">主任务单元格（${sc.total || 0}）</div><div class="sc-nums"><span class="n-green">✓ ${sc.green || 0}</span><span class="n-yellow">! ${sc.yellow || 0}</span><span class="n-red">✕ ${sc.red || 0}</span><span class="n-neutral">· 空 ${sc.neutral || 0}</span></div></div>
     <div class="sum-card"><div class="sc-title">参考任务单元格（${src.total || 0}）</div><div class="sc-nums"><span class="n-green">✓ ${src.green || 0}</span><span class="n-yellow">! ${src.yellow || 0}</span><span class="n-red">✕ ${src.red || 0}</span><span class="n-neutral">· 空 ${src.neutral || 0}</span></div></div>
-    <div class="sum-card"><div class="sc-title">跨来源表格对比</div><div class="sc-nums">${diffSummary ? `<span class="n-green">一致 ${diffSummary.agree}</span><span class="n-red">冲突 ${diffSummary.conflict}</span><span class="n-yellow">仅单侧 ${diffSummary.only_primary + diffSummary.only_reference}</span><span class="n-neutral">配对表 ${diffSummary.tables_paired}（网格不一致 ${diffSummary.grids_mismatched}）</span>` : '<span class="muted">未选择参考任务</span>'}</div></div>
+    <div class="sum-card"><div class="sc-title">主任务内容块（${sb.total || 0}）</div><div class="sc-nums"><span class="n-green">✓ ${sb.green || 0}</span><span class="n-yellow">! ${sb.yellow || 0}</span><span class="n-red">✕ ${sb.red || 0}</span><span class="n-neutral">· 空/图像 ${sb.neutral || 0}</span></div></div>
+    <div class="sum-card"><div class="sc-title">参考任务内容块（${srb.total || 0}）</div><div class="sc-nums"><span class="n-green">✓ ${srb.green || 0}</span><span class="n-yellow">! ${srb.yellow || 0}</span><span class="n-red">✕ ${srb.red || 0}</span><span class="n-neutral">· 空/图像 ${srb.neutral || 0}</span></div></div>
+    <div class="sum-card"><div class="sc-title">跨来源对比</div><div class="sc-nums">${diffSummary ? `<span class="n-green">表格一致 ${diffSummary.agree}</span><span class="n-red">表格冲突 ${diffSummary.conflict}</span><span class="n-yellow">仅单侧 ${diffSummary.only_primary + diffSummary.only_reference}</span><span class="n-neutral">配对表 ${diffSummary.tables_paired}（网格不一致 ${diffSummary.grids_mismatched}）</span>${diffBlocks ? `<span class="n-green">块一致 ${diffBlocks.agree}</span><span class="n-red">块冲突 ${diffBlocks.conflict}</span><span class="n-yellow">块差异/仅单侧 ${diffBlocks.text_mismatch + diffBlocks.only_primary + diffBlocks.only_reference}</span>` : ''}` : '<span class="muted">未选择参考任务</span>'}</div></div>
   </div>`;
   const warn = (r.warnings && r.warnings.length) ? `<div class="notice warn" style="margin-top:10px"><ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : '';
-  body.innerHTML = warn + renderReviewFields(r) + renderReviewCells(r) + renderReviewDiff(r) + renderReviewRules(r) + renderReviewPlan(r);
+  body.innerHTML = warn + renderReviewFields(r) + renderReviewCells(r) + renderReviewBlocks(r) + renderReviewDiff(r) + renderReviewRules(r) + renderReviewPlan(r);
 }
 
 function fieldMatchesFilter(f) {
@@ -1448,11 +1669,11 @@ function renderFieldEvidence(f) {
   return parts.join('');
 }
 
-function locChipHtml(m, label) {
+function locChipHtml(m, label, taskId) {
   const text = label || locLabel(m);
   if (m.page_idx == null) return `<span class="muted small">${esc(text)}</span>`;
-  const hasTarget = m.cell_id || m.row != null || m.origin === 'table_html' || m.origin === 'block';
-  return `<span class="loc-chip" ${hasTarget ? `data-act="loc-jump" data-page="${m.page_idx}" data-origin="${esc(m.origin || '')}" data-cell="${esc(m.cell_id || '')}" ${m.table_index != null ? `data-table="${esc(String(m.table_index))}"` : ''} ${m.row != null ? `data-row="${m.row}" data-col="${m.col}"` : ''}` : 'style="opacity:.6;cursor:default"'} title="点击在页图上定位">${esc(text)}</span>`;
+  const hasTarget = m.cell_id || m.block_id || m.row != null || m.origin === 'table_html' || m.origin === 'block';
+  return `<span class="loc-chip" ${hasTarget ? `data-act="loc-jump" ${taskId ? `data-task="${esc(taskId)}"` : ''} data-page="${m.page_idx}" data-origin="${esc(m.origin || '')}" data-cell="${esc(m.cell_id || '')}" data-block="${esc(m.block_id || '')}" ${m.table_index != null ? `data-table="${esc(String(m.table_index))}"` : ''} ${m.row != null ? `data-row="${m.row}" data-col="${m.col}"` : ''}` : 'style="opacity:.6;cursor:default"'} title="点击在页图上定位">${esc(text)}</span>`;
 }
 
 function renderReviewFields(r) {
@@ -1570,11 +1791,106 @@ function renderReviewCells(r) {
   </div>`;
 }
 
+function renderReviewBlocks(r) {
+  const primary = r.blocks || [];
+  const reference = r.reference_blocks || [];
+  if (!primary.length && !reference.length) {
+    return `<div class="card" style="margin-top:12px"><div class="section-title"><h3>非表格内容块复核</h3></div><div class="notice">本任务没有非表格内容块（middle_json 只包含表格块，或尚未生成 document_blocks）。</div></div>`;
+  }
+  const bucket = reference.length && (state.blockBucket === 'reference' || primary.length === 0) ? 'reference' : 'primary';
+  const blocks = bucket === 'reference' ? reference : primary;
+  const bCounts = bucket === 'reference' ? (r.summary.reference_blocks || {}) : (r.summary.blocks || {});
+  const typeKey = (b) => (b.sub_type === 'seal' ? 'seal' : String(b.type || ''));
+  const types = [...new Set(blocks.map(typeKey))].sort();
+  const filtered = blocks.filter((b) => {
+    if (state.blockReviewFilter !== 'all') {
+      if (state.blockReviewFilter === 'nonempty') { if (b.empty) return false; }
+      else if (b.status !== state.blockReviewFilter) return false;
+    }
+    if (state.blockReviewType !== 'all' && typeKey(b) !== state.blockReviewType) return false;
+    if (state.blockReviewSearch && !`${b.text || ''} ${b.block_id || ''} ${b.type || ''} ${b.type_label || ''}`.toLowerCase().includes(state.blockReviewSearch.toLowerCase())) return false;
+    return true;
+  });
+  const shown = filtered.slice(0, 400);
+  const rowsHtml = shown.map((b) => {
+    const human = b.human;
+    const key = b.human_key || `${b.task_id}:${b.block_id}`;
+    const isEditing = state.editingBlock === key;
+    const noteVal = (human && human.note) || '';
+    let textHtml = `<div class="field-value">${b.empty ? '<span class="muted">（无文本，图像/印章块）</span>' : esc(b.display_text ?? b.text)}</div>`;
+    if (human && human.action === 'modified') textHtml += `<div class="human-note">人工改为：<b>${esc(human.value)}</b>（原：${esc(shortText(b.text, 40))}）</div>`;
+    if (isEditing) textHtml += `<div class="inline-edit"><textarea rows="2" data-edit-block="${esc(key)}">${esc(b.display_text ?? b.text)}</textarea><button class="btn tiny primary" data-act="block-edit-save" data-key="${esc(key)}">保存修改</button><button class="btn tiny ghost" data-act="block-edit-cancel">取消</button></div>`;
+    const humanLine = human ? `<div class="human-note">人工：${esc({ confirmed: '已确认', modified: '已修改', flagged: '标记存疑' }[human.action] || human.action)}${human.reviewer ? ' · ' + esc(human.reviewer) : ''}${human.note ? ' · 备注：' + esc(human.note) : ''}</div>` : '';
+    const ownerTask = bucket === 'reference' && r.reference_task_id ? r.reference_task_id : '';
+    return `<tr>
+      <td>${badge(b.status)}</td>
+      <td class="mono small nowrap"><span class="loc-chip" data-act="loc-jump" data-task="${esc(ownerTask)}" data-page="${b.page_idx}" data-origin="block" data-block="${esc(b.block_id)}">p${b.page_idx}·${esc(b.block_id)}</span><div class="muted">${esc(b.type_label || b.type)} · ${esc(b.role === 'primary' ? '主任务' : '参考任务')} · ${esc(b.tier || '')}${b.has_bbox === false ? ' · 无bbox' : ''}</div></td>
+      <td>${textHtml}</td>
+      <td>${reasonsList(b.reasons, 6)}${humanLine}</td>
+      <td>
+        <input type="text" class="note-input" data-note-block="${esc(key)}" placeholder="备注（可选）" value="${esc(noteVal)}" style="width:120px;padding:3px 6px;font-size:12px" />
+        <div class="action-row" style="margin-top:4px">
+          <button class="btn tiny soft-green" data-act="block-confirm" data-key="${esc(key)}">确认</button>
+          <button class="btn tiny soft-blue" data-act="block-edit-start" data-key="${esc(key)}">修改</button>
+          <button class="btn tiny soft-red" data-act="block-flag" data-key="${esc(key)}">标记</button>
+          ${human ? `<button class="btn tiny ghost" data-act="block-reset" data-key="${esc(key)}">重置</button>` : ''}
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+  const bucketBtn = (key, label, count) => `<button class="btn tiny ${bucket === key ? 'active soft-blue' : 'ghost'}" data-act="block-bucket" data-bucket="${key}">${label}（${count}）</button>`;
+  const filterBtn = (key, label) => `<button class="btn tiny ${state.blockReviewFilter === key ? 'active soft-blue' : 'ghost'}" data-act="block-review-filter" data-filter="${key}">${label}</button>`;
+  return `<div class="card" style="margin-top:12px">
+    <div class="section-title"><h3>非表格内容块复核</h3>
+      ${bucketBtn('primary', '主任务内容块', (r.summary.blocks || {}).total || 0)}
+      ${reference.length ? bucketBtn('reference', '参考任务内容块', (r.summary.reference_blocks || {}).total || 0) : ''}
+      <span class="muted small">${bucket === 'reference' ? '以参考任务的内容块为主，与主任务对比' : '以主任务内容块为主，与参考任务对比'} · 绿=${bCounts.green || 0} 黄=${bCounts.yellow || 0} 红=${bCounts.red || 0} 空/图像=${bCounts.neutral || 0}</span>
+    </div>
+    <div class="filter-row">
+      ${filterBtn('all', '全部')}${filterBtn('red', '✕ 冲突')}${filterBtn('yellow', '! 待复核')}${filterBtn('green', '✓ 确定')}${filterBtn('neutral', '· 空/图像')}
+      <select data-change="block-review-type"><option value="all">全部类型</option>${types.map((k) => `<option value="${esc(k)}" ${state.blockReviewType === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>
+      <input type="text" class="search" data-input="block-review-search" placeholder="搜索内容块文本/block_id…" value="${esc(state.blockReviewSearch)}" />
+      <span class="muted small">显示 ${shown.length} / ${blocks.length} 块${filtered.length > shown.length ? '（最多显示 400 行）' : ''} · 点击位置标签在页图定位内容块</span>
+    </div>
+    <div class="table-scroll"><table class="review-table">
+      <thead><tr><th style="width:88px">状态</th><th style="width:190px">block_id / 类型</th><th>文本</th><th>判定依据</th><th style="width:170px">人工复核</th></tr></thead>
+      <tbody>${rowsHtml || '<tr><td colspan="5"><div class="notice">没有符合条件的内容块。</div></td></tr>'}</tbody>
+    </table></div>
+  </div>`;
+}
+
 function renderReviewDiff(r) {
   if (!r.diff) {
     return `<div class="card" style="margin-top:12px"><div class="section-title"><h3>跨来源对比</h3></div><div class="notice">未选择参考任务：没有跨来源对比数据。可以在上方“参考任务”里选择同一文件用另一档位（如 standard 对 basic）解析出的任务，运行复核后进行表格/单元格交叉对比。</div></div>`;
   }
   const d = r.diff;
+  const bd = d.blocks || null;
+  let blocksHtml = '';
+  if (bd && bd.stats) {
+    const bs = bd.stats;
+    const bItems = (bd.items || []).slice(0, 80).map((it) => {
+      const mCls = it.status === 'conflict' ? 'red' : 'yellow';
+      const pB = it.primary; const rB = it.reference;
+      const focusP = pB && pB.block_id ? `<button class="btn tiny soft-blue" data-act="locate-diff-block" data-page="${it.page_idx}" data-block="${esc(pB.block_id)}">定位主块</button>` : '';
+      const focusR = rB && rB.block_id && r.reference_task_id ? `<button class="btn tiny ghost" data-act="locate-diff-refblock" data-task="${esc(r.reference_task_id)}" data-page="${it.page_idx}" data-block="${esc(rB.block_id)}">参考块</button>` : '';
+      return `<div class="mismatch-item">
+        <div class="mm-head"><span class="badge ${mCls} small"><span class="ic">${mCls === 'red' ? '✕' : '!'}</span>${it.status === 'conflict' ? '文本不一致' : it.status === 'text_missing' ? '文本缺失差异' : it.status === 'only_primary' ? '仅主任务' : '仅参考'}</span>
+          <span class="muted small">p${it.page_idx + 1} · ${esc((pB || rB || {}).type_label || '')}</span>
+          <span class="muted small">相似度 ${it.similarity ?? '—'} · 位置 IoU ${it.iou ?? '—'}</span>
+          <span class="muted small grow">${esc(it.reason || '')}</span>${focusP}${focusR}
+        </div>
+        <div class="mm-texts"><div class="mm-side"><b class="muted small">主${pB && pB.block_id ? '（' + esc(pB.block_id) + '）' : ''}：</b>${esc(pB ? pB.text : '（无）')}</div><div class="mm-side"><b class="muted small">参考${rB && rB.block_id ? '（' + esc(rB.block_id) + '）' : ''}：</b>${esc(rB ? rB.text : '（无）')}</div></div>
+      </div>`;
+    }).join('');
+    blocksHtml = `<div class="compare-table-card">
+      <div class="ctc-head">
+        <b>非表格内容块对齐</b><span class="muted small">同页位置重叠（IoU/包含度，阈值 block_match_iou）+ 文本相似度</span><span class="grow"></span>
+        <span class="small"><span style="color:var(--green)">一致 ${bs.agree}</span> · <span style="color:var(--red)">冲突 ${bs.conflict}</span> · <span style="color:var(--amber)">文本缺失差异 ${bs.text_mismatch} / 仅主 ${bs.only_primary} / 仅参考 ${bs.only_reference}</span> · 对比 ${bs.compared}（配对 ${bs.paired}${bs.both_empty ? '，均无文本 ' + bs.both_empty : ''}）</span>
+      </div>
+      <div class="muted small" style="margin-top:3px">${esc(bd.note || '')}</div>
+      ${bItems ? `<details class="fold" ${(bd.items || []).length <= 12 ? 'open' : ''}><summary>不一致/仅单侧明细（${(bd.items || []).length}${(bd.items || []).length >= 80 ? '+' : ''}）</summary><div class="mismatch-list">${bItems}</div></details>` : '<div class="notice ok small" style="margin-top:6px">非表格内容块全部对齐一致。</div>'}
+    </div>`;
+  }
   const pagesHtml = (d.pages || []).map((pg) => {
     const tableCards = (pg.tables || []).map((t) => {
       const p = t.primary; const ref = t.reference;
@@ -1610,9 +1926,10 @@ function renderReviewDiff(r) {
     return `<div style="margin-top:10px"><div class="section-title" style="margin-bottom:2px"><h4 style="font-size:13px">第 ${pg.page_idx + 1} 页</h4>${tlLine}</div>${tableCards}</div>`;
   }).join('');
   return `<div class="card" style="margin-top:12px">
-    <div class="section-title"><h3>跨来源对比（表格 / 单元格）</h3><span class="muted small">配对 ${d.summary.tables_paired} 张表 · 逐格对齐 ${d.summary.grids_aligned} · 网格不一致 ${d.summary.grids_mismatched} · 对比 ${d.summary.cells_compared} 格 · 一致 ${d.summary.agree} · 冲突 ${d.summary.conflict} · 仅主 ${d.summary.only_primary} · 仅参考 ${d.summary.only_reference}</span></div>
+    <div class="section-title"><h3>跨来源对比（表格 / 单元格 / 非表格内容块）</h3><span class="muted small">配对 ${d.summary.tables_paired} 张表 · 逐格对齐 ${d.summary.grids_aligned} · 网格不一致 ${d.summary.grids_mismatched} · 对比 ${d.summary.cells_compared} 格 · 一致 ${d.summary.agree} · 冲突 ${d.summary.conflict} · 仅主 ${d.summary.only_primary} · 仅参考 ${d.summary.only_reference}</span></div>
     <ul class="plan-list small muted">${(d.notes || []).map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
     ${pagesHtml || '<div class="notice">两份任务中都没有识别到表格，无可对比的表格内容。</div>'}
+    ${blocksHtml}
   </div>`;
 }
 
@@ -1707,6 +2024,19 @@ function cellDecision(action, key) {
   return submitDecision({ target: 'cell', key, action, note, reviewer });
 }
 
+function blockDecision(action, key) {
+  const note = (document.querySelector(`[data-note-block="${CSS.escape(key)}"]`) || {}).value || '';
+  const reviewer = state.reviewer || '';
+  if (action === 'modified') {
+    const ta = document.querySelector(`[data-edit-block="${CSS.escape(key)}"]`);
+    if (!ta) return null;
+    return submitDecision({ target: 'block', key, action: 'modified', value: ta.value, note, reviewer }).then((res) => { if (res) state.editingBlock = null; });
+  }
+  if (action === 'edit-start') { state.editingBlock = key; renderReviewSummaryAndBody(); return null; }
+  if (action === 'edit-cancel') { state.editingBlock = null; renderReviewSummaryAndBody(); return null; }
+  return submitDecision({ target: 'block', key, action, note, reviewer });
+}
+
 // ---------------------------------------------------------------------------
 // ④ 输出与下载
 // ---------------------------------------------------------------------------
@@ -1726,7 +2056,7 @@ function renderOutputTab() {
       <div class="kv">
         <dt>文件</dt><dd>${esc(t.filename)}（${fmtBytes(t.size_bytes)}）</dd>
         <dt>任务 ID</dt><dd><code>${esc(t.id)}</code> · 目录 <code>.orca/workbench/${esc(t.id)}/</code></dd>
-        <dt>实际执行</dt><dd>档位 <b>${esc(t.tier_actual || t.tier)}</b>${t.tier_actual && t.tier_actual !== t.tier ? `（请求 ${esc(t.tier)}）` : ''} · parse_mode <b>${esc(t.parse_mode || '—')}</b> · ${s.pages ?? '?'} 页 · 表格 ${s.tables ?? '?'} · 单元格 ${s.cells ?? 0}（${esc(s.cells_label || s.cell_source || '无单元格坐标')}）</dd>
+        <dt>实际执行</dt><dd>档位 <b>${esc(t.tier_actual || t.tier)}</b>${t.tier_actual && t.tier_actual !== t.tier ? `（请求 ${esc(t.tier)}）` : ''} · parse_mode <b>${esc(t.parse_mode || '—')}</b> · ${s.pages ?? '?'} 页 · 表格 ${s.tables ?? '?'} · 单元格 ${s.cells ?? 0}（${esc(s.cells_label || s.cell_source || '无单元格坐标')}） · 非表格内容块 ${s.blocks ?? 0}${s.blocks_by_type ? '（' + esc(Object.entries(s.blocks_by_type).map(([k, n]) => `${k}:${n}`).join('、')) + '）' : ''}</dd>
         <dt>耗时</dt><dd>${fmtMs(t.elapsed_ms)}${t.queue_ms != null ? `（排队 ${fmtMs(t.queue_ms)}）` : ''}</dd>
         <dt>源文件 SHA-256</dt><dd class="mono small">${esc(t.sha256 || '')}</dd>
       </div>
@@ -1747,8 +2077,9 @@ function renderOutputTab() {
         ${dl(`/api/tasks/${t.id}/files/structured_content`, 'structured_content.json', '结构化内容输出', byKey.structured_content && byKey.structured_content.exists, byKey.structured_content && byKey.structured_content.size)}
         ${dl(`/api/tasks/${t.id}/files/images.zip`, 'images.zip', '表格/公式/图表裁图打包', byKey.images && byKey.images.exists, null)}
         ${dl(`/api/tasks/${t.id}/files/table_cells`, 'table_cells.json', '表格单元格块（含 bbox 与原文坐标 source_bbox）', true, null)}
+        ${dl(`/api/tasks/${t.id}/files/document_blocks`, 'document_blocks.json', '非表格内容块（text/doc_title/header/page_number/image/seal/table_caption 等，带 block_id 与 bbox；附加产出）', true, byKey.document_blocks && byKey.document_blocks.exists ? byKey.document_blocks.size : null)}
         ${dl(`/api/tasks/${t.id}/files/structured`, '_structured.json', '提示词模式生成的结构化 JSON', byKey.structured && byKey.structured.exists, byKey.structured && byKey.structured.size)}
-        ${dl(`/api/tasks/${t.id}/files/structured_final`, '_structured_final.json', '人工确认/修改后的最终确认版', byKey.structured_final && byKey.structured_final.exists, byKey.structured_final && byKey.structured_final.size)}
+        ${dl(`/api/tasks/${t.id}/files/structured_final`, '_structured_final.json', '最终确认版：data（合并人工修改）+ sources（每字段来源 block_id/bbox/cell_id）+ human（人工记录）', byKey.structured_final && byKey.structured_final.exists, byKey.structured_final && byKey.structured_final.size)}
         ${dl(`/api/tasks/${t.id}/files/plan`, 'plan.json', '本次执行方案（解析前生成）', logByKey.plan && logByKey.plan.exists, logByKey.plan && logByKey.plan.size)}
         ${dl(`/api/tasks/${t.id}/files/run_log`, 'run_log.json', '解析/提示词/复核的实际步骤、耗时与偏差', logByKey.run_log && logByKey.run_log.exists, logByKey.run_log && logByKey.run_log.size)}
         ${dl(`/api/tasks/${t.id}/files/task_log`, 'task.log', '解析子进程完整日志', logByKey.task_log && logByKey.task_log.exists, logByKey.task_log && logByKey.task_log.size)}
@@ -1766,7 +2097,7 @@ function renderOutputTab() {
     <div class="card" style="margin-top:12px">
       <div class="section-title"><h3>结构化内容 / Middle JSON 摘要</h3></div>
       <details class="fold"><summary>structured_content.json（点击展开加载）</summary><div id="sc-preview" class="muted small">展开后加载…</div></details>
-      <details class="fold"><summary>middle_json.json 结构摘要</summary><div class="small" style="margin-top:4px">顶层键：<code>metadata, extensions, pages, schema, schema_version…</code> · 扩展键：<code>${esc(((state.view && state.view.transforms && Object.keys(state.view.transforms).length) ? 'mineru_source_transforms, ' : '') + 'mineru, docvortex_layout' + (state.view && state.view.source === 'middle_json' ? ', mineru_table_cells' : ''))}</code><br>完整内容请下载 middle_json.json；单元格视图详见 table_cells.json。</div></details>
+      <details class="fold"><summary>middle_json.json 结构摘要</summary><div class="small" style="margin-top:4px">顶层键：<code>metadata, extensions, pages, schema, schema_version…</code> · 扩展键：<code>${esc(((state.view && state.view.transforms && Object.keys(state.view.transforms).length) ? 'mineru_source_transforms, ' : '') + 'mineru, docvortex_layout' + (state.view && state.view.source === 'middle_json' ? ', mineru_table_cells' : ''))}</code><br>完整内容请下载 middle_json.json；单元格视图详见 table_cells.json；非表格内容块（附加产出）详见 document_blocks.json。</div></details>
     </div>`;
   if (state.mdMode !== null && !state.mdCache[state.currentId]) loadMarkdownPreview();
   const scFold = panel.querySelectorAll('details.fold');
@@ -2006,6 +2337,17 @@ async function handleAction(act, el, ev) {
       if (ev) ev.stopPropagation();
       selectCell(el.dataset.id); return;
     }
+    case 'select-block': {
+      if (ev) ev.stopPropagation();
+      if (state.selectedBlockId === el.dataset.id) { state.selectedBlockId = null; if (state.activeTab === 'locate') renderLocate(); return; }
+      selectBlock(el.dataset.id); return;
+    }
+    case 'content-mode-set': { state.contentMode = el.dataset.mode || 'all'; if (state.contentMode === 'blocks') { state.showTables = false; state.showCells = false; state.showBlocks = true; } renderLocate(); return; }
+    case 'copy-visible-blocks': {
+      const { filtered } = filteredBlocksForList();
+      const lines = filtered.map((b) => `[${b.block_id}] (${b.type_label || b.type}${b.sub_type ? '/' + b.sub_type : ''}, p${b.page_idx}${b.bbox ? ', bbox=' + b.bbox.map((v) => Number(v).toFixed(4)).join(',') : ''}) ${b.text || ''}`);
+      await copyText(lines.join('\n')); return;
+    }
     case 'prev-page': { changePage(-1); return; }
     case 'next-page': { changePage(1); return; }
     case 'filter-table': {
@@ -2018,7 +2360,7 @@ async function handleAction(act, el, ev) {
       const page = state.pageIdx;
       const table = state.tableFilter || 'all';
       const statuses = state.review ? 1 : 0;
-      const url = `/api/tasks/${state.currentId}/overlay/${page}.png?table=${encodeURIComponent(table)}&statuses=${statuses}&save=1`;
+      const url = `/api/tasks/${state.currentId}/overlay/${page}.png?table=${encodeURIComponent(table)}&statuses=${statuses}&mode=${encodeURIComponent(state.contentMode || 'all')}&save=1`;
       window.open(url, '_blank', 'noopener');
       setTimeout(() => refreshArtifacts(), 1200);
       toast('已生成叠加图 PNG（保存在任务目录 overlays/，亦可在下载菜单查看）', 'info', 3200);
@@ -2072,10 +2414,20 @@ async function handleAction(act, el, ev) {
     case 'cell-edit-start': { await cellDecision('edit-start', el.dataset.key); return; }
     case 'cell-edit-cancel': { await cellDecision('edit-cancel', ''); return; }
     case 'cell-edit-save': { await cellDecision('modified', el.dataset.key); return; }
+    case 'block-bucket': { state.blockBucket = el.dataset.bucket; state.blockReviewType = 'all'; renderReviewSummaryAndBody(); return; }
+    case 'block-review-filter': { state.blockReviewFilter = el.dataset.filter; renderReviewSummaryAndBody(); return; }
+    case 'block-confirm': { await blockDecision('confirmed', el.dataset.key); return; }
+    case 'block-flag': { await blockDecision('flagged', el.dataset.key); return; }
+    case 'block-reset': { await blockDecision('reset', el.dataset.key); return; }
+    case 'block-edit-start': { await blockDecision('edit-start', el.dataset.key); return; }
+    case 'block-edit-cancel': { await blockDecision('edit-cancel', ''); return; }
+    case 'block-edit-save': { await blockDecision('modified', el.dataset.key); return; }
+    case 'locate-diff-block': { focusBlock(el.dataset.block, Number(el.dataset.page)); return; }
+    case 'locate-diff-refblock': { focusBlockInTask(el.dataset.task || '', el.dataset.block, Number(el.dataset.page)); return; }
     case 'review-bucket': { state.reviewBucket = el.dataset.bucket; state.cellTableFilter = 'all'; renderReviewSummaryAndBody(); return; }
     case 'cell-filter': { state.cellFilter = el.dataset.filter; renderReviewSummaryAndBody(); return; }
     case 'loc-jump': {
-      const m = { page_idx: el.dataset.page != null ? Number(el.dataset.page) : null, origin: el.dataset.origin || '', cell_id: el.dataset.cell || '', table_index: el.dataset.table != null ? el.dataset.table : null, row: el.dataset.row != null ? Number(el.dataset.row) : null, col: el.dataset.col != null ? Number(el.dataset.col) : null };
+      const m = { page_idx: el.dataset.page != null ? Number(el.dataset.page) : null, origin: el.dataset.origin || '', cell_id: el.dataset.cell || '', block_id: el.dataset.block || '', table_index: el.dataset.table != null ? el.dataset.table : null, row: el.dataset.row != null ? Number(el.dataset.row) : null, col: el.dataset.col != null ? Number(el.dataset.col) : null };
       const owner = el.dataset.task || '';
       jumpToLocation(m, owner); return;
     }
@@ -2095,10 +2447,21 @@ async function handleAction(act, el, ev) {
 async function handleChange(kind, el) {
   switch (kind) {
     case 'table-panel': { state.tablePanelKey = el.value; const [p, t] = el.value.split(':'); state.pageIdx = Number(p); const tb = (state.view.tables || []).find((x) => `${x.page_idx}:${x.table_index}` === el.value); if (tb) state.tablePanelKey = `${tb.page_idx}:${tb.table_index}`; renderLocate(); return; }
-    case 'page-select': { state.pageIdx = Number(el.value); state.selectedCellId = null; renderLocate(); return; }
+    case 'page-select': { state.pageIdx = Number(el.value); state.selectedCellId = null; state.selectedBlockId = null; renderLocate(); return; }
+    case 'content-mode': {
+      state.contentMode = el.value;
+      if (el.value === 'all') { state.showTables = true; state.showCells = true; state.showBlocks = true; }
+      else if (el.value === 'cells') { state.showTables = true; state.showCells = true; state.showBlocks = false; }
+      else if (el.value === 'blocks') { state.showTables = false; state.showCells = false; state.showBlocks = true; }
+      renderLocate(); return;
+    }
+    case 'toggle-blocks': { state.showBlocks = el.checked; if (el.checked && state.contentMode === 'cells') state.contentMode = 'all'; renderLocate(); return; }
+    case 'block-page-filter': { state.blockPageFilter = el.value; refreshBlockList(); return; }
+    case 'block-type-filter': { state.blockTypeFilter = el.value; refreshBlockList(); return; }
+    case 'block-status-filter': { state.blockStatusFilter = el.value; refreshBlockList(); return; }
     case 'table-filter': { state.tableFilter = el.value; if (el.value !== 'all') { const t = (state.view.tables || []).find((x) => String(x.table_index) === String(el.value)); if (t) { state.pageIdx = t.page_idx; state.tablePanelKey = `${t.page_idx}:${t.table_index}`; } } renderLocate(); return; }
-    case 'toggle-tables': { state.showTables = el.checked; renderLocate(); return; }
-    case 'toggle-cells': { state.showCells = el.checked; renderLocate(); return; }
+    case 'toggle-tables': { state.showTables = el.checked; if (el.checked && state.contentMode === 'blocks') state.contentMode = 'all'; renderLocate(); return; }
+    case 'toggle-cells': { state.showCells = el.checked; if (el.checked && state.contentMode === 'blocks') state.contentMode = 'all'; renderLocate(); return; }
     case 'toggle-status-color': { state.colorByStatus = el.checked; renderLocate(); return; }
     case 'zoom': { state.zoom = Number(el.value) / 100; renderLocate(); return; }
     case 'pf-profile': { state.promptForm.profile = el.value; state.promptForm.profileTouched = true; return; }
@@ -2106,6 +2469,7 @@ async function handleChange(kind, el) {
     case 'review-profile': { state.profile = el.value; return; }
     case 'review-reviewer': { state.reviewer = el.value; localStorage.setItem('wf.reviewer', el.value); return; }
     case 'cell-table-filter': { state.cellTableFilter = el.value; renderReviewSummaryAndBody(); return; }
+    case 'block-review-type': { state.blockReviewType = el.value; renderReviewSummaryAndBody(); return; }
     default: break;
   }
 }
@@ -2130,6 +2494,8 @@ function handleInput(kind, el) {
     case 'rules': { state.rulesText = el.value; state.rulesDirty = true; return; }
     case 'field-search': { state.fieldSearch = el.value; const pos = el.selectionStart; renderReviewSummaryAndBody(); const again = document.querySelector('[data-input="field-search"]'); if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch { /* 忽略 */ } } return; }
     case 'cell-search': { state.cellSearch = el.value; const pos = el.selectionStart; renderReviewSummaryAndBody(); const again = document.querySelector('[data-input="cell-search"]'); if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch { /* 忽略 */ } } return; }
+    case 'block-search': { state.blockSearch = el.value; const pos = el.selectionStart; refreshBlockList(); const again = document.querySelector('[data-input="block-search"]'); if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch { /* 忽略 */ } } return; }
+    case 'block-review-search': { state.blockReviewSearch = el.value; const pos = el.selectionStart; renderReviewSummaryAndBody(); const again = document.querySelector('[data-input="block-review-search"]'); if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch { /* 忽略 */ } } return; }
     default: break;
   }
 }
@@ -2154,7 +2520,7 @@ function changePage(delta) {
   const pages = state.view.pages;
   const idx = pages.findIndex((p) => p.page_idx === state.pageIdx);
   const next = pages[Math.max(0, Math.min(pages.length - 1, (idx < 0 ? 0 : idx) + delta))];
-  if (next && next.page_idx !== state.pageIdx) { state.pageIdx = next.page_idx; state.selectedCellId = null; renderLocate(); }
+  if (next && next.page_idx !== state.pageIdx) { state.pageIdx = next.page_idx; state.selectedCellId = null; state.selectedBlockId = null; renderLocate(); }
 }
 
 function applyPreset(name) {
@@ -2164,7 +2530,9 @@ function applyPreset(name) {
   } else if (PRESETS[name]) {
     f.prompt = PRESETS[name].prompt;
     f.example = pretty(PRESETS[name].example);
-    f.schema = ''; f.template = ''; f.templateNotes = [];
+    f.schema = '';
+    f.template = PRESETS[name].template ? pretty(PRESETS[name].template) : '';
+    f.templateNotes = [];
   }
   const p = $('#pf-prompt'); const ex = $('#pf-example'); const sc = $('#pf-schema'); const tp = $('#pf-template');
   if (p) p.value = f.prompt; if (ex) ex.value = f.example; if (sc) sc.value = f.schema; if (tp) tp.value = f.template;
@@ -2181,11 +2549,20 @@ async function focusCellInTask(taskId, cellId, pageIdx, tableIndex) {
 }
 
 function applyPendingFocus() {
+  if (state.pendingFocusBlock && state.blocksView) {
+    const fb = state.pendingFocusBlock; state.pendingFocusBlock = null;
+    const block = (state.blocksView.blocks || []).find((b) => b.block_id === fb.blockId);
+    if (block) {
+      state.selectedBlockId = block.block_id; state.selectedCellId = null;
+      state.pageIdx = fb.pageIdx != null ? fb.pageIdx : block.page_idx;
+      state.contentMode = 'all'; state.showBlocks = true;
+    }
+  }
   if (!state.pendingFocus || !state.view) return;
   const f = state.pendingFocus; state.pendingFocus = null;
   const cell = (state.view.cells || []).find((c) => c.id === f.cellId);
   if (cell) {
-    state.selectedCellId = cell.id;
+    state.selectedCellId = cell.id; state.selectedBlockId = null;
     state.pageIdx = f.pageIdx != null ? f.pageIdx : cell.page_idx;
     state.tablePanelKey = `${cell.page_idx}:${cell.table_index}`;
     state.tableFilter = 'all';
@@ -2198,10 +2575,11 @@ function applyPendingFocus() {
 function jumpToLocation(m, ownerTaskId) {
   if (m.page_idx == null) { toast('该证据没有可定位的页/坐标（例如来自 Markdown 全文）', 'info'); return; }
   if (m.cell_id) { focusCellInTask(ownerTaskId, m.cell_id, m.page_idx, m.table_index); return; }
-  // 没有 cell_id：跳到页图并把对应表格设为筛选
+  if (m.block_id) { focusBlockInTask(ownerTaskId, m.block_id, m.page_idx); return; }
+  // 没有 cell_id / block_id：跳到页图并把对应表格设为筛选
   state.pageIdx = m.page_idx;
   if (m.table_index != null) state.tableFilter = String(m.table_index); else state.tableFilter = 'all';
-  state.selectedCellId = null;
+  state.selectedCellId = null; state.selectedBlockId = null;
   switchTab('locate');
   toast('已跳到对应页（该来源没有独立单元格块，按页/表定位）', 'info', 2200);
 }

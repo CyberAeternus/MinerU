@@ -768,3 +768,329 @@ def test_sidecar_signals_and_unlocalized_cells(tmp_path: Path) -> None:
     sig = solo[0]["evidence"]["model_signal"]
     assert sig["available"] is True and sig["confidence"] is None and "弱证据" in sig["note"] and "0.9872" in sig["note"]
 
+# ---------------------------------------------------------------------------
+# 非表格内容块（document_blocks）
+# ---------------------------------------------------------------------------
+
+
+def _sample_middle_with_blocks() -> dict[str, Any]:
+    """合成含 header/text/doc_title/list/image(seal)/table(caption/footnote)/page_number 与旋转页的 Middle JSON。"""
+    return {
+        "schema": "docvortex.middle",
+        "schema_version": "2.1",
+        "metadata": {"file_suffix": "pdf", "producer": {"name": "mineru", "version": "4.5.8"}},
+        "extensions": {
+            "mineru": {"tier": "standard", "parse_mode": "ocr"},
+            "mineru_source_transforms": {"1": [[0.0, 1.0, 0.0], [-1.0, 0.0, 1.0], [0.0, 0.0, 1.0]]},
+        },
+        "pages": [
+            {
+                "page_idx": 0,
+                "blocks": [
+                    {"type": "header", "index": 0, "bbox": [0.7, 0.06, 0.92, 0.1], "content": [{"type": "text", "content": "ACME Ltd"}]},
+                    {"type": "text", "index": 1, "bbox": [0.1, 0.15, 0.5, 0.2], "content": [{"type": "text", "content": "Invoice No. 4200027963"}, {"type": "inline_equation", "content": "x^2"}]},
+                    {"type": "doc_title", "index": 2, "bbox": [0.1, 0.12, 0.4, 0.14], "level": 1, "content": [{"type": "text", "content": "Proforma Invoice"}]},
+                    {"type": "list", "index": 3, "bbox": [0.1, 0.5, 0.6, 0.6], "content": [{"type": "list", "content": [{"type": "text", "content": "item A"}, {"type": "text", "content": "item B"}]}]},
+                    {"type": "image", "index": 4, "sub_type": "seal", "bbox": [0.6, 0.7, 0.8, 0.85], "content": [{"type": "image_body", "index": 4, "bbox": [0.6, 0.7, 0.8, 0.85], "image_path": "images/page_0_image_4.webp", "content": "SEAL OCR"}]},
+                    {
+                        "type": "table", "index": 5, "bbox": [0.1, 0.6, 0.9, 0.9],
+                        "content": [
+                            {"type": "table_caption", "index": 6, "bbox": [0.1, 0.58, 0.4, 0.6], "content": [{"type": "text", "content": "Table 1 caption"}]},
+                            {"type": "table_body", "index": 5, "bbox": [0.1, 0.6, 0.9, 0.88], "content": "<table><tr><td>A</td></tr></table>"},
+                            {"type": "table_footnote", "index": 7, "bbox": [0.1, 0.88, 0.5, 0.9], "content": [{"type": "text", "content": "Source: ACME"}]},
+                        ],
+                    },
+                    {"type": "page_number", "index": 8, "bbox": [0.8, 0.92, 0.92, 0.94], "content": [{"type": "text", "content": "Page 1/2"}]},
+                ],
+            },
+            {
+                "page_idx": 1,
+                "blocks": [
+                    {"type": "text", "index": 0, "bbox": [0.1, 0.2, 0.3, 0.4], "content": [{"type": "text", "content": "Rotated page text"}]},
+                    {"type": "text", "index": 1, "content": [{"type": "text", "content": "No bbox text"}]},
+                ],
+            },
+        ],
+    }
+
+
+def test_extract_document_blocks_types_text_and_transform(tmp_path: Path) -> None:
+    from workbench.core import blocks as blocks_mod
+
+    payload = blocks_mod.build_document_blocks_payload("tid", _sample_middle_with_blocks())
+    by_id = {b["block_id"]: b for b in payload["blocks"]}
+    assert set(by_id) == {"p0-b0", "p0-b1", "p0-b2", "p0-b3", "p0-b4", "p0-b6", "p0-b7", "p0-b8", "p1-b0", "p1-b1"}
+    # 文本/公式/列表
+    assert by_id["p0-b1"]["type"] == "text" and by_id["p0-b1"]["text"] == "Invoice No. 4200027963 $x^2$"
+    assert by_id["p0-b2"]["type"] == "doc_title" and by_id["p0-b2"]["level"] == 1 and by_id["p0-b2"]["type_label"] == "文档标题"
+    assert by_id["p0-b3"]["text"] == "- item A\n- item B"
+    # 图像/印章块
+    assert by_id["p0-b4"]["type"] == "image" and by_id["p0-b4"]["sub_type"] == "seal" and by_id["p0-b4"]["type_label"] == "印章"
+    assert by_id["p0-b4"]["text"] == "SEAL OCR" and by_id["p0-b4"]["image_path"] == "images/page_0_image_4.webp"
+    # 表格的 caption/footnote 提升为独立块，table_body 不进入非表格块
+    assert by_id["p0-b6"]["type"] == "table_caption" and by_id["p0-b6"]["parent_table_index"] == 5
+    assert by_id["p0-b7"]["type"] == "table_footnote" and by_id["p0-b7"]["text"] == "Source: ACME"
+    assert by_id["p0-b6"]["origin"] == "table_child"
+    assert not any(b["type"] == "table" or b["type"] == "table_body" for b in payload["blocks"])
+    # 旋转页的 source_bbox 逆变换投影，无 bbox 块保留 has_bbox=False
+    assert by_id["p1-b0"]["bbox"] == [0.1, 0.2, 0.3, 0.4]
+    assert by_id["p1-b0"]["source_bbox"] == [0.2, 0.7, 0.4, 0.9]
+    assert by_id["p1-b1"]["has_bbox"] is False and by_id["p1-b1"]["source_bbox"] is None
+    stats = payload["stats"]
+    assert stats["block_count"] == 10 and stats["without_bbox"] == 1
+    assert stats["by_type"]["seal"] == 1 and stats["by_type"]["table_caption"] == 1 and stats["table_child_blocks"] == 2
+    assert stats["image_blocks"] == 1
+    # 写出附加产出（不改 middle_json）
+    written = blocks_mod.write_document_blocks(tmp_path, "tid", _sample_middle_with_blocks())
+    out_file = tmp_path / "output" / "document_blocks.json"
+    assert out_file.is_file()
+    loaded = json.loads(out_file.read_text(encoding="utf-8"))
+    assert loaded["schema"] == "workbench.document_blocks" and loaded["task_id"] == "tid"
+    assert len(loaded["blocks"]) == len(written["blocks"]) == 10
+    assert blocks_mod.load_or_build_document_blocks(tmp_path, "tid", None)["blocks"] == loaded["blocks"]
+
+
+def _blocks_payload_for_corpus() -> dict[str, Any]:
+    from workbench.core import blocks as blocks_mod
+
+    return blocks_mod.build_document_blocks_payload("t1", _sample_middle_with_blocks())
+
+
+def test_corpus_blocks_grounding_and_offline_block_expressions() -> None:
+    payload = _blocks_payload_for_corpus()
+    cells = sample_cells()
+    corpus = Corpus(
+        task_id="t1", tier="standard", parse_mode="ocr", file_suffix="pdf",
+        cells_payload={"cells": cells, "tables": [sample_table()], "source": "middle_json", "stats": {}},
+        middle_json=_sample_middle_with_blocks(), markdown="", blocks_payload=payload,
+    )
+    block_units = [u for u in corpus.units if u.origin == "block"]
+    assert {u.block_id for u in block_units} >= {"p0-b0", "p0-b1", "p0-b2", "p0-b3", "p0-b4", "p0-b6", "p0-b7"}
+    g = corpus.ground_value("Invoice No. 4200027963")
+    assert g["grounded"] and g["block_matches"] and g["block_matches"][0]["block_id"] == "p0-b1"
+    assert g["block_matches"][0]["block_type"] == "text" and g["block_matches"][0]["layout_bbox"] == [0.1, 0.15, 0.5, 0.2]
+    g2 = corpus.ground_value("SEAL OCR")
+    assert g2["block_matches"][0]["block_id"] == "p0-b4"
+
+    config = rules.load_rules_config()
+    template = {
+        "invoice_number": r"{{regex:Invoice No\. (\d+)|group:1|source:block|types:text,doc_title}}",
+        "header": "{{label:ACME|source:block|value:(Ltd)|group:1}}",
+        "caption": "{{block:p0-b6}}",
+        "footnote_excerpt": r"{{block:p0-b7|value:(ACME)$}}",
+        "cell_only": r"{{regex:CTUS\d+|group:0|source:cell}}",
+        "unresolved_block": "{{block:p9-b9}}",
+        "wrong_type": r"{{regex:ACME|source:block|types:doc_title}}",
+    }
+    res = offline.evaluate_template(template, corpus, config, "generic")
+    assert res["data"]["invoice_number"] == "4200027963"
+    assert res["data"]["header"] == "Ltd"
+    assert res["data"]["caption"] == "Table 1 caption"
+    assert res["data"]["footnote_excerpt"] == "ACME"
+    assert res["data"]["cell_only"] == "CTUS26030003"
+    assert res["data"]["unresolved_block"] is None and res["data"]["wrong_type"] is None
+    assert any("p9-b9" in u for u in res["unresolved"]) and any("types=doc_title" in u for u in res["unresolved"])
+    ev = {e["path"]: e for e in res["evidence"]}
+    assert ev["invoice_number"]["block_id"] == "p0-b1" and ev["invoice_number"]["block_type"] == "text"
+    assert ev["invoice_number"]["bbox"] == [0.1, 0.15, 0.5, 0.2] and ev["invoice_number"]["origin"] == "block"
+    assert ev["caption"]["block_id"] == "p0-b6" and ev["caption"]["block_type"] == "table_caption"
+    assert ev["header"]["block_id"] == "p0-b0"
+    assert ev["cell_only"]["origin"] == "cell" and ev["cell_only"]["cell_id"] == "p0-t1-r1c0"
+
+    # 缺省（不限定 source）时内容块也在检索语料中；label 标签可命中内容块
+    res2 = offline.evaluate_template({"title": "{{label:Proforma|source:block|max:40}}", "seal": "{{label:SEAL|source:block|value:(OCR)}}", "seal_plain": "{{label:SEAL|source:block|max:20}}"}, corpus, config, "generic")
+    assert res2["data"]["title"] == "Invoice"  # doc_title 是 "Proforma Invoice"，后面文本只取到空格分隔
+    assert res2["data"]["seal"] == "OCR"  # 显式 value 正则命中，允许全大写短值
+    assert res2["data"]["seal_plain"] is None  # 无正则时全大写短文本被当作标签噪声拒绝
+
+
+def test_assess_blocks_human_and_compare_blocks() -> None:
+    thresholds = rules.load_rules_config()["thresholds"]
+    # 构造主任务（standard）与参考任务（basic）内容块：一致 / 冲突 / 仅主 / 缺失 / 空图像 / 无 bbox
+    def blk(block_id, page_idx, btype, text, bbox, sub_type=None):
+        return {"block_id": block_id, "page_idx": page_idx, "type": btype, "sub_type": sub_type, "type_label": "", "bbox": bbox, "source_bbox": bbox, "text": text, "has_bbox": bbox is not None, "image_path": ""}
+
+    owner_blocks = [
+        blk("p0-b0", 0, "header", "ACME Ltd", [0.7, 0.06, 0.92, 0.1]),
+        blk("p0-b1", 0, "text", "Invoice No. 4200027963", [0.1, 0.15, 0.5, 0.2]),
+        blk("p0-b2", 0, "text", "完全不同的主任务文本 ABCXYZ", [0.1, 0.3, 0.6, 0.4]),
+        blk("p0-b3", 0, "text", "Only primary text here", [0.1, 0.5, 0.4, 0.55]),
+        blk("p0-b4", 0, "image", "", [0.6, 0.7, 0.8, 0.85], "seal"),
+        blk("p0-b5", 0, "text", "No bbox block", None),
+        blk("p0-b6", 0, "doc_title", "Ref empty title", [0.1, 0.6, 0.4, 0.65]),
+    ]
+    ref_blocks = [
+        blk("p0-b0", 0, "header", "ACME Ltd", [0.7, 0.06, 0.92, 0.1]),
+        blk("p0-b1", 0, "text", "Invoice No. 4200027963", [0.1, 0.15, 0.5, 0.2]),
+        blk("p0-b2", 0, "text", "reference different text totally", [0.1, 0.3, 0.6, 0.4]),
+        blk("p0-b4", 0, "image", "", [0.6, 0.7, 0.8, 0.85], "seal"),
+        blk("p0-b6", 0, "doc_title", "", [0.1, 0.6, 0.4, 0.65]),
+        blk("p0-b7", 0, "text", "Only reference text", [0.1, 0.8, 0.4, 0.85]),
+    ]
+    owner = make_corpus(task_id="std", tier="standard", blocks=[])
+    owner.blocks_payload = {"blocks": owner_blocks}
+    ref = make_corpus(task_id="bas", tier="basic", blocks=[])
+    ref.blocks_payload = {"blocks": ref_blocks}
+    human = {
+        "std:p0-b3": {"action": "modified", "value": "人工订正文本", "reviewer": "张复核"},
+    }
+    result = review.assess_blocks(owner=owner, other=ref, role="primary", human_blocks=human, thresholds=thresholds)
+    by_id = {b["block_id"]: b for b in result}
+    assert by_id["p0-b0"]["status"] == "green" and by_id["p0-b0"]["basis"] == "corroborated"
+    assert by_id["p0-b1"]["status"] == "green"
+    assert by_id["p0-b2"]["status"] == "red" and by_id["p0-b2"]["basis"] == "cross_conflict"
+    assert by_id["p0-b3"]["status"] == "green" and by_id["p0-b3"]["basis"] == "human_modified"
+    assert by_id["p0-b3"]["display_text"] == "人工订正文本"
+    assert by_id["p0-b4"]["status"] == "neutral" and by_id["p0-b4"]["basis"] == "image"
+    assert by_id["p0-b5"]["status"] == "yellow" and by_id["p0-b5"]["basis"] == "no_bbox" and by_id["p0-b5"]["has_bbox"] is False
+    # 主任务空、参考有文本（此处主 p0-b6 有文本、参考空）→ single_source；参考空不导致绿
+    assert by_id["p0-b6"]["status"] == "yellow"
+    # 无参考任务：全部非空块只能黄/红或人工确认
+    solo = review.assess_blocks(owner=owner, other=None, role="primary", human_blocks={}, thresholds=thresholds)
+    solo_by = {b["block_id"]: b for b in solo}
+    assert solo_by["p0-b0"]["status"] == "yellow" and solo_by["p0-b0"]["basis"] == "single_source"
+    assert solo_by["p0-b2"]["status"] == "yellow"
+    # 同档位复跑不算独立来源
+    same = make_corpus(task_id="std2", tier="standard", blocks=[])
+    same.blocks_payload = {"blocks": ref_blocks}
+    same_res = review.assess_blocks(owner=owner, other=same, role="primary", human_blocks={}, thresholds=thresholds)
+    assert {b["status"] for b in same_res if b["block_id"] == "p0-b0"} == {"yellow"}
+
+    # 跨来源对比：一致/冲突/仅主/仅参考/文本缺失
+    diff = review.compare_blocks(owner, ref, thresholds)
+    st = diff["stats"]
+    assert st["paired"] >= 5 and st["agree"] >= 2 and st["conflict"] >= 1 and st["only_primary"] >= 1 and st["only_reference"] >= 1
+    statuses = {it["status"] for it in diff["items"]}
+    assert {"conflict", "only_primary", "only_reference"} <= statuses
+    conflict_item = next(it for it in diff["items"] if it["status"] == "conflict")
+    assert conflict_item["primary"]["block_id"] == "p0-b2" and conflict_item["similarity"] is not None and conflict_item["iou"] is not None
+
+
+def test_assess_fields_block_provenance_and_structured_final(tmp_path: Path) -> None:
+    config = rules.load_rules_config()
+    thresholds = config["thresholds"]
+    blocks_payload = _blocks_payload_for_corpus()
+    primary = Corpus(
+        task_id="std", tier="standard", parse_mode="ocr", file_suffix="pdf",
+        cells_payload={"cells": [], "tables": [], "source": None, "stats": {}},
+        middle_json=_sample_middle_with_blocks(), markdown="", blocks_payload=blocks_payload,
+    )
+    ref_blocks = json.loads(json.dumps(blocks_payload))
+    ref = Corpus(
+        task_id="bas", tier="basic", parse_mode="ocr", file_suffix="pdf",
+        cells_payload={"cells": [], "tables": [], "source": None, "stats": {}},
+        middle_json=_sample_middle_with_blocks(), markdown="", blocks_payload=ref_blocks,
+    )
+    data = {"invoice_number": "4200027963", "header": "ACME Ltd"}
+    rule_eval = rules.evaluate_rules(data, config, "generic")
+    fields = review.assess_fields(
+        data, corpus=primary, ref_corpus=ref, rule_eval=rule_eval, config=config, rules_profile="generic",
+        human_fields={}, schema=None, run=None, thresholds=thresholds,
+    )
+    inv = next(f for f in fields if f["path"] == "invoice_number")
+    assert inv["status"] == "green" and inv["basis"] == "corroborated"
+    assert any("内容块 p0-b1" in r["text"] for r in inv["reasons"])
+    assert any(loc.get("block_id") == "p0-b1" and loc.get("origin") == "block" for loc in inv["locations"])
+    header = next(f for f in fields if f["path"] == "header")
+    assert any(loc.get("block_id") == "p0-b0" for loc in header["locations"])
+
+    # structured_final.json：data + sources（保留 block_id / bbox）+ human
+    out = tmp_path / "output"
+    out.mkdir()
+    middle = _sample_middle_with_blocks()
+    # 让 p0-b1 的文本同时包含可被 grounding 的完整值
+    (out / "middle_json.json").write_text(json.dumps(middle, ensure_ascii=False), encoding="utf-8")
+    task_dir = tmp_path
+    task_meta = {"id": "std", "filename": "a.pdf", "file_suffix": "pdf", "source_path": str(tmp_path / "missing.pdf"), "page_range": "", "tier": "standard", "ocr_mode": "auto"}
+    human_state = {
+        "reviewer": "张复核", "updated_at": "2026-12-31T00:00:00+08:00",
+        "fields": {"header": {"action": "modified", "value": "ACME Co., Ltd.", "original_value": "ACME Ltd", "reviewer": "张复核"}, "invoice_number": {"action": "confirmed", "reviewer": "张复核"}},
+        "cells": {}, "blocks": {"std:p0-b0": {"action": "confirmed", "reviewer": "张复核"}},
+    }
+    data2 = {"invoice_number": "4200027963", "header": "ACME Ltd"}
+    document = review.build_structured_final_document(task_id="std", task_dir=task_dir, task_meta=task_meta, data=data2, human_state=human_state)
+    assert document["schema"] == "workbench.structured_final" and document["task_id"] == "std"
+    assert document["data"]["header"] == "ACME Co., Ltd." and document["data"]["invoice_number"] == "4200027963"
+    header_src = document["sources"]["header"]
+    assert header_src[0]["origin"] == "human" and header_src[0]["value"] == "ACME Co., Ltd." and header_src[0]["original_value"] == "ACME Ltd"
+    inv_src = document["sources"]["invoice_number"]
+    assert inv_src and inv_src[0]["origin"] == "block" and inv_src[0]["block_id"] == "p0-b1"
+    assert inv_src[0]["block_type"] == "text" and inv_src[0]["bbox"] == [0.1, 0.15, 0.5, 0.2] and inv_src[0]["source_bbox"] is not None
+    assert document["human"]["blocks"]["std:p0-b0"]["action"] == "confirmed"
+    assert "header" in document["human"]["applied_paths"]
+
+
+def test_prompt_context_blocks_and_evidence_block_verification() -> None:
+    payload = _blocks_payload_for_corpus()
+    corpus = Corpus(
+        task_id="t1", tier="standard", parse_mode="ocr", file_suffix="pdf",
+        cells_payload={"cells": sample_cells(), "tables": [sample_table()], "source": "middle_json", "stats": {}},
+        middle_json=_sample_middle_with_blocks(), markdown="Some markdown text", blocks_payload=payload,
+    )
+    ctx = prompt_mode.build_context({"filename": "a.pdf", "tier": "standard"}, corpus, {"max_chars": 12000})
+    kinds = [s["kind"] for s in ctx["sections"]]
+    assert kinds[0] == "blocks" and "table_cells" in kinds
+    assert "block_id=p0-b1 type=text page=0" in ctx["text"]
+    assert "Invoice No. 4200027963 $x^2$" in ctx["text"]
+    assert "block_id=p0-b4 type=image/seal page=0" in ctx["text"]
+    assert "block_id=p0-b6 type=table_caption page=0" in ctx["text"]
+    ctx_no_blocks = prompt_mode.build_context({"filename": "a.pdf"}, corpus, {"max_chars": 12000, "include_blocks": False})
+    assert "blocks" not in [s["kind"] for s in ctx_no_blocks["sections"]]
+    assert "block_id=p0-b1" not in ctx_no_blocks["text"]
+    # envelope 保留 block_id
+    data, ev, unc = prompt_mode.detect_envelope({"data": {"a": 1}, "evidence": [{"path": "a", "quote": "q", "page": 0, "block_id": "p0-b1"}], "uncertain": []})
+    assert data == {"a": 1} and ev[0]["block_id"] == "p0-b1"
+    # 引用核验：引用真实存在 + block_id 存在 → 通过；block_id 不存在 → 不通过；无 block_id 的普通引用仍可核验
+    checks = prompt_mode._evidence_checks(
+        [
+            {"path": "invoice_number", "quote": "Invoice No. 4200027963", "page": 0, "block_id": "p0-b1"},
+            {"path": "invoice_number", "quote": "Invoice No. 4200027963", "page": 0, "block_id": "p9-b9"},
+            {"path": "header", "quote": "ACME Ltd", "page": 0, "block_id": "p0-b0"},
+            {"path": "seal", "quote": "SEAL OCR", "page": 0},
+        ],
+        corpus,
+    )
+    assert checks[0]["verified"] is True and checks[0]["block_exists"] is True and checks[0]["matches"][0]["block_id"] == "p0-b1"
+    assert checks[1]["verified"] is False and checks[1]["block_exists"] is False  # block_id 不存在不算通过
+    assert checks[2]["verified"] is True and checks[2]["matches"][0]["origin"] == "block"
+    assert checks[3]["verified"] is True and checks[3]["block_exists"] is None
+
+
+def test_blocks_api_and_decision(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from workbench.server import create_app
+
+    data_dir = tmp_path / "data"
+    task_id = "20261231-000001-abcdef"
+    task_dir = data_dir / task_id
+    (task_dir / "output").mkdir(parents=True)
+    (task_dir / "output" / "middle_json.json").write_text(json.dumps(_sample_middle_with_blocks(), ensure_ascii=False), encoding="utf-8")
+    (task_dir / "output" / "markdown.md").write_text("# demo", encoding="utf-8")
+    task = {
+        "id": task_id, "created_at": "2026-12-31T00:00:00+08:00", "updated_at": "2026-12-31T00:00:00+08:00",
+        "filename": "a.pdf", "suffix": "pdf", "size_bytes": 1, "sha256": "x" * 64, "source_file": "input/a.pdf",
+        "source_path": str(task_dir / "input" / "a.pdf"), "tier": "standard", "page_range": "", "ocr_mode": "auto",
+        "status": "succeeded", "auto_start": True, "progress": {"stage": "done", "message": "", "percent": 100},
+        "tier_actual": "standard", "parse_mode": "ocr", "started_at": None, "finished_at": "2026-12-31T00:00:01+08:00",
+        "elapsed_ms": 1, "queue_ms": 0, "error": None, "error_detail": None, "plan": {}, "runner_meta": None, "summary": None, "artifacts": None,
+    }
+    (task_dir / "task.json").write_text(json.dumps(task, ensure_ascii=False), encoding="utf-8")
+    app = create_app(data_dir=data_dir, repo_root=Path(__file__).resolve().parents[2])
+    client = TestClient(app)
+    blocks_resp = client.get(f"/api/tasks/{task_id}/blocks")
+    assert blocks_resp.status_code == 200
+    payload = blocks_resp.json()
+    assert payload["stats"]["block_count"] == 10 and payload["file"] == "output/document_blocks.json"
+    assert any(b["block_id"] == "p0-b4" and b["sub_type"] == "seal" for b in payload["blocks"])
+    assert (task_dir / "output" / "document_blocks.json").is_file()
+    dl = client.get(f"/api/tasks/{task_id}/files/document_blocks")
+    assert dl.status_code == 200 and "document_blocks.json" in dl.headers.get("content-disposition", "")
+    # 人工复核内容块（target=block）
+    dec = client.post(f"/api/tasks/{task_id}/review/decision", json={"target": "block", "key": f"{task_id}:p0-b0", "action": "confirmed", "note": "目视一致", "reviewer": "张复核"})
+    assert dec.status_code == 200 and dec.json()["ok"] is True
+    review_json = json.loads((task_dir / "review.json").read_text(encoding="utf-8"))
+    assert review_json["blocks"][f"{task_id}:p0-b0"]["action"] == "confirmed"
+    dec2 = client.post(f"/api/tasks/{task_id}/review/decision", json={"target": "block", "key": f"{task_id}:p0-b1", "action": "modified", "value": "人工订正", "reviewer": "张复核"})
+    assert dec2.status_code == 200 and dec2.json()["original_value"] == "Invoice No. 4200027963 $x^2$"
+

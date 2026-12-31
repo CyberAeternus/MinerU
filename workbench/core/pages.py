@@ -373,6 +373,14 @@ def _load_font(size: int) -> Any:
     return ImageFont.load_default()
 
 
+BLOCK_ABBR = {
+    "text": "TXT", "paragraph": "TXT", "doc_title": "TITLE", "title": "TITLE", "header": "HDR", "footer": "FTR",
+    "page_number": "PGN", "list": "LIST", "code": "CODE", "image": "IMG", "seal": "SEAL", "chart": "CHART",
+    "equation": "EQ", "interline_equation": "EQ", "table_caption": "CAP", "table_footnote": "FNT",
+    "caption": "CAP", "footnote": "FNT",
+}
+
+
 def render_overlay_png(
     task_dir: Path,
     task_meta: dict[str, Any],
@@ -382,23 +390,33 @@ def render_overlay_png(
     statuses: dict[str, str] | None = None,
     table_filter: str | None = None,
     save: bool = True,
+    blocks_payload: dict[str, Any] | None = None,
+    block_statuses: dict[str, str] | None = None,
+    mode: str = "all",
 ) -> bytes | None:
-    """把页图与表格/单元格 bbox 叠加后输出 PNG；statuses 指定每格颜色。"""
+    """把页图与表格/单元格/非表格内容块 bbox 叠加后输出 PNG。
+
+    mode: all=全部；cells=只看表格单元格与表框；blocks=只看非表格内容块。
+    statuses / block_statuses 分别指定单元格与内容块的状态着色（键为 cell id / block_id）。
+    """
     from PIL import Image, ImageDraw
 
     page_bytes = render_page_image(task_dir, task_meta, page_idx)
     if page_bytes is None:
         return None
+    mode = (mode or "all").lower()
+    show_cells = mode in ("all", "cells", "tables")
+    show_blocks = mode in ("all", "blocks")
     img = Image.open(io.BytesIO(page_bytes)).convert("RGB")
     draw = ImageDraw.Draw(img)
     w, h = img.size
     font = _load_font(max(12, int(min(w, h) * 0.011)))
     legend_font = _load_font(max(13, int(min(w, h) * 0.013)))
 
-    tables = [t for t in cells_payload.get("tables", []) if t.get("page_idx") == page_idx]
+    tables = [t for t in cells_payload.get("tables", []) if t.get("page_idx") == page_idx] if show_cells else []
     if table_filter and table_filter != "all":
         tables = [t for t in tables if str(t.get("table_index")) == str(table_filter)]
-    cells = [c for c in cells_payload.get("cells", []) if c.get("page_idx") == page_idx]
+    cells = [c for c in cells_payload.get("cells", []) if c.get("page_idx") == page_idx] if show_cells else []
     if table_filter and table_filter != "all":
         cells = [c for c in cells if str(c.get("table_index")) == str(table_filter)]
 
@@ -435,17 +453,54 @@ def render_overlay_png(
                 pass
             draw.text((tx, ty), label, fill=color, font=font)
 
-    # 图例
-    legend_items = [("green", "OK confirmed"), ("yellow", "REVIEW pending"), ("red", "CONFLICT / invalid"), ("neutral", "empty / no review")]
+    # 非表格内容块：点虚线框 + 类型缩写 + block_id（按复核状态着色）
+    if show_blocks and isinstance(blocks_payload, dict):
+        for block in blocks_payload.get("blocks", []):
+            if not isinstance(block, dict) or block.get("page_idx") != page_idx:
+                continue
+            box = block.get("source_bbox") or block.get("bbox")
+            if not box:
+                continue
+            block_id = str(block.get("block_id") or "")
+            status = (block_statuses or {}).get(block_id, "neutral")
+            color = STATUS_COLORS.get(status, STATUS_COLORS["neutral"])
+            rect = [box[0] * w, box[1] * h, box[2] * w, box[3] * h]
+            width = 4 if status == "red" else 3 if status in ("green", "yellow") else 2
+            _dashed_rect(draw, rect, color, width, dash=4, gap=4)
+            if (rect[2] - rect[0]) > 52 and (rect[3] - rect[1]) > 18:
+                prefix = STATUS_LABELS.get(status, "")
+                abbr = BLOCK_ABBR.get(str(block.get("sub_type") or block.get("type") or ""), BLOCK_ABBR.get(str(block.get("type") or ""), str(block.get("type") or "BLK").upper()[:4]))
+                label = f"{prefix} {abbr} {block_id}".strip()
+                tx, ty = rect[0] + 3, rect[1] + 1
+                try:
+                    tb = draw.textbbox((tx, ty), label, font=font)
+                    draw.rectangle([tb[0] - 1, tb[1] - 1, tb[2] + 1, tb[3] + 1], fill=(255, 255, 255))
+                except Exception:  # noqa: BLE001
+                    pass
+                draw.text((tx, ty), label, fill=color, font=font)
+
+    # 图例（状态色 + 框线样式说明：实线=单元格，点虚线=非表格内容块/待复核）
+    legend_items = [("green", "OK confirmed"), ("yellow", "REVIEW pending (dashed)"), ("red", "CONFLICT / invalid"), ("neutral", "empty / no review")]
     x, y = 12, 12
-    pad = 8
     line_h = 20
-    box_w = 210
-    draw.rectangle([x - 4, y - 4, x + box_w, y + line_h * len(legend_items) + 2], fill=(255, 255, 255), outline=(148, 163, 184))
+    box_w = 250
+    extra_lines = 2 if (show_blocks or show_cells) else 0
+    draw.rectangle([x - 4, y - 4, x + box_w, y + line_h * (len(legend_items) + extra_lines) + 2], fill=(255, 255, 255), outline=(148, 163, 184))
     for key, text in legend_items:
         c = STATUS_COLORS[key]
-        draw.rectangle([x, y + 4, x + 14, y + 14], outline=c, width=3)
+        if key == "yellow":
+            _dashed_rect(draw, [x, y + 4, x + 14, y + 14], c, 3, dash=4, gap=3)
+        else:
+            draw.rectangle([x, y + 4, x + 14, y + 14], outline=c, width=3)
         draw.text((x + 22, y - 1), text, fill=(15, 23, 42), font=legend_font)
+        y += line_h
+    if show_cells:
+        draw.rectangle([x, y + 4, x + 14, y + 14], outline=(37, 99, 235), width=3)
+        draw.text((x + 22, y - 1), "solid = table cell / table box", fill=(15, 23, 42), font=legend_font)
+        y += line_h
+    if show_blocks:
+        _dashed_rect(draw, [x, y + 4, x + 14, y + 14], (15, 23, 42), 2, dash=3, gap=3)
+        draw.text((x + 22, y - 1), "dotted = non-table content block", fill=(15, 23, 42), font=legend_font)
         y += line_h
 
     buffer = io.BytesIO()
@@ -453,7 +508,10 @@ def render_overlay_png(
     data = buffer.getvalue()
     if save:
         suffix = "" if not table_filter or table_filter == "all" else f"_t{table_filter}"
-        suffix += "_status" if statuses else ""
+        if mode not in ("all", ""):
+            suffix += f"_{mode}"
+        if statuses or block_statuses:
+            suffix += "_status"
         atomic_write_bytes(task_dir / "overlays" / f"page_{page_idx}{suffix}.png", data)
     return data
 

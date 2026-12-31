@@ -35,15 +35,16 @@ SYSTEM_PROMPT = """你是严谨的单据信息抽取助手。你只能依据用�
 {
   "data": { ...符合用户目标结构的对象... },
   "evidence": [
-    {"path": "data 中的字段路径，如 invoice_number 或 line_items[0].amount", "quote": "在识别结果中逐字出现的原文片段", "page": 0}
+    {"path": "data 中的字段路径，如 invoice_number 或 line_items[0].amount", "quote": "在识别结果中逐字出现的原文片段", "page": 0, "block_id": "可选：若来自非表格内容块，填对应 block_id（如 p0-b1）"}
   ],
   "uncertain": ["你无法确定或信息不完整的字段路径"]
 }
 要求：
 1. quote 必须逐字复制自“识别结果”，不得改写、翻译或拼接不存在的文字；金额/日期可写原样字符串。
-2. 找不到的字段填 null，并在 uncertain 中列出该字段路径；数字金额尽量输出数值，日期保留识别结果中的日期字符串。
-3. evidence 要覆盖 data 中所有非空叶子字段（数组字段可按行给出）。
-4. data 的字段名、层级必须严格符合用户给出的目标结构示例或 JSON Schema。"""
+2. 识别结果包含【非表格内容块】（带 block_id、类型、页码与文本，如 text/header/doc_title/image/table_caption）与表格单元格（r行c列）两类；字段既可来自表格，也可来自非表格内容块，来自非表格块时请在 evidence 中填写对应 block_id。
+3. 找不到的字段填 null，并在 uncertain 中列出该字段路径；数字金额尽量输出数值，日期保留识别结果中的日期字符串。
+4. evidence 要覆盖 data 中所有非空叶子字段（数组字段可按行给出）。
+5. data 的字段名、层级必须严格符合用户给出的目标结构示例或 JSON Schema。"""
 
 
 # ---------------------------------------------------------------------------
@@ -71,6 +72,7 @@ def build_context(
     include_markdown = bool(opts.get("include_markdown", True))
     include_table_html = bool(opts.get("include_table_html", True))
     include_cells = bool(opts.get("include_cells", True))
+    include_blocks = bool(opts.get("include_blocks", True))
 
     # 1) 文档头（始终包含）
     middle = corpus.middle_json if isinstance(corpus.middle_json, dict) else {}
@@ -99,6 +101,22 @@ def build_context(
     if size_parts:
         header_lines.append("页图尺寸：" + "；".join(size_parts))
     header_text = "\n".join(header_lines)
+
+    # 1.5) 非表格内容块（text/title/header/image/seal/table_caption 等，带 block_id）
+    block_section_text = ""
+    blocks_all = corpus.blocks_payload.get("blocks") if isinstance(corpus.blocks_payload, dict) else None
+    if include_blocks and isinstance(blocks_all, list) and blocks_all:
+        block_lines = [f"[非表格内容块 共 {len(blocks_all)} 块；block_id 可直接作为字段来源引用]"]
+        for blk in blocks_all:
+            if not isinstance(blk, dict):
+                continue
+            text = _compact(str(blk.get("text") or ""))
+            sub = f"/{blk.get('sub_type')}" if blk.get("sub_type") else ""
+            bbox = blk.get("source_bbox") or blk.get("bbox")
+            bbox_txt = f" bbox={[round(float(v), 4) for v in bbox]}" if isinstance(bbox, list) and len(bbox) == 4 else " bbox=无"
+            body = text if text else "（无文本，图像/印章块）"
+            block_lines.append(f"block_id={blk.get('block_id')} type={blk.get('type')}{sub} page={blk.get('page_idx')}{bbox_txt}: {body}")
+        block_section_text = "\n".join(block_lines)
 
     # 2) 表格/单元格文本
     table_blocks: list[dict[str, Any]] = []
@@ -149,6 +167,8 @@ def build_context(
         remaining -= len(piece) + len(name) + 10
         sections_meta.append({"name": name, "kind": kind, "chars": len(text), "included": True, "truncated": truncated})
 
+    if include_blocks and block_section_text:
+        add_section("非表格内容块（text/doc_title/header/page_number/image/seal/table_caption 等）", block_section_text, 0, "blocks")
     if include_cells:
         for block in table_blocks:
             add_section(f"表格单元格 {block['name'].split(':', 1)[1]}", block["text"], 1, "table_cells")
@@ -182,6 +202,7 @@ def build_context(
             "include_markdown": include_markdown,
             "include_table_html": include_table_html,
             "include_cells": include_cells,
+            "include_blocks": include_blocks,
         },
     }
 
@@ -235,6 +256,7 @@ def detect_envelope(parsed: Any) -> tuple[Any, list[dict[str, Any]], list[str]]:
                                 "table_index": item.get("table_index"),
                                 "row": item.get("row"),
                                 "col": item.get("col"),
+                                "block_id": str(item.get("block_id") or "") or None,
                             }
                         )
             elif isinstance(raw_evidence, dict):
@@ -250,6 +272,7 @@ def detect_envelope(parsed: Any) -> tuple[Any, list[dict[str, Any]], list[str]]:
                                 "table_index": item.get("table_index"),
                                 "row": item.get("row"),
                                 "col": item.get("col"),
+                                "block_id": str(item.get("block_id") or "") or None,
                             }
                         )
                     elif isinstance(item, list):
@@ -263,6 +286,7 @@ def detect_envelope(parsed: Any) -> tuple[Any, list[dict[str, Any]], list[str]]:
                                         "table_index": sub.get("table_index"),
                                         "row": sub.get("row"),
                                         "col": sub.get("col"),
+                                        "block_id": str(sub.get("block_id") or "") or None,
                                     }
                                 )
             uncertain: list[str] = []
@@ -280,15 +304,28 @@ def _find_quote_matches(quote: str, corpus: Corpus) -> list[dict[str, Any]]:
 
 
 def _evidence_checks(evidence: list[dict[str, Any]], corpus: Corpus) -> list[dict[str, Any]]:
-    """逐条核验 evidence 的 quote；返回带 verified 与定位的列表。"""
+    """逐条核验 evidence 的 quote 与 block_id；返回带 verified 与定位的列表。
+
+    - quote 必须能在本次识别结果（单元格/表格 HTML/非表格内容块/Markdown/PDF 文本层）中找到；
+    - 若给出 block_id，则要求该 block_id 真实存在于非表格内容块中，否则不算核验通过。
+    """
+    blocks = corpus.blocks_payload.get("blocks") if isinstance(corpus.blocks_payload, dict) else []
+    block_ids = {str(b.get("block_id")) for b in (blocks or []) if isinstance(b, dict) and b.get("block_id")}
     checks: list[dict[str, Any]] = []
     for item in evidence:
         quote = str(item.get("quote") or "").strip()
+        block_id = str(item.get("block_id") or "").strip() or None
+        block_exists: bool | None = None
+        if block_id:
+            block_exists = block_id in block_ids
         matches = _find_quote_matches(quote, corpus) if quote else []
+        verified = bool(matches) and (block_exists is not False if block_id else True)
         checks.append(
             {
                 **item,
-                "verified": bool(matches),
+                "block_id": block_id,
+                "block_exists": block_exists,
+                "verified": verified,
                 "matches": [
                     {
                         "origin": m.get("origin"),
@@ -298,7 +335,10 @@ def _evidence_checks(evidence: list[dict[str, Any]], corpus: Corpus) -> list[dic
                         "row": m.get("row"),
                         "col": m.get("col"),
                         "cell_id": m.get("cell_id"),
+                        "block_id": m.get("block_id"),
+                        "block_type": m.get("block_type"),
                         "bbox": m.get("bbox"),
+                        "source_bbox": m.get("source_bbox", m.get("bbox")),
                         "quote": m.get("quote", ""),
                         "match": m.get("match"),
                     }
@@ -418,9 +458,9 @@ def _base_plan(mode: str, task_meta: dict[str, Any], corpus: Corpus, context: di
             "truncated": context.get("truncated"),
             "sections": context.get("sections"),
             "options": context.get("options"),
-            "order": "文档信息 → 表格单元格文本（含行列号） → 表格 HTML → Markdown；超出预算时从后往前截断",
+            "order": "文档信息 → 非表格内容块（block_id/类型/页/文本） → 表格单元格文本（含行列号） → 表格 HTML → Markdown；超出预算时从后往前截断",
         },
-        "grounding": "生成后由程序把每个字段值回查本次识别结果（单元格 → 表格 HTML → 文本块 → Markdown → PDF 文本层）；LLM 给出的 quote 逐条核验是否真实存在。",
+        "grounding": "生成后由程序把每个字段值回查本次识别结果（表格单元格 → 非表格内容块 block_id → 表格 HTML → Markdown → PDF 文本层）；LLM 给出的 quote 逐条核验是否真实存在，给出 block_id 时同时核验该 block_id 是否存在。",
         "deviations": [],
     }
     if mode == "offline":
@@ -428,18 +468,18 @@ def _base_plan(mode: str, task_meta: dict[str, Any], corpus: Corpus, context: di
             "note": "不调用任何 LLM；只用确定性标签/正则/表格映射取值，值直接来自识别文本并带单元格来源（provenance）。与 LLM 模式的区别：不理解语义、不做推理/归纳，只做版式化抽取；字段对不上时会留空并列在 unresolved。",
         }
         plan["steps_plan"] = [
-            "把目标结构示例/模板转成表达式（{{label:..}} / {{regex:..}} / {{table_rows}} / {{field:..}}）",
-            "按 单元格 → 表格 HTML → 文本块 → Markdown 的顺序确定性匹配取值并记录来源",
+            "把目标结构示例/模板转成表达式（{{label:..}} / {{regex:..}} / {{block:p0-b1}} / {{table_rows}} / {{field:..}}）",
+            "按 表格单元格 → 非表格内容块 → 表格 HTML → Markdown 的顺序确定性匹配取值并记录来源（block_id / cell_id / bbox）",
             "按 JSON Schema 子集校验结果类型/必填",
             "复核阶段：接地（值回查识别结果）+ 规则校验 + 与参考任务交叉印证后给绿/黄/红",
         ]
     else:
         plan["steps_plan"] = [
-            "裁剪识别结果上下文（按字符预算，优先保留单元格行列文本）",
+            "裁剪识别结果上下文（按字符预算，优先保留非表格内容块与单元格行列文本，均带 block_id/行列号）",
             "调用 OpenAI 兼容 /chat/completions，系统提示词要求严格 JSON 且每个字段附带原文 quote",
             "容错解析 JSON（去代码围栏 / 提取平衡括号 / 修尾逗号），识别 {data, evidence, uncertain} 包裹",
             "按 JSON Schema 子集校验；解析失败或校验不过时带错误信息重试",
-            "逐条核验 evidence.quote 是否存在于识别结果；再由复核引擎判定字段状态",
+            "逐条核验 evidence.quote 是否存在于识别结果、block_id 是否存在；再由复核引擎判定字段状态",
         ]
     return plan
 

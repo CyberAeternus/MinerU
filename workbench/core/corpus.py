@@ -44,6 +44,8 @@ class Unit:
     row: int | None = None
     col: int | None = None
     cell_id: str | None = None
+    block_id: str | None = None
+    block_type: str | None = None
     bbox: list[float] | None = None
     exact: str = ""
     loose: str = ""
@@ -97,6 +99,7 @@ class Corpus:
         markdown: str,
         text_layer_pages: dict[int, str] | None = None,
         text_layer_pdf_pages: list[int] | None = None,
+        blocks_payload: dict[str, Any] | None = None,
         source: str = "primary",
     ) -> None:
         self.task_id = task_id
@@ -109,6 +112,7 @@ class Corpus:
         self.markdown = markdown or ""
         self.text_layer_pages = text_layer_pages or {}
         self.text_layer_pdf_pages = text_layer_pdf_pages or []
+        self.blocks_payload: dict[str, Any] = blocks_payload if isinstance(blocks_payload, dict) else {}
         self.units: list[Unit] = []
         self._build_units()
 
@@ -128,7 +132,7 @@ class Corpus:
                     col=cell.get("col"),
                     cell_id=cell.get("id"),
                     bbox=cell.get("source_bbox") or cell.get("bbox"),
-                    meta={"table_cell": True},
+                    meta={"table_cell": True, "layout_bbox": cell.get("bbox")},
                 )
             )
         for table in self.cells_payload.get("tables") or []:
@@ -166,47 +170,41 @@ class Corpus:
                         meta={"interpolated": True, "html": cell.get("html", "")},
                     )
                 )
-        # 文本块
-        if isinstance(self.middle_json, dict):
-            page_block_order = 0
-            for page in self.middle_json.get("pages") or []:
-                if not isinstance(page, dict):
-                    continue
-                page_idx = page.get("page_idx", 0)
-                for block in page.get("blocks") or []:
-                    if not isinstance(block, dict):
-                        continue
-                    btype = block.get("type")
-                    if btype in ("table", "image", "chart", "code"):
-                        if btype == "code":
-                            text = _join_block_text(block)
-                            if text:
-                                units.append(
-                                    Unit(
-                                        unit_id=f"block:{page_idx}:{page_block_order}",
-                                        origin="block",
-                                        text=text,
-                                        page_idx=page_idx,
-                                        bbox=normalize_bbox(block.get("bbox")),
-                                        meta={"block_type": btype},
-                                    )
-                                )
-                                page_block_order += 1
-                        continue
-                    text = _join_block_text(block)
-                    if not text:
-                        continue
-                    units.append(
-                        Unit(
-                            unit_id=f"block:{page_idx}:{page_block_order}",
-                            origin="block",
-                            text=text,
-                            page_idx=page_idx,
-                            bbox=normalize_bbox(block.get("bbox")),
-                            meta={"block_type": btype},
-                        )
-                    )
-                    page_block_order += 1
+        # 非表格内容块（text/header/doc_title/page_number/list/image(seal)/equation/table_caption/table_footnote 等）
+        block_records: list[dict[str, Any]] = []
+        if isinstance(self.blocks_payload.get("blocks"), list):
+            block_records = self.blocks_payload["blocks"]
+        elif isinstance(self.middle_json, dict):
+            try:
+                from .blocks import extract_document_blocks
+
+                block_records = extract_document_blocks(self.middle_json)
+            except Exception:  # noqa: BLE001 - 语料构建失败不应阻断复核
+                block_records = []
+        for blk in block_records:
+            if not isinstance(blk, dict):
+                continue
+            text = str(blk.get("text") or "")
+            if not text.strip():
+                continue
+            units.append(
+                Unit(
+                    unit_id=f"block:{blk.get('block_id')}",
+                    origin="block",
+                    text=text,
+                    page_idx=blk.get("page_idx"),
+                    bbox=blk.get("source_bbox") or blk.get("bbox"),
+                    block_id=blk.get("block_id"),
+                    block_type=blk.get("type"),
+                    meta={
+                        "block_type": blk.get("type"),
+                        "sub_type": blk.get("sub_type"),
+                        "index": blk.get("index"),
+                        "parent_table_index": blk.get("parent_table_index"),
+                        "layout_bbox": blk.get("bbox"),
+                    },
+                )
+            )
         if self.markdown.strip():
             units.append(Unit(unit_id=f"md:{self.task_id}", origin="markdown", text=self.markdown))
         for page_idx, text in sorted(self.text_layer_pages.items()):
@@ -322,7 +320,12 @@ class Corpus:
             "row": unit.row,
             "col": unit.col,
             "cell_id": unit.cell_id,
+            "block_id": unit.block_id,
+            "block_type": unit.block_type,
+            "sub_type": unit.meta.get("sub_type"),
             "bbox": unit.bbox,
+            "source_bbox": unit.bbox,
+            "layout_bbox": unit.meta.get("layout_bbox") or unit.bbox,
             "quote": (quote or "").strip()[:200],
             "match": kind,
             "independent": bool(unit.meta.get("independent")),
@@ -393,6 +396,7 @@ class Corpus:
             deduped.append(match)
         result["matches"] = deduped[:14]
         result["cell_matches"] = [m for m in deduped if m["origin"] == "cell"][:5]
+        result["block_matches"] = [m for m in deduped if m["origin"] == "block"][:5]
         origins: list[str] = []
         for match in deduped:
             if match["origin"] not in origins:
@@ -431,6 +435,14 @@ def build_corpus(
     output_dir = task_dir / "output"
     middle_json = load_middle_json(output_dir)
     cells_payload = load_cells(task_dir, middle_json)
+    blocks_payload: dict[str, Any] | None = None
+    if isinstance(middle_json, dict):
+        try:
+            from .blocks import build_document_blocks_payload
+
+            blocks_payload = build_document_blocks_payload(str(task_meta.get("id") or ""), middle_json)
+        except Exception:  # noqa: BLE001
+            blocks_payload = None
     markdown = _read_text(output_dir / "markdown.md")
     ext_mineru = {}
     if isinstance(middle_json, dict) and isinstance(middle_json.get("extensions"), dict):
@@ -463,5 +475,6 @@ def build_corpus(
         markdown=markdown,
         text_layer_pages=text_layer_pages,
         text_layer_pdf_pages=pdf_pages,
+        blocks_payload=blocks_payload,
         source=source,
     )
