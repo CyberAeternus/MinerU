@@ -32,7 +32,7 @@ TIER_INFO: dict[str, dict[str, Any]] = {
         "engines": ["ONNX 小模型（版面/OCR/公式）", "VLM（本地 llama.cpp GGUF）直接输出文本与整表 HTML"],
         "uses_vlm": True,
         "uses_structure_model": False,
-        "cell_path": "VLM 整表 HTML（默认无单元格坐标）；若输出目录存在附加的 *table_cells*.json（例如 VLM 档附加的表格单元格定位产出，字段同 basic 单元格块），工作台会自动读取并按同一套坐标换算叠加。",
+        "cell_path": "VLM 整表 HTML + 附加 table_cells.json：解析器在本机表结构模型可用时对 VLM 表格裁图做单元格定位（按 OCR 文本锚点拟合物理网格），把独立文件 table_cells.json（schema=mineru.table_cells，字段同 basic 单元格块，bbox 不可用的格标 localized=false）写到输出目录；不修改 middle_json/markdown。工作台自动读取该附加文件并按同一套坐标换算叠加。",
         "description": "ONNX 小模型 + 本地 VLM；复杂版式与表格文本质量更高，表格默认只有整表 HTML。",
     },
     "advanced": {
@@ -40,7 +40,7 @@ TIER_INFO: dict[str, dict[str, Any]] = {
         "engines": ["复用 standard 模型", "提高推理投入（xhigh）"],
         "uses_vlm": True,
         "uses_structure_model": False,
-        "cell_path": "同 standard：VLM 整表 HTML；若输出目录有附加 *table_cells*.json 则自动读取。",
+        "cell_path": "同 standard：VLM 整表 HTML + 附加 table_cells.json（本地表结构模型对齐/拟合）；工作台自动读取并叠加。",
         "description": "复用 standard 模型并增加推理投入，速度最慢，适合排版困难的页面。",
     },
 }
@@ -77,9 +77,10 @@ PARSE_LOGIC = [
     {
         "title": "单元格来源与档位限制",
         "items": [
-            "basic：UNet/LynxTSR 逐格几何来自表结构识别模型，行列与同页 table_body HTML 一一对应，跨度与 HTML 的 rowspan/colspan 一致。",
-            "standard/advanced：VLM 直接输出整表 HTML，默认没有逐格几何；工作台会自动读取输出目录里附加的 *table_cells*.json（若有）。",
-            "flash 与原生文本表格不产出单元格坐标；未识别到单元格时页面会说明原因，并仍可浏览整表 HTML 栅格。",
+            "basic：UNet/LynxTSR 逐格几何来自表结构识别模型，行列与同页 table_body HTML 一一对应，跨度与 HTML 的 rowspan/colspan 一致，写入 middle_json 的 extensions.mineru_table_cells。",
+            "standard/advanced（VLM）：整表 HTML 来自 VLM；解析器另外对表格裁图跑本机表结构模型，把 VLM HTML 的逻辑格对齐到拟合的物理网格，附加写出独立文件 table_cells.json（bbox 不可用的格 localized=false，附 bbox_source / text_anchored / signals 等弱信号）；不改 middle_json/markdown。",
+            "flash（OCR 模式）与原生 TXT 表格：同样附加写 table_cells.json（纯文本表直接取结构模型单元格）；flash TXT/Office 原生模式不加载模型，不产出。",
+            "结构模型不可用或未识别为 HTML 的表格不写单元格、不会中断解析；未识别到单元格时页面会说明原因，并仍可浏览整表栅格。",
         ],
     },
 ]
@@ -263,9 +264,10 @@ def compute_parse_deviations(plan: dict[str, Any], actual: dict[str, Any], cells
             deviations.append("计划从 middle_json.extensions.mineru_table_cells 读取单元格，实际来自附加的 *table_cells*.json。")
         elif planned_tier in ("standard", "advanced"):
             if source == "sidecar":
-                deviations.append("VLM 档的单元格坐标来自输出目录附加的 *table_cells*.json（VLM 附加产出）。")
+                files = "、".join(cells_payload.get("source_files") or ["table_cells.json"])
+                deviations.append(f"VLM 档按设计不写 middle_json 扩展：单元格坐标 {stats.get('cell_count', 0)} 格来自附加产出 {files}（localized=false 的格已跳过）。")
             elif not source:
-                deviations.append("VLM 档按预期未产出单元格坐标（仅整表 HTML）；如需逐格定位请用 basic 档或等待 VLM 附加单元格产出。")
+                deviations.append("VLM 档本次未产出附加 table_cells.json（可能所选页无表格、纯文本表跳过或表结构模型不可用）；仍可浏览整表 HTML 栅格。")
         elif planned_tier == "flash" and source:
             deviations.append(f"flash 档意外发现单元格来源：{source}。")
     return deviations

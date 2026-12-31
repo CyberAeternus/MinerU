@@ -120,7 +120,21 @@ def main(argv: list[str] | None = None) -> int:
                     table_count += 1
         meta["tables"] = table_count
         cells = extensions.get("mineru_table_cells")
-        meta["cells"] = len(cells) if isinstance(cells, list) else 0
+        extension_count = len(cells) if isinstance(cells, list) else 0
+        meta["cells_extension"] = extension_count
+        sidecar_count = 0
+        sidecar_path = output_dir / "table_cells.json"
+        if sidecar_path.is_file():
+            try:
+                with open(sidecar_path, "r", encoding="utf-8") as handle:
+                    sidecar = json.load(handle)
+                side_cells = sidecar.get("cells") if isinstance(sidecar, dict) else None
+                if isinstance(side_cells, list):
+                    sidecar_count = sum(1 for c in side_cells if isinstance(c, dict) and c.get("bbox") is not None)
+                    meta["table_cells"] = {"file": "table_cells.json", "schema": sidecar.get("schema"), "cells": len(side_cells), "localized": sidecar_count}
+            except (OSError, ValueError):
+                meta["table_cells"] = {"file": "table_cells.json", "error": "unreadable"}
+        meta["cells"] = extension_count or sidecar_count
         meta["mineru_extensions"] = sorted(extensions.keys()) if isinstance(extensions, dict) else []
         stages.append({"step": "统计输出产物", "ms": int((time.perf_counter() - t) * 1000)})
 

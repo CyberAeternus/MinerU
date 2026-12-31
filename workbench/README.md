@@ -136,7 +136,7 @@ workbench/
 4. 数值/日期重新格式化后采用规范化匹配；数值 0 或极短值的接地偏弱，会降级为待复核；
 5. 页面编辑 `structured.json` 后，LLM 证据引用会按新值重新接地，旧 quote 可能不再适用；
 6. 离线模板是版式化启发式（标签/相邻单元格/正则），对非固定版式可能取不到或取错字段，结果需复核确认；
-7. standard/advanced 的 VLM 表格默认没有单元格坐标，依赖 VLM worker 附加的 `table_cells.json`（commit 756d591b，本分支尚未合并）。工作台按约定优先读 `extensions.mineru_table_cells`，否则扫描输出目录中含 `table_cells` 的 JSON 并容错解析（嵌套容器、别名 `page/page_idx`、`table/table_index`、`r/c/row/col`、`rowspan/colspan`、`box/bbox`、`content/text`、`html`、`confidence`）；`localized=false`/`bbox=null` 的记录跳过并说明；`signals`（`ocr_match_mean_score`、`vlm_block_score`、`bbox_source`、`text_anchored`）仅作弱证据展示，不参与绿/黄/红判定（OCR 锚点分不是单元格文本置信度）。已用 worker 真实产出（`std_fapiao` 55 格、`std_tiyun` 131 格、`flash_tiyun` 199 格）验证加载与叠加。
+7. standard/advanced 的 VLM 表格没有 middle_json 扩展坐标，坐标来自附加 `table_cells.json`（`756d591b` 已合入本分支；`ParseResult.save` 自动写出，bbox 由本机表结构模型拟合/对齐，`localized=false` 时无 bbox）。工作台优先读 `extensions.mineru_table_cells`，否则扫描输出目录中含 `table_cells` 的 JSON 并容错解析；`localized=false`/`bbox=null` 的记录跳过并说明；`signals`（`ocr_match_mean_score`、`vlm_block_score`、`bbox_source`、`text_anchored`）仅作弱证据展示，不参与绿/黄/红判定。合并后用真实 standard 任务验证：发票 55 格、提运单 131 格，叠加/复核/交叉对比正常。
 
 ## API 摘要
 
@@ -178,4 +178,4 @@ C:\Users\Administrator\miniconda3\envs\mineru\python.exe -m pytest workbench/tes
 
 - 未修改 `mineru/`、`webui/` 与原版 7860 服务，未修改 `.orca/demo` 产出；全部新代码在 `workbench/` 目录。
 - 复用仓库 `mineru.parser.parse`、`mineru.filetypes`、`mineru.parser.page_range`、`mineru.integrations.source_geometry` 与 DocVortex PDFium 共享锁；未复制识别模型。
-- 与 VLM 档「附加单元格产出」的集成：读取 `table_cells.json`（schema `mineru.table_cells`）与 `*table_cells*.json`，字段语义同 `extensions.mineru_table_cells`，已用 worker 真实产出验证；`signals` 仅作弱证据。
+- 与 VLM 档「附加单元格产出」的集成：本分支已合入 `756d591b`，standard/flash 解析直接产出 `output/table_cells.json`（schema `mineru.table_cells`）；工作台读取该文件或任意 `*table_cells*.json`，`signals` 仅作弱证据。
