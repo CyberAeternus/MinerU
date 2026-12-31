@@ -7,7 +7,6 @@ export function installTrace({ viewer, eventBus, container, sourceId, messages, 
     let sourcesByPage = new Map();
     let layoutByPage = new Map();
     let layoutBySource = new Map();
-    let layoutByBox = new Map();
     let traceableSources = new Set();
     let mergedEntries = new Map();
     let selectedId = "";
@@ -69,10 +68,8 @@ export function installTrace({ viewer, eventBus, container, sourceId, messages, 
     };
     // 物理身份包含原始页、顶层块号和完整子路径，跨页合并后仍能精确关联。
     const sourceKey = (source) => JSON.stringify([source.page_idx, source.block_index, source.child_path]);
-    // 视觉父块的物理区域由主体子块表示，同框查找限定在同一个原始顶层块。
-    const boxKey = (source) => JSON.stringify([source.page_idx, source.block_index, source.bbox]);
-    // 优先取精确来源，再解析视觉父块与主体子块共享的几何位置。
-    const layoutRegion = (source) => layoutBySource.get(sourceKey(source)) || layoutByBox.get(boxKey(source));
+    // 独立的视觉父框使用自己的来源身份，同框时复用主体标注。
+    const layoutRegion = (source) => layoutBySource.get(sourceKey(source));
     // 两侧预览都由共享 RGB 数值构造类型色，浅色类型的深色阶由 CSS 统一计算。
     const themeColor = (region) => {
         const color = region?.color || [0.35, 0.4, 0.45];
@@ -175,7 +172,6 @@ export function installTrace({ viewer, eventBus, container, sourceId, messages, 
         sourcesByPage = new Map();
         layoutByPage = new Map();
         layoutBySource = new Map();
-        layoutByBox = new Map();
         traceableSources = new Set();
         mergedEntries = new Map();
         for (const entry of entries) {
@@ -196,8 +192,11 @@ export function installTrace({ viewer, eventBus, container, sourceId, messages, 
         }
         for (const region of regions) {
             layoutBySource.set(sourceKey(region), region);
-            const previous = layoutByBox.get(boxKey(region));
-            if (!previous || region.child_path.length > previous.child_path.length) layoutByBox.set(boxKey(region), region);
+            // 同框时复用主体，已有独立父框时不能覆盖它的来源身份。
+            if (region.type.endsWith("_body") && region.child_path.length === 1) {
+                const parentKey = sourceKey({ ...region, child_path: [] });
+                if (!layoutBySource.has(parentKey)) layoutBySource.set(parentKey, region);
+            }
             if (!layoutByPage.has(region.page_idx)) layoutByPage.set(region.page_idx, []);
             layoutByPage.get(region.page_idx).push(region);
         }
@@ -209,9 +208,15 @@ export function installTrace({ viewer, eventBus, container, sourceId, messages, 
         if (!width || !height) return;
         const occupied = [];
         const ordered = [...annotations].sort((a, b) => Number(b.expanded) - Number(a.expanded));
+        const active = ordered[0]?.expanded ? ordered[0].region : null;
         for (const item of ordered) {
             const { label, region, expanded } = item;
             label.textContent = expanded ? item.fullLabel : item.shortLabel;
+            // 外框与主体共用一个序号，平时标在主体上，展开外框时只保留整组标签。
+            const activeBody = active?.visual_parent && region.block_index === active.block_index && region.type.endsWith("_body");
+            const duplicate = !expanded && (region.visual_parent || activeBody);
+            label.style.display = duplicate ? "none" : "";
+            if (duplicate) continue;
             label.style.maxWidth = `${width}px`;
             const labelHeight = label.offsetHeight;
             const labelWidth = label.offsetWidth;
@@ -371,6 +376,7 @@ export function installTrace({ viewer, eventBus, container, sourceId, messages, 
             node.dataset.blockType = region.type;
             node.dataset.blockIndex = String(region.index ?? "");
             node.dataset.sourceKey = sourceKey(region);
+            if (region.visual_parent) node.dataset.visualParent = "";
             node.style.setProperty("--trace-color", themeColor(region));
             placeRegion(node, region.bbox);
             // 阅读序号统一转换为一基显示，缺失块号的子块使用同样的一基层级路径。
@@ -408,6 +414,8 @@ export function installTrace({ viewer, eventBus, container, sourceId, messages, 
             box.source = source;
             const region = layoutRegion(source);
             box.dataset.sourceKey = sourceKey(region || source);
+            // 外框只接收留白处的点击，其他块即使面积更大也优先命中。
+            if (region?.visual_parent) box.dataset.visualParent = "";
             box.style.setProperty("--trace-color", themeColor(region));
             box.traceIds = ids;
             const description = [messages.trace_source, pageIdx + 1, labelsBySource.get(sourceKey(source))]

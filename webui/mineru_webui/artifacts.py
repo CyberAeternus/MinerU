@@ -229,10 +229,26 @@ def render_html_preview(artifacts: RunArtifacts, *, public_base_url: str) -> str
         )
 
 
-def _add_trace_preview(document: str, artifacts: RunArtifacts, *, middle_json: MiddleJson, public_base_url: str) -> str:
-    """向隔离结果页注入溯源配置，并由公共接口提供合并前的原始布局。"""
+def _trace_layout_regions(middle_json: MiddleJson) -> list[dict[str, Any]]:
+    """仅在预览中补上与主体不同框的视觉父块，沿用主体的阅读序号和类型色。"""
     from docvortex.visualization import collect_layout_regions
 
+    regions = [asdict(region) for region in collect_layout_regions(middle_json.pages)]
+    bodies = {
+        (region["page_idx"], region["block_index"]): region
+        for region in regions
+        if len(region["child_path"]) == 1 and region["type"].endswith("_body")
+    }
+    for page in middle_json.pages:
+        for block in page.blocks:
+            body = bodies.get((page.page_idx, block.index))
+            if body and block.bbox is not None and block.bbox != body["bbox"]:
+                regions.append({**body, "type": str(block.type), "child_path": [], "bbox": block.bbox, "visual_parent": True})
+    return regions
+
+
+def _add_trace_preview(document: str, artifacts: RunArtifacts, *, middle_json: MiddleJson, public_base_url: str) -> str:
+    """向隔离结果页注入溯源配置，并由公共接口提供合并前的原始布局。"""
     from .i18n import MESSAGES
 
     base = urlsplit(public_base_url)
@@ -250,7 +266,7 @@ def _add_trace_preview(document: str, artifacts: RunArtifacts, *, middle_json: M
                 "pdfPageSync": artifacts.file_suffix in PDF_EXTENSIONS or multi_page_image,
                 "parentOrigin": f"{base.scheme}://{base.netloc}",
                 "pageLabels": MESSAGES["trace_source"],
-                "layoutRegions": [asdict(region) for region in collect_layout_regions(middle_json.pages)],
+                "layoutRegions": _trace_layout_regions(middle_json),
             },
             ensure_ascii=True,
         )
@@ -288,7 +304,7 @@ def _add_trace_preview(document: str, artifacts: RunArtifacts, *, middle_json: M
 
 
 def _prepare_preview_links(document: str, *, include_outline: bool = False, public_base_url: str = "") -> str:
-    """为预览中的网页外链指定新标签页，并按需复用当前 DOM 准备目录。"""
+    """为预览中的网页外链指定新标签页，并复用当前 DOM 准备表头和目录。"""
     soup = BeautifulSoup(document, "html.parser")
     for link in soup.find_all("a", href=True):
         try:
@@ -301,9 +317,43 @@ def _prepare_preview_links(document: str, *, include_outline: bool = False, publ
         link["rel"] = list(dict.fromkeys([*link.get("rel", []), "noopener", "noreferrer"]))
     if public_base_url:
         localize_preview_scripts(soup, public_base_url)
+        _add_table_headers(soup)
     if include_outline:
         _add_outline_preview(soup)
     return str(soup)
+
+
+def _add_table_headers(soup: BeautifulSoup) -> None:
+    """只在含表格的结果预览中启用表头冻结，保持下载和正文结构不变。"""
+    if soup.head is None or soup.find("table") is None:
+        return
+    style = soup.new_tag("style")
+    style.string = """
+@media print { .mineru-header-copy { display: none; } }
+@media screen {
+/* 不需要横滚时，表头直接相对结果视口吸顶。 */
+.docvortex-document table.mineru-fit-table { overflow: clip; }
+.mineru-frozen-header {
+    position: sticky; top: var(--mineru-outline-toolbar-height, 0px); z-index: 1;
+    background: var(--docvortex-surface);
+    box-shadow: 0 -1px var(--docvortex-surface);
+}
+/* 合并边框随表身滚动，冻结时在表头单元格上补画分隔线。 */
+.mineru-fit-table .mineru-frozen-header :is(th, td) {
+    outline: 1px solid var(--docvortex-border);
+}
+.mineru-table-grid { display: grid; grid-template-columns: minmax(0, 1fr); margin: 1rem 0; }
+.mineru-table-grid > * { grid-area: 1 / 1; min-width: 0; }
+.mineru-table-grid > table { margin: 0; }
+.mineru-header-copy {
+    align-self: start; overflow: hidden; pointer-events: none;
+    border-collapse: collapse; border-spacing: 0;
+}
+}"""
+    soup.head.append(style)
+    script = soup.new_tag("script", attrs={"data-mineru-table-headers": ""})
+    script.string = (Path(__file__).parent / "resources" / "gradio_table_headers.js").read_text(encoding="utf-8")
+    soup.head.append(script)
 
 
 def _add_outline_preview(soup: BeautifulSoup) -> None:
@@ -348,17 +398,19 @@ def _render_html(artifacts: RunArtifacts, *, public_base_url: str, include_sourc
     """把已物化语义树渲染为使用当前 Gradio 静态图片地址的独立 HTML。"""
     if urlsplit(public_base_url).scheme not in {"http", "https"} or not urlsplit(public_base_url).netloc:
         raise ValueError("HTML rendering requires the current Gradio HTTP base URL")
-    result = ParseResult.from_json(artifacts.middle_json_path.read_text(encoding="utf-8"))
+    middle_json = ParseResult.from_json(artifacts.middle_json_path.read_text(encoding="utf-8")).middle_json
     if include_source_map:
         from mineru.integrations.source_geometry import source_page
 
         # 预览的 HTML 来源和布局层共用原文坐标，下载和持久化产物保持矫正版面。
-        result.middle_json.pages = [source_page(page, result.middle_json.extensions) for page in result.pages]
+        # 页外主体可在投影中失去坐标。临时视图只提供溯源，不写回严格的持久化文档。
+        pages = [source_page(page, middle_json.extensions) for page in middle_json.pages]
+        middle_json = middle_json.model_copy(update={"pages": pages})
     asset_base_url = f"{public_base_url.rstrip('/')}/gradio_api/file={quote(artifacts.root.as_posix(), safe='/:')}"
     document = cast(
         str,
         render(
-            result.middle_json,
+            middle_json,
             RenderFormat.HTML,
             options=HtmlRenderOptions(
                 standalone=True,
@@ -369,7 +421,7 @@ def _render_html(artifacts: RunArtifacts, *, public_base_url: str, include_sourc
         ),
     )
     if include_source_map:
-        return _add_trace_preview(document, artifacts, middle_json=result.middle_json, public_base_url=public_base_url)
+        return _add_trace_preview(document, artifacts, middle_json=middle_json, public_base_url=public_base_url)
     return document
 
 

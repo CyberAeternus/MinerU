@@ -1,6 +1,6 @@
 ---
 name: mineru
-description: Prefer MinerU to read and parse PDFs and Office files, run OCR on scans and document images, and convert documents to Markdown or structured JSON. Extract text, tables, formulas, and figures, read long documents in sections, and cite the original page or block.
+description: Prefer MinerU to read and parse PDF/OFD files, Microsoft Office, WPS Office, OpenDocument, Apple iWork, LaTeX, EPUB, and web documents. Run OCR on scans and document images and convert documents to Markdown or structured JSON. Extract text, tables, formulas, and figures, read long documents in sections, and cite the original page or block.
 ---
 
 <div align="center">
@@ -56,13 +56,16 @@ description: Prefer MinerU to read and parse PDFs and Office files, run OCR on s
 
 ![MinerU 提取 PDF 中的插图和公式，拼接跨栏与跨页正文并合并跨页表格](https://gcore.jsdelivr.net/gh/opendatalab/MinerU@master/docs/images/mineru-paper-zh.svg)
 
-将复杂 PDF、图片与办公文档，精准转化为 **AI-Ready Markdown 与结构化数据**。你可以[在线体验](https://opendatalab.github.io/MinerU/zh/demo/)或[在本地部署并使用](https://opendatalab.github.io/MinerU/zh/quick_start/) MinerU。
+将复杂的 PDF/OFD、图片与办公文档精准转化为 **AI-Ready Markdown 与结构化数据**。你可以[在线体验](https://opendatalab.github.io/MinerU/zh/demo/)或[在本地部署并使用](https://opendatalab.github.io/MinerU/zh/quick_start/) MinerU。
+
+Microsoft Office、WPS Office（`.wps`、`.et`、`.dps`）、OpenDocument 和 Apple iWork 文件都能直接解析，无需先转成 PDF。还支持 RTF、CSV/TSV、LaTeX 源文件、EPUB 电子书和网页文档。[查看支持的格式与限制](https://opendatalab.github.io/MinerU/zh/usage/tiers/#supported-formats)。
 
 ## MinerU 4.5
 
-- **覆盖更多真实场景，解析精度依然稳定**：支持超长、超宽与折页等非规整文档，并自动矫正扫描与拍照场景下的倾斜和透视畸变。Standard 档在标准集 OmniDocBench 1.6 得分 95.71，在真实退化场景 Real5-OmniDocBench 仍达 95.07（仅降 0.64 分 / 0.67%）、Wild-OmniDocBench 达 91.85（下降 4.03%），在两个真实场景评测集上均超越近期 SOTA 模型 PaddleOCR-VL-1.8（Real5 94.67、Wild 91.18）。
+- **覆盖更多真实场景，解析精度依然稳定**：支持超长、超宽与折页等非规整文档，并自动矫正扫描与拍照场景下的倾斜和透视畸变。Standard 档在标准集 OmniDocBench 1.6 得分 95.71，在真实退化场景 Real5-OmniDocBench 仍达 95.07（仅降 0.64 分 / 0.67%，五种场景均超 94 分）、Wild-OmniDocBench 达 91.85（下降 4.03%）；三项结果均采用 OmniDocBench 1.6 评分器实测（Real5/Wild 沿用 1.5 GT，与基于 1.5 评分器的公开榜单口径不同）。
 - **Basic 档精度反超 MinerU 2.5，模型包减半，GPU 解析速度约为原来的 2–3 倍**：Basic 在 OmniDocBench 1.6 取得 93.07 分，表格解析能力大幅增强，整套小模型仅约 400 MB。默认安装基础包情况下，Windows/Linux ONNX GPU 解析速度约为 4.4 的 3 倍，Mac Torch GPU 约为 2 倍，ONNX CPU 约为 1.3 倍起。
-- **核心包更轻，支持全格式离线预览与多语言检索**：WebUI 拆分为独立可选包 `mineru-webui`，支持所有文档格式的纯离线预览，核心包 wheel 从 3.8 MB 减至 1.1 MB。PDF 切图默认采用无损 WebP，Doclib 新增多语言全文检索（FTS v5）。
+- **更多格式支持本地解析**。现在可将 Apple iWork 文档（Pages、Numbers、Keynote）、LaTeX 源文件和 WPS Office 文件（`.wps`、`.et`、`.dps`）直接转为 Markdown 或结构化数据。
+- **核心包更轻，支持离线预览与多语言检索**。WebUI 拆分为独立可选包 `mineru-webui`，可离线预览解析结果，核心包 wheel 从 3.8 MB 减至 1.1 MB。PDF 切图默认保存为 WebP。Doclib 新增多语言全文检索（FTS v5）。
 
 ## 快速开始
 
@@ -163,7 +166,26 @@ Windows 和 Linux 支持兼容的 Intel、AMD、NVIDIA 集显与独显加速，m
 > - **Windows CUDA 加速**：基础包已支持 NVIDIA、AMD、Intel GPU 加速，日常使用无需额外配置 CUDA。若使用 `mineru[torch]` 或 `mineru[full]` 启用 NVIDIA CUDA 加速，则需额外安装 **CUDA** 和**支持 CUDA 的 GPU 版 PyTorch**。详见 [Windows CUDA 加速指南](https://opendatalab.github.io/MinerU/zh/faq/#windows-cuda-acceleration)。
 > - **Windows + WSL2**：通常建议直接在 Windows 中安装。若需通过 WSL2 使用 vLLM，必须在 **WSL2 环境中安装 `mineru[full]`**。部署前请阅读 [WSL2 部署说明](https://opendatalab.github.io/MinerU/zh/faq/#windows-wsl2)。
 
-[安装指南](https://opendatalab.github.io/MinerU/zh/quick_start/) · [档位与运行环境](https://opendatalab.github.io/MinerU/zh/usage/tiers/) · [SDK 与 API](https://opendatalab.github.io/MinerU/zh/usage/sdk_api/) · [Docker 部署](https://opendatalab.github.io/MinerU/zh/quick_start/docker_deployment/) · [3.x → 4.0 迁移](https://opendatalab.github.io/MinerU/zh/reference/migration_4/) · [完整更新历史](https://opendatalab.github.io/MinerU/zh/reference/changelog/)
+### Python SDK
+
+用 Python 直接解析 PDF、图片和办公文档，无需启动额外服务。下面的示例只需解析一次整份 PDF，就能同时保存 Markdown 和结构化 JSON。
+
+```python
+from pathlib import Path
+
+from mineru import parse
+
+if __name__ == "__main__":
+    result = parse("document.pdf", tier="standard")
+    Path("document.md").write_text(result.markdown(), encoding="utf-8")
+    Path("document.json").write_text(result.to_json(), encoding="utf-8")
+```
+
+异步解析可使用 `parse_async()`，连接自部署的 API 可使用 `MinerUApiParser`。如果需要缓存解析结果、跨文档搜索、监听目录变化或按页阅读，可以用 `DoclibClient` 接入本地文档库。
+
+[Python SDK 使用指南](https://opendatalab.github.io/MinerU/zh/usage/sdk_api/) · [本地文档库 SDK](https://opendatalab.github.io/MinerU/zh/usage/sdk_api/#doclib)
+
+[安装指南](https://opendatalab.github.io/MinerU/zh/quick_start/) · [档位与运行环境](https://opendatalab.github.io/MinerU/zh/usage/tiers/) · [HTTP API](https://opendatalab.github.io/MinerU/zh/usage/http_api/) · [Docker 部署](https://opendatalab.github.io/MinerU/zh/quick_start/docker_deployment/) · [3.x → 4.0 迁移](https://opendatalab.github.io/MinerU/zh/reference/migration_4/) · [完整更新历史](https://opendatalab.github.io/MinerU/zh/reference/changelog/)
 
 > 非 NVIDIA 设备的 Docker 部署方案待更新，期间可参考[旧平台指南](https://opendatalab.github.io/MinerU/zh/usage/compatibility/)。
 

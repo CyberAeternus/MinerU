@@ -150,7 +150,7 @@ const checkHtmlNavigation = (
 (${htmlScript})(${JSON.stringify({
         pageLabels: ["Source page", "来源页"], documentId: "one", parentOrigin: configuredOrigin, initialPageIdx: 2,
         layoutRegions: [
-            { ...entry.sources[0], child_path: [0], color: [0.2, 0.4, 0.9] },
+            { ...entry.sources[0], type: "image_body", child_path: [1], bbox: [0.2, 0.1, 0.6, 0.16], color: [0.2, 0.4, 0.9] },
             { ...entry.sources[1], color: [0.6, 0.05, 0.3] },
             { ...entry.sources[2], color: [0, 0.6, 0.1] }
         ]
@@ -572,6 +572,42 @@ emitMerge({ ...mergeInit, entries: [shortChain] });
 flushConnections();
 assert.equal(overlay.children.length, 1);
 assert.deepEqual(overlay.children[0].children.map(node => node.tagName), ["line", "circle", "circle"]);
+// 整组可独立点击和反向定位，仅与排在第二位的主体共用颜色和序号。
+const bodySource = { ...chain.sources[0], child_path: [1] };
+const groupSource = { ...bodySource, child_path: [], bbox: [0.04, 0.3, 0.94, 0.82] };
+const bodyRegion = { ...bodySource, type: "chart_body", index: 4, color: [0.6, 0.05, 0.3] };
+emitMerge({
+    ...mergeInit,
+    entries: [{ id: "group", depth: 0, sources: [groupSource] }, { id: "body", depth: 1, sources: [bodySource] }],
+    layoutRegions: [bodyRegion, { ...bodyRegion, ...groupSource, type: "chart", visual_parent: true }]
+});
+const groupHit = pageViews[0].div.querySelector(".mineru-trace-layer");
+const [groupBox, bodyBox] = groupHit.children;
+const [bodyLayout, groupLayout] = pageViews[0].div.querySelector(".mineru-layout-layer").children;
+assert.equal(groupBox.dataset.traceId, "group");
+assert.ok(!groupBox.inert);
+assert.equal(groupBox.dataset.visualParent, "");
+assert.equal(groupBox.dataset.sourceKey, JSON.stringify([2, 4, []]));
+assert.match(groupBox.attributes["aria-label"], /chart · 5$/);
+assert.equal(bodyBox.dataset.traceId, "body");
+assert.equal(bodyBox.dataset.sourceKey, JSON.stringify([2, 4, [1]]));
+assert.equal(groupBox.style["--trace-color"], "rgb(153 13 77)");
+assert.notEqual(groupBox.style.width, bodyBox.style.width);
+assert.equal(groupLayout.style.width, groupBox.style.width);
+assert.equal(groupLayout.children[0].style.display, "none");
+assert.equal(bodyLayout.children[0].textContent, "5");
+emitMerge({ type: "select", id: "group", pageIdx: 2, scroll: false });
+assert.ok(groupLayout.classes.has("selected"));
+assert.ok(!bodyLayout.classes.has("selected"));
+assert.equal(groupLayout.children[0].textContent, "chart · 5");
+assert.equal(groupLayout.children[0].style.display, "");
+assert.equal(bodyLayout.children[0].style.display, "none");
+bodyBox.handlers.pointerenter();
+assert.equal(bodyLayout.children[0].textContent, "chart_body · 5");
+assert.equal(bodyLayout.children[0].style.display, "");
+bodyBox.handlers.pointerleave();
+assert.equal(groupLayout.children[0].textContent, "chart · 5");
+flushConnections();
 // 单来源与失败的合并目标都不产生连线，清理时撤销旧帧并解绑观察器。
 emitMerge({ ...mergeInit, entries: [single] });
 emitMerge({ type: "select", id: "single", pageIdx: 2 });
