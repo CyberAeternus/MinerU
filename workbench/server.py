@@ -298,11 +298,11 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
         }
 
     @api.get("/api/tasks/{task_id}/cells")
-    def task_cells(task_id: str) -> JSONResponse:
+    def task_cells(task_id: str, refresh: int = 0) -> JSONResponse:
         task = manager.get_task(task_id)
         if task.get("status") != "succeeded":
             raise ApiError(409, "task_not_ready", f"任务尚未成功完成（当前状态：{task.get('status')}）")
-        return JSONResponse(manager.cells_view(task_id))
+        return JSONResponse(manager.cells_view(task_id, refresh=bool(refresh)))
 
     @api.get("/api/tasks/{task_id}/pages/{page_idx}/image")
     def page_image(task_id: str, page_idx: int) -> Response:
@@ -635,8 +635,9 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
         directory = manager.task_dir(task_id)
         data = read_json_file(directory / "review_last.json", None)
         if not isinstance(data, dict):
-            raise ApiError(404, "review_not_found", "尚未运行复核")
-        return JSONResponse(data)
+            # 用 200 + present=false 表达“尚未复核”，避免前端首次加载出现无意义的 404 控制台报错
+            return JSONResponse({"present": False})
+        return JSONResponse({**data, "present": True})
 
     @api.post("/api/tasks/{task_id}/review")
     async def run_review_api(task_id: str, request: Request) -> JSONResponse:

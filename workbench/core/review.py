@@ -1094,18 +1094,21 @@ def assess_fields(
 
         # 结构化交叉抽取：参考任务的结构化结果
         cross_extraction: dict[str, Any] = {"available": False}
-        if ref_structured_map is not None:
-            ref_has, ref_value = False, None
-            if path in ref_structured_map:
-                ref_has, ref_value = True, ref_structured_map[path]
-            if ref_has:
-                agree = values_agree(value, ref_value)
-                cross_extraction = {
-                    "available": True,
-                    "reference_value": ref_value,
-                    "agree": agree,
-                    "meta": ref_structured_meta or {},
-                }
+        if ref_structured_map is not None and path in ref_structured_map:
+            ref_value = ref_structured_map[path]
+
+            def _is_empty(item: Any) -> bool:
+                """字段值是否视为空（null/空串/空容器）。"""
+                return item is None or (isinstance(item, str) and not item.strip()) or item == [] or item == {}
+
+            p_empty, r_empty = _is_empty(value), _is_empty(ref_value)
+            if p_empty and r_empty:
+                cross_extraction = {"available": True, "reference_value": ref_value, "agree": None, "both_empty": True, "meta": ref_structured_meta or {}}
+            elif p_empty or r_empty:
+                # 一侧为空只是“参考任务没抽到”，不构成两个来源的取值冲突
+                cross_extraction = {"available": True, "reference_value": ref_value, "agree": None, "partial": True, "meta": ref_structured_meta or {}}
+            else:
+                cross_extraction = {"available": True, "reference_value": ref_value, "agree": values_agree(value, ref_value), "meta": ref_structured_meta or {}}
 
         # 勾稽规则作为独立证据（仅目标字段）
         rule_derived: dict[str, Any] | None = None
@@ -1177,11 +1180,14 @@ def assess_fields(
             else:
                 add("rule_derived_ungrounded", "warn", f"勾稽规则通过（{rule_derived.get('label')}），但参与字段未能全部接地，不单独作为印证")
         if cross_extraction.get("available"):
-            if cross_extraction.get("agree"):
+            if cross_extraction.get("agree") is True:
                 corroborations.append("cross_extraction")
                 add("cross_extraction_agree", "ok", f"参考任务的结构化结果一致：{_short(cross_extraction.get('reference_value'), 60)}")
-            else:
+            elif cross_extraction.get("agree") is False:
                 add("cross_extraction_conflict", "error", f"与参考任务结构化结果不一致：本任务={_short(value, 60)}，参考={_short(cross_extraction.get('reference_value'), 60)}")
+            elif cross_extraction.get("partial"):
+                side = "本任务" if is_missing else "参考任务"
+                add("cross_extraction_partial", "info", f"{side}未抽取到该字段（为空），不构成取值冲突")
         if run_mode == "llm":
             if llm_checks:
                 for check in llm_checks:
@@ -1224,7 +1230,7 @@ def assess_fields(
             if is_missing:
                 status, basis = "red", "missing"
                 add("missing", "error", "字段缺失或为空")
-            elif cross_extraction.get("available") and not cross_extraction.get("agree"):
+            elif cross_extraction.get("agree") is False:
                 status, basis = "red", "conflict"
             elif rule_fails:
                 status, basis = "red", "rule_failed"
@@ -1488,10 +1494,15 @@ def run_review(
         "thresholds": thresholds,
         "structured": structured_meta or None,
         "logic": [
-            "绿色（确定）= 主结果接地成功，且至少 1 个独立来源印证（另一档位任务、PDF 文本层、结构化交叉抽取、勾稽规则），同时无规则失败/冲突；或制单员确认/修改。",
-            "黄色（待复核）= 只有单一来源、接地失败、LLM 引用未核验，或证据不足以判绿；需要人工确认。",
-            "红色（冲突/无效）= 字段缺失、规则校验失败、与其他来源冲突，或制单员标记存疑。",
-            "模型自报置信度/不确定只作弱证据记录，不单独决定绿色。",
+            {
+                "title": "可信度分级与判定规则",
+                "items": [
+                    "绿色（确定 ✓）= 主结果接地成功，且至少 1 个独立来源印证（另一档位任务、PDF 文本层、结构化交叉抽取、勾稽规则），同时无规则失败/冲突；或制单员确认/修改。",
+                    "黄色（待复核 !）= 只有单一来源、接地失败、LLM 引用未核验，或证据不足以判绿；需要人工确认。",
+                    "红色（冲突/无效 ✕）= 字段缺失、规则校验失败、与其他来源冲突，或制单员标记存疑。",
+                    "模型自报置信度/不确定只作弱证据记录，不单独决定绿色。",
+                ],
+            }
         ],
     }
     if ref_corpus is None:

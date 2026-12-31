@@ -176,6 +176,21 @@ def load_middle_json(output_dir: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _grid_from_plain_text(text: str) -> dict[str, Any]:
+    """把纯文本表格（flash/原生解析常见：多空格或制表符分列）近似为栅格。"""
+    lines = [line.rstrip() for line in (text or "").splitlines() if line.strip()]
+    cells: list[dict[str, Any]] = []
+    max_cols = 0
+    for row_index, line in enumerate(lines):
+        parts = [part.strip() for part in re.split(r"\s{2,}|\t", line.strip()) if part.strip()]
+        if not parts:
+            continue
+        for col_index, part in enumerate(parts):
+            cells.append({"row": row_index, "col": col_index, "row_span": 1, "col_span": 1, "text": normalize_exact(part), "html": ""})
+        max_cols = max(max_cols, len(parts))
+    return {"rows": len(lines), "cols": max_cols, "cells": cells}
+
+
 def extract_table_blocks(middle_json: dict[str, Any] | None) -> list[dict[str, Any]]:
     """从 Middle JSON 页面块中提取 table 块（含 table_body HTML 与栅格）。"""
     if not isinstance(middle_json, dict):
@@ -199,7 +214,15 @@ def extract_table_blocks(middle_json: dict[str, Any] | None) -> list[dict[str, A
                     elif isinstance(body, list):
                         html = "".join(str(part) for part in body)
                     break
-            grid = parse_html_table(html)
+            if re.search(r"<table\b", html or "", re.I):
+                grid = parse_html_table(html)
+                fmt = "html"
+            elif (html or "").strip():
+                grid = _grid_from_plain_text(html)
+                fmt = "plain_text"
+            else:
+                grid = {"rows": 0, "cols": 0, "cells": []}
+                fmt = "empty"
             result.append(
                 {
                     "page_idx": page_idx,
@@ -207,6 +230,7 @@ def extract_table_blocks(middle_json: dict[str, Any] | None) -> list[dict[str, A
                     "bbox": normalize_bbox(block.get("bbox")),
                     "html": html,
                     "html_grid": grid,
+                    "format": fmt,
                     "caption": "",
                     "source": "middle_json",
                 }
@@ -225,7 +249,7 @@ _COL_KEYS = ("col", "col_idx", "col_index", "column", "column_index", "colIndex"
 _ROWSPAN_KEYS = ("row_span", "rowspan", "rowSpan", "row_span_count", "rs")
 _COLSPAN_KEYS = ("col_span", "colspan", "colSpan", "col_span_count", "cs")
 _BBOX_KEYS = ("bbox", "box", "rect", "bounds", "polygon", "poly", "quad")
-_TEXT_KEYS = ("text", "cell_text", "content_text", "value", "text_content")
+_TEXT_KEYS = ("text", "cell_text", "content_text", "content", "cell_content", "value", "text_content")
 _HTML_KEYS = ("html", "raw_html", "cell_html", "html_content")
 _CONF_KEYS = ("confidence", "conf", "score", "prob", "rec_score", "rec_confidence", "vlm_confidence")
 
@@ -556,6 +580,7 @@ def load_cells(task_dir: Path, middle_json: dict[str, Any] | None) -> dict[str, 
                 "bbox": None,
                 "html": "",
                 "html_grid": {"rows": 0, "cols": 0, "cells": []},
+                "format": "cells",
                 "caption": "",
                 "source": "cells",
             }
@@ -580,6 +605,7 @@ def load_cells(task_dir: Path, middle_json: dict[str, Any] | None) -> dict[str, 
                 "table_index": table["table_index"],
                 "bbox": bbox,
                 "html": table.get("html", ""),
+                "format": table.get("format", "html"),
                 "rows": grid["rows"],
                 "cols": grid["cols"],
                 "cells": grid["cells"] if table_cells else [],

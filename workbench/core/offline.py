@@ -36,10 +36,10 @@ DEFAULT_FIELD_TEMPLATES: dict[str, str] = {
     "line_items": "{{table_rows}}",
     "waybill_number": "{{label:运单号;;运单编号;;提单号;;Waybill No.;;Waybill No;;Bill of Lading No.;;Накладная|value:[A-Za-z0-9А-Яа-яЁё][A-Za-z0-9А-Яа-яЁё\\-/_]{3,29}}}",
     "container_number": "{{label:集装箱号;;箱号;;Container No.;;Container No;;CONTAINER NO.:;|value:[A-Z]{3,4}U?\\s?\\d{6,7}}}",
-    "dispatch_station": "{{label:发站;;始发站;;Station of Departure;;Станция отправления;;从|max:60}}",
+    "dispatch_station": "{{label:发站;;始发站;;Station of Departure;;Станция отправлений;;Станция отправления;;从|max:60}}",
     "destination_station": "{{label:到站;;终到站;;Station of Destination;;Станция назначения|max:60}}",
     "consignor": "{{label:发货人;;托运人;;Consignor;;Shipper;;Отправитель|max:100}}",
-    "consignee": "{{label:收货人;;Consignee;;Получатель|max:100}}",
+    "consignee": "{{label:收货人;;Consignee;;Получателя;;Получатель|max:100}}",
     "dispatch_date": "{{label:发运日期;;发车日期;;Date|value:(?:19|20)\\d{2}[-/.年]\\d{1,2}[-/.月]\\d{1,2}日?}}",
     "total_amount": "{{label:合计金额;;总金额;;合计;;TOTAL AMOUNT|value:(?:USD|CNY|RMB|¥|￥|\\$)?\\s*-?[\\d,]+(?:\\.\\d+)?(?!\\s*[A-Za-z])}}",
 }

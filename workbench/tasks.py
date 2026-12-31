@@ -62,13 +62,24 @@ def normalize_page_range(raw: str | None, *, pdf_page_count: int | None = None) 
         normalized = normalize_page_range_input(text)
     except Exception as exc:  # noqa: BLE001
         raise ApiError(400, "invalid_page_range", f"页码范围不合法：{exc}") from exc
-    if pdf_page_count is not None and normalized:
+    if pdf_page_count is not None and normalized and normalized.lower() != "all":
+        # docvortex 的 expand_page_range 会把越界页码裁剪到总页数，这里显式拒绝越界输入
+        for token in normalized.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            match = re.fullmatch(r"(r?)(\d+)(?:\s*-\s*(r?)(\d+))?", token, re.I)
+            if not match:
+                raise ApiError(400, "invalid_page_range", f"页码范围写法不合法：{token}")
+            for number in (match.group(2), match.group(4)):
+                if number is not None and (int(number) < 1 or int(number) > pdf_page_count):
+                    raise ApiError(400, "invalid_page_range", f"页码范围超出 PDF 总页数（{pdf_page_count} 页）：{token}")
         try:
             from mineru.parser.page_range import expand_page_range
 
             expand_page_range(normalized, pdf_page_count)
         except Exception as exc:  # noqa: BLE001
-            raise ApiError(400, "invalid_page_range", f"页码范围超出 PDF 总页数（{pdf_page_count} 页）：{exc}") from exc
+            raise ApiError(400, "invalid_page_range", f"页码范围不合法：{exc}") from exc
     return normalized
 
 
@@ -496,10 +507,9 @@ class TaskManager:
             with self._lock:
                 self._procs.pop(task_id, None)
 
-            if runner_meta is None:
-                file_meta = read_json_file(runner_meta_path, None)
-                if isinstance(file_meta, dict):
-                    runner_meta = file_meta
+            file_meta = read_json_file(runner_meta_path, None)
+            if isinstance(file_meta, dict):
+                runner_meta = {**(runner_meta or {}), **file_meta}
             runner_meta = runner_meta or {}
             elapsed_ms = int((time.perf_counter() - t_start) * 1000)
 

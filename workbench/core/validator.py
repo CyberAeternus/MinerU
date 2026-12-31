@@ -23,74 +23,90 @@ _TYPE_CHECKS = {
 }
 
 
+def _types_of(schema: dict[str, Any]) -> set[str]:
+    """取 schema 的非 null 类型集合。"""
+    t = schema.get("type")
+    if isinstance(t, list):
+        return {str(x) for x in t if x != "null"}
+    if isinstance(t, str) and t != "null":
+        return {t}
+    return set()
+
+
 def _merge_schemas(schemas: list[dict[str, Any]]) -> dict[str, Any]:
-    """合并多个示例推断出的 schema（对象合并属性，数组合并 items）。"""
-    schemas = [s for s in schemas if isinstance(s, dict)]
+    """合并多个示例推断出的 schema（对象合并属性，数组合并 items，标量取类型并集）。"""
+    schemas = [s for s in schemas if isinstance(s, dict) and s]
     if not schemas:
         return {}
     if len(schemas) == 1:
         return schemas[0]
-    types = {s.get("type") for s in schemas}
-    if types == {"object"}:
-        props: dict[str, Any] = {}
-        required: list[str] = []
+    union: set[str] = set()
+    for s in schemas:
+        union |= _types_of(s)
+    if union == {"object"}:
+        props: dict[str, list[Any]] = {}
         for s in schemas:
             for key, sub in (s.get("properties") or {}).items():
                 props.setdefault(key, []).append(sub)
-            for key in s.get("required") or []:
-                if key not in required:
-                    required.append(key)
         merged: dict[str, Any] = {
-            "type": "object",
+            "type": ["object", "null"],
             "properties": {k: _merge_schemas(v) for k, v in props.items()},
         }
-        if required:
-            # 只有所有示例都出现的键才算 required
-            common = set(required)
-            for s in schemas:
-                common &= set((s.get("required") or []))
+        required_sets = [set(s.get("required") or []) for s in schemas if s.get("required")]
+        if required_sets:
+            common = set.intersection(*required_sets)
             if common:
-                merged["required"] = [k for k in required if k in common]
+                merged["required"] = sorted(common)
         return merged
-    if types == {"array"}:
+    if union == {"array"}:
         item_schemas = [s.get("items") for s in schemas if isinstance(s.get("items"), dict)]
-        return {"type": "array", "items": _merge_schemas(item_schemas)}
-    # 类型不一致：给出 anyOf 之外的最宽松描述
-    non_null = [t for t in types if t and t != "null"]
-    if len(non_null) == 1:
-        return {"type": non_null[0]}
-    return {}
+        return {"type": ["array", "null"], "items": _merge_schemas(item_schemas)}
+    if not union:
+        return {}
+    # 简单类型并集：number/integer 合并为 number；统一允许 null 与数字字符串以外的原类型
+    normalized = set()
+    for t in union:
+        normalized.add("number" if t in ("integer", "number") else t)
+    ordered = [t for t in ("string", "number", "boolean", "object", "array") if t in normalized]
+    return {"type": ordered + ["null"]}
 
 
-def _infer(value: Any) -> dict[str, Any]:
-    """按示例值推断单值 schema。"""
+def _infer(value: Any, *, root: bool = False) -> dict[str, Any]:
+    """按示例值推断单值 schema。
+
+    示例只示意“结构”（字段名与层级），因此类型做成宽松校验：允许 null（缺失字段），
+    数值字段也接受数字字符串（OCR/离线模板常见）。仅顶层对象把示例键视为必填；
+    数组元素与嵌套对象不强制必填（示例行/示例条目不是完整模板）。
+    """
     if value is None:
-        return {"type": "null"}
+        return {"type": ["string", "number", "integer", "boolean", "array", "object", "null"]}
     if isinstance(value, bool):
-        return {"type": "boolean"}
+        return {"type": ["boolean", "null"]}
     if isinstance(value, int):
-        return {"type": "integer"}
+        return {"type": ["integer", "number", "string", "null"]}
     if isinstance(value, float):
-        return {"type": "number"}
+        return {"type": ["number", "string", "null"]}
     if isinstance(value, str):
-        return {"type": "string"}
+        return {"type": ["string", "null"]}
     if isinstance(value, list):
-        schema: dict[str, Any] = {"type": "array"}
+        schema: dict[str, Any] = {"type": ["array", "null"]}
         if value:
             schema["items"] = _merge_schemas([_infer(v) for v in value])
         return schema
     if isinstance(value, dict):
-        return {
-            "type": "object",
+        schema = {
+            "type": ["object", "null"],
             "properties": {str(k): _infer(v) for k, v in value.items()},
-            "required": [str(k) for k in value],
         }
+        if root:
+            schema["required"] = [str(k) for k in value]
+        return schema
     return {}
 
 
 def infer_schema_from_example(example: Any) -> dict[str, Any]:
-    """从“目标结构示例”推断 JSON Schema；示例中所有对象键都视为必填。"""
-    return _infer(example)
+    """从“目标结构示例”推断宽松 JSON Schema：顶层示例键必填，类型允许 null/数字字符串。"""
+    return _infer(example, root=True)
 
 
 def _resolve_ref(ref: str, root: dict[str, Any]) -> dict[str, Any] | None:

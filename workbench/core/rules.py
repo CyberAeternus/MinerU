@@ -172,22 +172,23 @@ def map_canonical_fields(config: dict[str, Any], profile_name: str, data: Any) -
     """在结构化数据中找出规范字段对应的实例：[{path, value, key}]。"""
     result: dict[str, list[dict[str, Any]]] = {}
 
-    def walk(node: Any, prefix: str, depth: int) -> None:
+    def walk(node: Any, prefix: str, depth: int, in_array: bool) -> None:
         if depth > 24:
             return
         if isinstance(node, dict):
             for key, value in node.items():
                 path = f"{prefix}.{key}" if prefix else str(key)
                 canonical = canonical_for_key(config, profile_name, str(key))
-                if canonical is not None and not isinstance(value, (dict,)):
+                # 数组元素内部同名字段（如明细行的 amount）属于明细行内容，不作为顶层规范字段实例
+                if canonical is not None and not isinstance(value, dict) and not in_array:
                     result.setdefault(canonical, []).append({"path": path, "value": value, "key": str(key)})
                 if isinstance(value, (dict, list)):
-                    walk(value, path, depth + 1)
+                    walk(value, path, depth + 1, in_array or isinstance(value, list))
         elif isinstance(node, list):
             for index, item in enumerate(node):
-                walk(item, f"{prefix}[{index}]", depth + 1)
+                walk(item, f"{prefix}[{index}]", depth + 1, True)
 
-    walk(data, "", 0)
+    walk(data, "", 0, False)
     return result
 
 
