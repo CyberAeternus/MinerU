@@ -110,6 +110,9 @@ def save_parse_result(result: ParseResult, dest: Path, format: KitFormat) -> Non
         return
     if format == "middle_json":
         _write_utf8_text(dest, result.to_json())
+        if sidecar := result.table_cells_json():
+            sidecar_path = dest.with_name(f"{dest.stem}_table_cells.json")
+            _write_utf8_text(sidecar_path, sidecar)
         return
     if format == "zip":
         # 临时素材沿用输出盘，避免大文档占满系统临时盘；只清理本次导出创建的独立目录。

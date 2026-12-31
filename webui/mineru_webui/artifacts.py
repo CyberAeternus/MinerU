@@ -208,6 +208,11 @@ def persist_parse_result(
             json.dumps(structured, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
+    if result.table_cells:
+        from mineru.parser.table_cells import TABLE_CELLS_FILE, table_cells_json
+
+        with _output_stage("table_cells", artifacts):
+            (artifacts.root / TABLE_CELLS_FILE).write_text(table_cells_json(result.table_cells), encoding="utf-8")
 
     return artifacts
 

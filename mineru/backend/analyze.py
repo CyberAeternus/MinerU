@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import cast
+from typing import Any, cast
 
 from docvortex.document.contracts import HtmlSourceContext
 from docvortex.schema import DocumentMetadata, DocumentProperties, Producer
@@ -18,7 +18,7 @@ from ..utils.logger import configure_global_log_level
 from ..version import __version__ as mineru_version
 from .analysis.contracts import AnalysisResult, AnalyzeEffort, OfficeSuffix, ParseMode
 from .postprocess.inline_images import attach_inline_images
-from .postprocess.table_cells import attach_table_cells
+from .postprocess.table_cells import attach_table_cells, build_table_cell_blocks
 
 _SUPPORTED_ANALYZE_EFFORTS = {"flash", "medium", "high", "xhigh"}
 
@@ -43,6 +43,7 @@ def doc_analyze(
     vlm_config: VlmConfig | None = None,
     source_properties: DocumentProperties | None = None,
     source_file_suffix: str | None = None,
+    extra_outputs: dict[str, Any] | None = None,
 ) -> tuple[MiddleJson, ModelJson]:
     """生产严格 ModelJson，并在统一边界构造严格 MiddleJson。"""
     configure_global_log_level()
@@ -109,6 +110,8 @@ def doc_analyze(
     )
     attach_inline_images(middle_json, result.inline_images)
     attach_table_cells(middle_json, result.table_cells)
+    if extra_outputs is not None:
+        extra_outputs["table_cells"] = build_table_cell_blocks(middle_json, result.enhanced_table_cells)
     return middle_json, model_json
 
 
@@ -123,6 +126,7 @@ async def aio_doc_analyze(
     vlm_config: VlmConfig | None = None,
     source_properties: DocumentProperties | None = None,
     source_file_suffix: str | None = None,
+    extra_outputs: dict[str, Any] | None = None,
 ) -> tuple[MiddleJson, ModelJson]:
     """vLLM/HTTP 的 PDF 分析使用原生异步编排，其余路径保持受控线程回退。"""
     configure_global_log_level()
@@ -133,19 +137,21 @@ async def aio_doc_analyze(
 
         native_async = await run_sync(uses_native_async_vlm, vlm_config)
     if not native_async:
-        return await run_sync(
-            doc_analyze,
-            file_bytes=file_bytes,
-            effort=effort,
-            parse_mode=parse_mode,
-            image_analysis=image_analysis,
-            page_index_map=page_index_map,
-            file_suffix=file_suffix,
-            source_context=source_context,
-            vlm_config=vlm_config,
-            source_properties=source_properties,
-            source_file_suffix=source_file_suffix,
-        )
+        forward_options: dict[str, Any] = {
+            "file_bytes": file_bytes,
+            "effort": effort,
+            "parse_mode": parse_mode,
+            "image_analysis": image_analysis,
+            "page_index_map": page_index_map,
+            "file_suffix": file_suffix,
+            "source_context": source_context,
+            "vlm_config": vlm_config,
+            "source_properties": source_properties,
+            "source_file_suffix": source_file_suffix,
+        }
+        if extra_outputs is not None:
+            forward_options["extra_outputs"] = extra_outputs
+        return await run_sync(doc_analyze, **forward_options)
     if source_properties is None:
         source_properties = await run_sync(read_source_properties, file_bytes, file_suffix, source_context)
     from .analysis.pdf.pipeline import aio_analyze_pdf
@@ -162,6 +168,8 @@ async def aio_doc_analyze(
     middle_json = await aio_model_json_to_middle_json(model_json, llm_aided_config=get_config().llm_aided)
     attach_inline_images(middle_json, result.inline_images)
     attach_table_cells(middle_json, result.table_cells)
+    if extra_outputs is not None:
+        extra_outputs["table_cells"] = build_table_cell_blocks(middle_json, result.enhanced_table_cells)
     return middle_json, model_json
 
 
