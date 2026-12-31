@@ -461,6 +461,13 @@ def build_corpus(
         middle_json = None
     else:
         cells_payload = load_cells(task_dir, middle_json)
+        # 为旋转/矫正页补充 source_bbox（投影回原页坐标），跨后端/跨档位比对统一用原页坐标
+        try:
+            from .pages import project_cells_payload
+
+            project_cells_payload(cells_payload, middle_json)
+        except Exception:  # noqa: BLE001 - 投影失败时退回布局 bbox
+            pass
         capabilities = normalize_capabilities(task_meta.get("capabilities"))
         if isinstance(middle_json, dict):
             try:

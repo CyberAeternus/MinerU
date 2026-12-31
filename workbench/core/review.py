@@ -273,19 +273,28 @@ def _table_text_loose(table: dict[str, Any]) -> str:
     return "".join(normalize_loose(c.get("text", "")) for c in _table_cells(table))
 
 
+def _geom_bbox(obj: dict[str, Any] | None) -> list[float] | None:
+    """跨来源比对用的几何框：优先原页坐标 source_bbox，其次布局 bbox。"""
+    if not isinstance(obj, dict):
+        return None
+    return obj.get("source_bbox") or obj.get("bbox")
+
+
 def _match_tables_by_bbox(primary_tables: list[dict[str, Any]], ref_tables: list[dict[str, Any]]) -> list[tuple[dict[str, Any] | None, dict[str, Any] | None]]:
-    """按 bbox 重叠贪心配对同页表格，未配对的两侧也保留。"""
+    """按 bbox 重叠贪心配对同页表格（优先原页坐标 source_bbox），未配对的两侧也保留。"""
     pairs: list[tuple[dict[str, Any] | None, dict[str, Any] | None]] = []
     remaining = list(ref_tables)
-    for pt in sorted(primary_tables, key=lambda t: -((t.get("bbox") or [0, 0, 0, 0])[2] - (t.get("bbox") or [0, 0, 0, 0])[0])):
+    for pt in sorted(primary_tables, key=lambda t: -((_geom_bbox(t) or [0, 0, 0, 0])[2] - (_geom_bbox(t) or [0, 0, 0, 0])[0])):
         best_index = -1
         best_score = 0.0
-        if pt.get("bbox"):
+        p_bbox = _geom_bbox(pt)
+        if p_bbox:
             for index, rt in enumerate(remaining):
-                if not rt.get("bbox"):
+                r_bbox = _geom_bbox(rt)
+                if not r_bbox:
                     continue
-                iou = bbox_iou(pt["bbox"], rt["bbox"])
-                contain = max(bbox_contains(pt["bbox"], rt["bbox"]), bbox_contains(rt["bbox"], pt["bbox"]))
+                iou = bbox_iou(p_bbox, r_bbox)
+                contain = max(bbox_contains(p_bbox, r_bbox), bbox_contains(r_bbox, p_bbox))
                 score = max(iou, 0.7 * contain)
                 if score > best_score:
                     best_score = score
@@ -646,16 +655,18 @@ def match_cell_to_other(cell: dict[str, Any], owner: Corpus, other: Corpus, thre
         # 主格为空：只记录参考同位置是否有文本
         pass
 
-    # 1) 参考任务有单元格：按 bbox 匹配
+    # 1) 参考任务有单元格：按几何框匹配（优先原页坐标 source_bbox，旋转页也能对齐）
     ref_cells = [c for c in other.cells_payload.get("cells") or [] if int(c.get("page_idx", 0)) == page_idx]
-    if ref_cells and cell.get("bbox"):
+    cell_bbox = _geom_bbox(cell)
+    if ref_cells and cell_bbox:
         best_ref: dict[str, Any] | None = None
         best_score = 0.0
         for rc in ref_cells:
-            if not rc.get("bbox"):
+            rc_bbox = _geom_bbox(rc)
+            if not rc_bbox:
                 continue
-            iou = bbox_iou(cell["bbox"], rc["bbox"])
-            contain = max(bbox_contains(cell["bbox"], rc["bbox"]), bbox_contains(rc["bbox"], cell["bbox"]))
+            iou = bbox_iou(cell_bbox, rc_bbox)
+            contain = max(bbox_contains(cell_bbox, rc_bbox), bbox_contains(rc_bbox, cell_bbox))
             score = max(iou, 0.8 * contain)
             if score > best_score:
                 best_score = score
@@ -680,12 +691,14 @@ def match_cell_to_other(cell: dict[str, Any], owner: Corpus, other: Corpus, thre
     owner_table = _owner_tables(owner).get((page_idx, str(cell.get("table_index"))))
     ref_tables = [t for t in other.cells_payload.get("tables") or [] if int(t.get("page_idx", 0)) == page_idx]
     paired: list[dict[str, Any]] = []
-    if owner_table is not None and owner_table.get("bbox"):
+    owner_bbox = _geom_bbox(owner_table)
+    if owner_table is not None and owner_bbox:
         for rt in ref_tables:
-            if not rt.get("bbox"):
+            rt_bbox = _geom_bbox(rt)
+            if not rt_bbox:
                 continue
-            iou = bbox_iou(owner_table["bbox"], rt["bbox"])
-            contain = max(bbox_contains(owner_table["bbox"], rt["bbox"]), bbox_contains(rt["bbox"], owner_table["bbox"]))
+            iou = bbox_iou(owner_bbox, rt_bbox)
+            contain = max(bbox_contains(owner_bbox, rt_bbox), bbox_contains(rt_bbox, owner_bbox))
             if max(iou, 0.7 * contain) >= 0.3:
                 paired.append(rt)
     if paired:
@@ -1669,11 +1682,12 @@ def _block_brief(block: dict[str, Any]) -> dict[str, Any]:
 
 
 def _block_position_score(a: dict[str, Any], b: dict[str, Any]) -> tuple[float, float]:
-    """两个内容块的位置重叠得分（IoU 与包含度取大）与 IoU。"""
-    if not a.get("bbox") or not b.get("bbox"):
+    """两个内容块的位置重叠得分（IoU 与包含度取大）与 IoU（优先原页坐标 source_bbox）。"""
+    a_bbox, b_bbox = _geom_bbox(a), _geom_bbox(b)
+    if not a_bbox or not b_bbox:
         return 0.0, 0.0
-    iou = bbox_iou(a["bbox"], b["bbox"])
-    contain = max(bbox_contains(a["bbox"], b["bbox"]), bbox_contains(b["bbox"], a["bbox"]))
+    iou = bbox_iou(a_bbox, b_bbox)
+    contain = max(bbox_contains(a_bbox, b_bbox), bbox_contains(b_bbox, a_bbox))
     return max(iou, 0.7 * contain), iou
 
 
@@ -1699,7 +1713,7 @@ def match_block_to_other(block: dict[str, Any], owner: Corpus, other: Corpus, th
     best: dict[str, Any] | None = None
     best_score = 0.0
     best_iou = 0.0
-    if block.get("bbox"):
+    if _geom_bbox(block):
         for rb in ref_blocks:
             score, iou = _block_position_score(block, rb)
             if rb.get("type") == block.get("type"):
@@ -1932,8 +1946,8 @@ def compare_blocks(primary: Corpus, ref: Corpus, thresholds: dict[str, Any]) -> 
     """跨来源非表格内容块对齐：同页位置重叠配对 + 文本相似度比较，列出不一致/仅单侧明细。"""
     match_min = float(thresholds.get("block_match_iou", 0.35))
     agree_sim = float(thresholds.get("cell_agree_similarity", 0.8))
-    p_blocks = [b for b in (primary.blocks_payload.get("blocks") or []) if b.get("bbox")]
-    r_blocks = [b for b in (ref.blocks_payload.get("blocks") or []) if b.get("bbox")]
+    p_blocks = [b for b in (primary.blocks_payload.get("blocks") or []) if _geom_bbox(b)]
+    r_blocks = [b for b in (ref.blocks_payload.get("blocks") or []) if _geom_bbox(b)]
     pages = sorted({int(b.get("page_idx", 0) or 0) for b in p_blocks} | {int(b.get("page_idx", 0) or 0) for b in r_blocks})
     stats = {"compared": 0, "agree": 0, "conflict": 0, "text_mismatch": 0, "only_primary": 0, "only_reference": 0, "both_empty": 0, "paired": 0}
     all_items: list[dict[str, Any]] = []

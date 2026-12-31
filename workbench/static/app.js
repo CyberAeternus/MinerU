@@ -1270,10 +1270,11 @@ function renderLocate() {
         ? '该后端不提供单元格级坐标（capabilities.cell_bbox=false）：表格仅以整表 HTML 只读浏览（HTML 栅格文本，不可逐格定位/复核）；跨后端对比按块级/表格文本进行。'
         : (activeTable.format === 'plain_text' ? '该表格为纯文本栅格（flash/原生解析），无单元格坐标' : '该表格为整表 HTML（无单元格坐标）') + '，只读展示文本栅格；单元格坐标需 basic 档或附加 *table_cells*.json。'}</div>`
       : '';
-    const htmlSource = activeTable && activeTable.html ? `<details class="fold" style="margin-top:6px"><summary>表格 HTML 源码（只读）</summary><pre class="raw" style="max-height:28vh;white-space:pre-wrap">${esc(activeTable.html)}</pre></details>` : '';
+    const htmlSource = activeTable && activeTable.html ? `<details class="fold" style="margin-top:6px"><summary>表格 HTML 源码（只读${activeTable.cells_source ? ' · ' + esc(activeTable.cells_source) : ''}）</summary><pre class="raw" style="max-height:28vh;white-space:pre-wrap">${esc(activeTable.html)}</pre></details>` : '';
+    const htmlVl18 = activeTable && activeTable.html_vl18 ? `<details class="fold" style="margin-top:6px"><summary>1.8 原 VLM HTML 对照（html_vl18，只读）</summary><pre class="raw" style="max-height:28vh;white-space:pre-wrap">${esc(activeTable.html_vl18)}</pre></details>` : '';
     tableBrowserHtml = `
       <div class="tb-toolbar"><select data-change="table-panel" style="max-width:100%">${tableOptions}</select>${tsvBtn}</div>
-      ${gridHtml}${note}${htmlSource}`;
+      ${gridHtml}${note}${htmlSource}${htmlVl18}`;
   }
 
   panel.innerHTML = `

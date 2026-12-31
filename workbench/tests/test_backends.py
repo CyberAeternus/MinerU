@@ -922,3 +922,192 @@ def test_polygon_frontend_wiring() -> None:
     if node:
         res = subprocess.run([node, "--check", str(static_dir / "app.js")], capture_output=True, text=True, timeout=60, check=False)
         assert res.returncode == 0, res.stderr
+
+
+# ---------------------------------------------------------------------------
+# 真实 PaddleOCR-VL cells + polygon 样例（invoice1_cells / waybill1_cells）
+# ---------------------------------------------------------------------------
+
+REAL_SAMPLE_ROOT = Path(r"C:\pro\src\paddleOCR\.orca\ir-samples")
+
+
+def test_real_paddle_cells_samples_validate_and_convert() -> None:
+    """真实新样例：html_vl18 等扩展字段不报错且保留；cells 网格与多边形一致；空占位/跨度可处理。"""
+    if not REAL_SAMPLE_ROOT.is_dir():
+        pytest.skip("未找到真实 PaddleOCR IR 样例目录")
+    expected = {
+        "invoice1_cells": {"pages": 3, "blocks": 48, "tables": 2, "cells": 53, "block_images": 4, "per_table": [(6, 7, 17), (9, 4, 36)], "empty": 20},
+        "waybill1_cells": {"pages": 1, "blocks": 4, "tables": 2, "cells": 98, "block_images": 0, "per_table": [(1, 1, 1), (36, 19, 97)], "empty": 46},
+    }
+    found = 0
+    for name, exp in expected.items():
+        sample_dir = REAL_SAMPLE_ROOT / name
+        ir_file = sample_dir / "ocr_ir.json"
+        if not ir_file.is_file():
+            continue
+        found += 1
+        ir, errors = ocr_ir.load_ir_file(ir_file)
+        assert ir is not None and errors == [], f"{name}: {errors[:5]}"
+        stats = ocr_ir.ir_stats(ir)
+        assert stats["pages"] == exp["pages"] and stats["blocks"] == exp["blocks"] and stats["tables"] == exp["tables"] and stats["table_cells"] == exp["cells"]
+        caps = ir["capabilities"]
+        assert ir["backend"]["id"] == "paddleocr_vl" and ir["backend"]["profile"] == "v1.8"
+        assert caps["cell_bbox"] is True and caps["polygon"] is True and caps["confidence"] == "layout_only"
+        assert caps["block_bbox"] is True and caps["reading_order"] is True and caps["html_tables"] is True
+        assert caps["multi_page_postprocess"] == ["merge_tables", "relevel_titles"]
+        # 48/48、4/4 blocks 均带 4 点 polygon（扩展字段不参与校验也不丢失）
+        assert all(len(b["polygon"]) == 4 for b in ir["blocks"])
+        assert ocr_ir.normalize_polygon(ir["blocks"][0]["polygon"]) is not None
+        # 扩展字段 html_vl18 / cells_source / source_bbox_px 被允许并原样保留在 IR 中
+        for table in ir["tables"]:
+            assert isinstance(table.get("html_vl18"), str) and table["html_vl18"]
+            assert table.get("cells_source")
+            assert isinstance(table.get("source_bbox_px"), list) and len(table["source_bbox_px"]) == 4
+            assert "<table" in table["html"].lower()
+            grid = cells_mod.parse_html_table(table["html"])
+            assert (grid["rows"], grid["cols"]) == (table["n_row"], table["n_col"])
+        # 重建 IR 后扩展字段仍在（不被规范化丢弃）
+        dumped = json.loads(json.dumps(ir))
+        assert validate_ir(dumped) == [] and all(t.get("html_vl18") for t in dumped["tables"])
+        # cells：全部带 4 点 polygon 与 bbox，id/table/page 一致，网格无重叠/越界
+        cells = ir["table_cells"]
+        assert all(len(c["polygon"]) == 4 for c in cells)
+        assert all(c["polygon"] == [[c["bbox"][0], c["bbox"][1]], [c["bbox"][2], c["bbox"][1]], [c["bbox"][2], c["bbox"][3]], [c["bbox"][0], c["bbox"][3]]] for c in cells)
+        assert sum(1 for c in cells if not (c.get("text") or "").strip()) == exp["empty"]
+        payload = ir_artifacts.cells_payload_from_ir(ir)
+        assert payload["source"] == "ocr_ir" and payload["stats"]["cell_count"] == exp["cells"]
+        assert payload["stats"]["tables_with_cells"] == exp["tables"]
+        assert len(payload["tables"]) == exp["tables"]
+        for t, (nrow, ncol, ncell) in zip(payload["tables"], exp["per_table"], strict=True):
+            assert (t["rows"], t["cols"]) == (nrow, ncol)
+            assert t["has_cells"] is True and len(t["cells"]) == ncell and len(t["cell_ids"]) == ncell
+            assert t["html_vl18"] and t["cells_source"]
+            assert t["html_rows"] == nrow and t["html_cols"] == ncol
+            assert all(len(c["polygon"]) == 4 for c in t["cells"])
+            # 逻辑网格不重叠、不越界
+            occupied: dict[tuple[int, int], str] = {}
+            for c in t["cells"]:
+                assert c["row"] + c["row_span"] <= nrow and c["col"] + c["col_span"] <= ncol
+                for dr in range(c["row_span"]):
+                    for dc in range(c["col_span"]):
+                        key = (c["row"] + dr, c["col"] + dc)
+                        assert key not in occupied, f"{name} {t['table_index']} overlap at {key}"
+                        occupied[key] = c["id"]
+        blocks_payload = ir_artifacts.blocks_payload_from_ir(ir, "real")
+        assert blocks_payload["stats"]["block_count"] == exp["blocks"] - exp["tables"]
+        assert all(len(b["polygon"]) == 4 for b in blocks_payload["blocks"])
+        # 裁剪图存在（含 header_image/seal）
+        imgs = [b["image_path"] for b in ir["blocks"] if b.get("image_path")]
+        assert len(imgs) == exp["block_images"]
+        for rel in imgs:
+            assert (sample_dir / rel).is_file(), rel
+        # 单元格文本来自 PP-OCRv4（与 1.8 VLM HTML 可能略异）：html_vl18 与网格 html 均保留
+        assert all(t["html_vl18"] for t in payload["tables"])
+    if not found:
+        pytest.skip("未找到 *_cells 真实样例")
+
+
+def test_real_paddle_cells_samples_import_api_if_present(tmp_path: Path) -> None:
+    """真实新样例经 POST /api/import-ir 导入：cells/polygon/大表/block_images/叠加图/下载。"""
+    from fastapi.testclient import TestClient
+
+    from workbench.server import create_app
+
+    inv = REAL_SAMPLE_ROOT / "invoice1_cells"
+    wb = REAL_SAMPLE_ROOT / "waybill1_cells"
+    if not (inv / "ocr_ir.json").is_file() or not (wb / "ocr_ir.json").is_file():
+        pytest.skip("未找到真实 *_cells 样例")
+    data_dir = tmp_path / "data"
+    app = create_app(data_dir=data_dir, repo_root=ROOT)
+    client = TestClient(app)
+
+    # ---- invoice1_cells ----
+    resp = client.post("/api/import-ir", json={"path": str(inv)})
+    assert resp.status_code == 200, resp.text
+    res = resp.json()
+    tid = res["id"]
+    assert res["backend"] == "paddleocr_vl" and res["capabilities"]["cell_bbox"] is True and res["capabilities"]["polygon"] is True
+    cells = client.get(f"/api/tasks/{tid}/cells").json()
+    assert cells["cell_bbox"] is True and cells["source"] == "ocr_ir"
+    assert cells["stats"] == {"cell_count": 53, "table_count": 2, "tables_with_cells": 2, "skipped": 0}
+    assert all(len(c["polygon"]) == 4 for c in cells["cells"])
+    assert len(cells["tables"]) == 2
+    t0, t1 = sorted(cells["tables"], key=lambda t: str(t["table_index"]))
+    assert (t0["rows"], t0["cols"], len(t0["cells"])) == (6, 7, 17)
+    assert (t1["rows"], t1["cols"], len(t1["cells"])) == (9, 4, 36)
+    assert t0["html_vl18"] and t0["cells_source"] and "<table" in t0["html"].lower()
+    # 空占位格保留（空文本、有 bbox/polygon）
+    assert sum(1 for c in cells["cells"] if not (c["text"] or "").strip()) == 20
+    assert any(c["row_span"] > 1 or c["col_span"] > 1 for c in cells["cells"])
+    blocks = client.get(f"/api/tasks/{tid}/blocks").json()
+    assert blocks["stats"]["block_count"] == 46 and all(len(b["polygon"]) == 4 for b in blocks["blocks"])
+    # block_images 复制且 200
+    crops = [b for b in blocks["blocks"] if b["image_path"]]
+    assert len(crops) == 4
+    for b in crops:
+        r = client.get(f"/api/tasks/{tid}/output/{b['image_path']}")
+        assert r.status_code == 200 and r.content.startswith(b"\x89PNG"), b["image_path"]
+    # IR 视图保留 html_vl18 扩展字段（不丢失）
+    ir_view = client.get(f"/api/tasks/{tid}/ir").json()
+    assert ir_view["present"] is True and ir_view["errors"] == []
+    assert all(t.get("html_vl18") for t in ir_view["ir"]["tables"])
+    assert client.get(f"/api/tasks/{tid}/pages/0/image").status_code == 200
+    ov = client.get(f"/api/tasks/{tid}/overlay/0.png?mode=all&save=1")
+    assert ov.status_code == 200 and ov.content.startswith(b"\x89PNG")
+    dl = client.get(f"/api/tasks/{tid}/files/ocr_ir")
+    assert dl.status_code == 200 and "html_vl18" in dl.text
+    # 离线模板从单元格取文本（PP-OCRv4 文本）
+    pr = client.post(f"/api/tasks/{tid}/prompt", json={
+        "mode": "offline", "prompt": "提取发票号",
+        "example": {"invoice_number": "Invoice No."},
+        "template": {"invoice_number": r"{{regex:Invoice\s*No\.?\s*([A-Za-z0-9]{6,20})|group:1|source:cell}}"},
+    }).json()
+    assert pr["ok"] is True
+
+    # ---- waybill1_cells（36×19 大表）----
+    resp2 = client.post("/api/import-ir", json={"path": str(wb)})
+    assert resp2.status_code == 200, resp2.text
+    tid2 = resp2.json()["id"]
+    cells2 = client.get(f"/api/tasks/{tid2}/cells").json()
+    assert cells2["stats"]["cell_count"] == 98 and cells2["cell_bbox"] is True
+    big = next(t for t in cells2["tables"] if t["table_index"] == 1)
+    assert (big["rows"], big["cols"], len(big["cells"])) == (36, 19, 97)
+    assert len(big["html_cells"]) > 0 and all(len(c["polygon"]) == 4 for c in big["cells"])
+    assert sum(1 for c in big["cells"] if not (c["text"] or "").strip()) == 46
+    assert sum(1 for c in big["cells"] if c["row_span"] > 1 or c["col_span"] > 1) == 84
+    assert big["html_vl18"]
+    ov2 = client.get(f"/api/tasks/{tid2}/overlay/0.png?mode=all&save=1")
+    assert ov2.status_code == 200 and ov2.content.startswith(b"\x89PNG")
+    blocks2 = client.get(f"/api/tasks/{tid2}/blocks").json()
+    assert blocks2["stats"]["block_count"] == 2 and all(len(b["polygon"]) == 4 for b in blocks2["blocks"])
+
+
+def test_cross_backend_rotated_page_uses_source_bbox_coordinates() -> None:
+    """旋转页：MinerU 布局 bbox 与 Paddle 原页坐标不同，跨后端比对需优先用 source_bbox。"""
+    thresholds = rules_mod.load_rules_config()["thresholds"]
+    # Paddle 主任务：单元格/表格 bbox 已在原页坐标系
+    p_cell = {"id": "p1-t0-r0c0", "page_idx": 1, "table_index": 0, "row": 0, "col": 0, "row_span": 1, "col_span": 1,
+              "bbox": [0.2, 0.7, 0.4, 0.9], "source_bbox": [0.2, 0.7, 0.4, 0.9], "text": "Rotated cell", "html": "Rotated cell"}
+    p_table = {"page_idx": 1, "table_index": 0, "bbox": [0.2, 0.7, 0.4, 0.9], "source_bbox": [0.2, 0.7, 0.4, 0.9], "html": "<table><tr><td>Rotated cell</td></tr></table>",
+               "rows": 1, "cols": 1, "cells": [p_cell], "html_cells": [{"row": 0, "col": 0, "row_span": 1, "col_span": 1, "text": "Rotated cell", "html": "Rotated cell"}],
+               "html_rows": 1, "html_cols": 1, "has_cells": True, "cell_ids": [p_cell["id"]], "source": "ocr_ir"}
+    primary = corpus_mod.Corpus(task_id="paddle", tier="v1.8", parse_mode="ocr", file_suffix="pdf",
+                                cells_payload={"cells": [p_cell], "tables": [p_table], "source": "ocr_ir", "stats": {}}, middle_json=None, markdown="",
+                                backend="paddleocr_vl", capabilities=ir_artifacts.ocr_ir.normalize_capabilities(_cells_poly_fixture()["capabilities"]))
+    # MinerU 参考任务：布局 bbox 在旋转坐标系，source_bbox 投影回原页（与 Paddle 一致）
+    r_cell = {"id": "p1-t4-r0c0", "page_idx": 1, "table_index": 4, "row": 0, "col": 0, "row_span": 1, "col_span": 1,
+              "bbox": [0.1, 0.2, 0.3, 0.4], "source_bbox": [0.2, 0.7, 0.4, 0.9], "text": "Rotated cell", "html": "Rotated cell"}
+    r_table = {"page_idx": 1, "table_index": 4, "bbox": [0.1, 0.2, 0.3, 0.4], "source_bbox": [0.2, 0.7, 0.4, 0.9], "html": "<table><tr><td>Rotated cell</td></tr></table>",
+               "rows": 1, "cols": 1, "cells": [r_cell], "html_cells": [{"row": 0, "col": 0, "row_span": 1, "col_span": 1, "text": "Rotated cell", "html": "Rotated cell"}],
+               "html_rows": 1, "html_cols": 1, "has_cells": True, "cell_ids": [r_cell["id"]], "source": "middle_json"}
+    ref = corpus_mod.Corpus(task_id="mineru", tier="standard", parse_mode="ocr", file_suffix="pdf",
+                            cells_payload={"cells": [r_cell], "tables": [r_table], "source": "middle_json", "stats": {}}, middle_json=None, markdown="",
+                            backend="mineru")
+    matched = review_mod.match_cell_to_other(p_cell, primary, ref, thresholds)
+    assert matched["match_type"] == "cell" and matched["verdict"] == "agree" and matched["independent"] is True
+    diff = review_mod.compare_corpora(primary, ref, thresholds)
+    assert diff["compare_level"] == "cell_and_block"
+    assert diff["summary"]["tables_paired"] == 1 and diff["summary"]["grids_aligned"] == 1 and diff["summary"]["agree"] == 1
+    # 旋转页表格配对按 source_bbox 命中（布局 bbox 的 IoU 为 0）
+    from workbench.core.util import bbox_iou
+    assert bbox_iou(p_table["bbox"], r_table["bbox"]) == 0.0
