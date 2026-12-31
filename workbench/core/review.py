@@ -548,15 +548,24 @@ def compare_corpora(primary: Corpus, ref: Corpus, thresholds: dict[str, Any]) ->
         )
     block_diff = compare_blocks(primary, ref, thresholds)
     totals_with_blocks = {**totals, "blocks": block_diff["stats"]}
+    p_has_cells = bool(primary.cells_payload.get("cells"))
+    r_has_cells = bool(ref.cells_payload.get("cells"))
+    compare_level = "cell_and_block" if (p_has_cells and r_has_cells) else "block_only"
+    notes = [
+        "表格配对按 bbox 重叠（IoU/包含度 ≥ 0.3）；网格行列一致时逐格比较，不一致时只做文本包含比较，避免把不同网格误报为冲突。",
+        "跨档位/跨后端对比时（如 standard VLM 表格 HTML vs basic TSR 单元格、MinerU vs PaddleOCR-VL），两侧来自不同模型/后端，文本一致才算相互印证。",
+        "非表格内容块（text/header/doc_title/image/table_caption 等）按同页位置重叠（IoU/包含度，阈值 block_match_iou）配对，再比较文本相似度；不一致/仅单侧的列在 blocks 明细中。",
+    ]
+    if compare_level == "block_only":
+        notes.append(
+            "主任务或参考任务不提供单元格级坐标（cell_bbox=false 或无 table_cells）：不做单元格级逐格对比，仅做块级对比（非表格内容块 + 表格 HTML 栅格文本）；两侧都有单元格时才启用单元格级对比。"
+        )
     return {
         "pages": page_reports,
         "summary": totals_with_blocks,
         "blocks": block_diff,
-        "notes": [
-            "表格配对按 bbox 重叠（IoU/包含度 ≥ 0.3）；网格行列一致时逐格比较，不一致时只做文本包含比较，避免把不同网格误报为冲突。",
-            "跨档位对比时（如 standard VLM 表格 HTML vs basic TSR 单元格），两侧来自不同模型，文本一致才算相互印证。",
-            "非表格内容块（text/header/doc_title/image/table_caption 等）按同页位置重叠（IoU/包含度，阈值 block_match_iou）配对，再比较文本相似度；不一致/仅单侧的列在 blocks 明细中。",
-        ],
+        "compare_level": compare_level,
+        "notes": notes,
     }
 
 
@@ -608,10 +617,10 @@ def _internal_html_check(cell: dict[str, Any], owner: Corpus) -> dict[str, Any]:
 
 
 def _ref_independent(owner: Corpus, other: Corpus | None) -> bool:
-    """另一份任务是否构成独立来源：不同档位（不同模型）才算独立。"""
+    """另一份任务是否构成独立来源：不同识别后端、档位或解析模式才算独立。"""
     if other is None:
         return False
-    return (other.tier, other.parse_mode) != (owner.tier, owner.parse_mode)
+    return (other.backend, other.tier, other.parse_mode) != (owner.backend, owner.tier, owner.parse_mode)
 
 
 def match_cell_to_other(cell: dict[str, Any], owner: Corpus, other: Corpus, thresholds: dict[str, Any]) -> dict[str, Any]:
@@ -1345,7 +1354,12 @@ def assess_fields(
                     "corroborations": corroborations,
                     "model_signal": {
                         "available": False,
-                        "note": "当前解析结果未提供字段级模型置信度/logprob；LLM 自报不确定仅作弱信号记录，不参与绿/黄/红判定。",
+                        "confidence_level": (corpus.capabilities or {}).get("confidence", "none"),
+                        "note": (
+                            "该后端仅提供布局级弱置信度（confidence=layout_only）：按弱信号记录，不作为校准置信度，不参与绿/黄/红判定。"
+                            if (corpus.capabilities or {}).get("confidence") == "layout_only"
+                            else "当前解析结果未提供字段级模型置信度/logprob；LLM 自报不确定仅作弱信号记录，不参与绿/黄/红判定。"
+                        ),
                     },
                 },
             }
@@ -1525,9 +1539,14 @@ def run_review(
 
     # 执行方案（复核）
     block_count = len(primary_blocks)
-    sources: list[str] = [f"主任务识别结果（表格单元格/表格 HTML/非表格内容块 {block_count} 块/Markdown）"]
+    compare_level: str | None = None
     if ref_corpus is not None:
-        sources.append(f"参考任务（{ref_corpus.tier}/{ref_corpus.parse_mode or '未知'}）{'，独立模型' if ref_independent else '，同档位复跑（非独立）'}")
+        has_p_cells = bool(primary_corpus.cells_payload.get("cells"))
+        has_r_cells = bool(ref_corpus.cells_payload.get("cells"))
+        compare_level = "cell_and_block" if (has_p_cells and has_r_cells) else "block_only"
+    sources: list[str] = [f"主任务识别结果（后端 {primary_corpus.backend}/{primary_corpus.tier}；表格单元格/表格 HTML/非表格内容块 {block_count} 块/Markdown）"]
+    if ref_corpus is not None:
+        sources.append(f"参考任务（{ref_corpus.backend}/{ref_corpus.tier}/{ref_corpus.parse_mode or '未知'}）{'，独立模型/后端' if ref_independent else '，同后端同档位复跑（非独立）'}")
     if primary_corpus.text_layer_pages:
         sources.append(f"PDF 文本层（{'独立于 OCR 结果' if text_layer_independent else '文本型解析自身来源，非独立'}）")
     if ref_structured_map is not None:
@@ -1543,12 +1562,13 @@ def run_review(
     plan = {
         "kind": "review",
         "generated_at": _now(),
-        "primary": {"task_id": primary_meta.get("id"), "filename": primary_meta.get("filename"), "tier": primary_corpus.tier, "parse_mode": primary_corpus.parse_mode},
+        "primary": {"task_id": primary_meta.get("id"), "filename": primary_meta.get("filename"), "backend": primary_corpus.backend, "tier": primary_corpus.tier, "parse_mode": primary_corpus.parse_mode},
         "reference": (
-            {"task_id": ref_meta.get("id"), "filename": ref_meta.get("filename"), "tier": ref_corpus.tier, "parse_mode": ref_corpus.parse_mode, "independent": ref_independent}
+            {"task_id": ref_meta.get("id"), "filename": ref_meta.get("filename"), "backend": ref_corpus.backend, "tier": ref_corpus.tier, "parse_mode": ref_corpus.parse_mode, "independent": ref_independent}
             if ref_meta and ref_corpus
             else None
         ),
+        "compare_level": compare_level,
         "sources": sources,
         "rules_profile": profile,
         "rules_profile_label": str(((config.get("profiles") or {}).get(profile) or {}).get("label", profile)),
@@ -1558,10 +1578,11 @@ def run_review(
             {
                 "title": "可信度分级与判定规则",
                 "items": [
-                    "绿色（确定 ✓）= 主结果接地成功，且至少 1 个独立来源印证（另一档位任务、PDF 文本层、结构化交叉抽取、勾稽规则），同时无规则失败/冲突；或制单员确认/修改。",
+                    "绿色（确定 ✓）= 主结果接地成功，且至少 1 个独立来源印证（另一档位/另一后端任务、PDF 文本层、结构化交叉抽取、勾稽规则），同时无规则失败/冲突；或制单员确认/修改。",
                     "黄色（待复核 !）= 只有单一来源、接地失败、LLM 引用未核验，或证据不足以判绿；需要人工确认。",
                     "红色（冲突/无效 ✕）= 字段缺失、规则校验失败、与其他来源冲突，或制单员标记存疑。",
-                    "模型自报置信度/不确定只作弱证据记录，不单独决定绿色。",
+                    "模型自报置信度/不确定只作弱证据记录，不单独决定绿色；confidence=layout_only 的后端只提供布局级弱置信度，不作为校准置信度。",
+                    "跨后端参考：同一源文件（SHA-256 相同）的不同后端任务可互为参考；两侧都有单元格级坐标时才做单元格级对比，否则只做块级对比并在方案中说明。",
                 ],
             }
         ],
@@ -1572,8 +1593,10 @@ def run_review(
         plan["deviations"] = []
         if diff and diff["summary"]["grids_mismatched"]:
             plan["deviations"].append(f"{diff['summary']['grids_mismatched']} 张表的网格行列不一致，已改为文本包含对比而不逐格对齐")
+        if compare_level == "block_only":
+            plan["deviations"].append("主任务或参考任务不提供单元格级坐标（cell_bbox=false / 无 table_cells）：仅做块级对比（非表格内容块 + 表格 HTML 栅格文本），未做单元格级逐格对比。")
     if not ref_independent and ref_corpus is not None:
-        plan["deviations"].append("参考任务与主任务档位/模式相同，不构成独立来源")
+        plan["deviations"].append("参考任务与主任务后端/档位/模式相同，不构成独立来源")
 
     summary = {
         "fields": summarize_fields(fields),
@@ -1597,6 +1620,7 @@ def run_review(
         "blocks": primary_blocks,
         "reference_blocks": reference_blocks,
         "diff": diff,
+        "compare_level": compare_level,
         "rules": {
             "profile": profile,
             "profile_label": rule_eval.get("profile_label"),
@@ -1721,6 +1745,38 @@ def match_block_to_other(block: dict[str, Any], owner: Corpus, other: Corpus, th
     else:
         result.update({"verdict": "ref_not_found", "reason": "参考任务中未找到同位置或相同文本的内容块"})
     return result
+
+
+def _block_model_signal(block: dict[str, Any], owner: Corpus) -> dict[str, Any]:
+    """内容块模型信号说明：confidence=layout_only 或块级置信度只作弱信号，不参与判定。"""
+    caps = owner.capabilities if isinstance(owner.capabilities, dict) else {}
+    level = caps.get("confidence") or "none"
+    block_conf = block.get("confidence")
+    if isinstance(block_conf, (int, float)) and not isinstance(block_conf, bool):
+        note = "块级置信度（弱信号，未校准"
+        note += "；该后端仅提供布局级弱置信度" if level == "layout_only" else ""
+        note += "），不作为校准置信度，不参与绿/黄/红判定。"
+        return {"available": True, "confidence": float(block_conf), "confidence_level": level, "note": note}
+    if level == "layout_only":
+        return {
+            "available": True,
+            "confidence": None,
+            "confidence_level": "layout_only",
+            "note": "该后端仅提供布局级弱置信度（confidence=layout_only）：按弱信号展示，不作为校准置信度，不参与绿/黄/红判定；本内容块未携带数值。",
+        }
+    if level == "full":
+        return {
+            "available": True,
+            "confidence": None,
+            "confidence_level": "full",
+            "note": "该后端声明提供置信度，但本内容块未携带数值；仍只作弱证据，不参与绿/黄/红判定。",
+        }
+    return {
+        "available": False,
+        "confidence": None,
+        "confidence_level": level,
+        "note": "内容块未提供字段级模型置信度；LLM 引用核验作为独立证据在字段级展示。",
+    }
 
 
 def assess_blocks(
@@ -1859,7 +1915,7 @@ def assess_blocks(
                         "independent": owner.pdf_text_layer_independent,
                         "agree": text_layer_agree,
                     },
-                    "model_signal": {"available": False, "confidence": None, "note": "内容块未提供字段级模型置信度；LLM 引用核验作为独立证据在字段级展示。"},
+                    "model_signal": _block_model_signal(block, owner),
                 },
                 "human": human if isinstance(human, dict) else None,
             }

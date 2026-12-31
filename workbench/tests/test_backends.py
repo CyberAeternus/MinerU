@@ -1,0 +1,631 @@
+"""识别后端、公共 IR（ocr-ir/1）、能力降级与跨后端复核测试。"""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from workbench.backends import (
+    BackendError,
+    backend_label,
+    degradations_for,
+    get_backend,
+    list_backends,
+    profile_capabilities,
+)
+from workbench.core import blocks as blocks_mod
+from workbench.core import cells as cells_mod
+from workbench.core import corpus as corpus_mod
+from workbench.core import ir_artifacts
+from workbench.core import ocr_ir
+from workbench.core import pages as pages_mod
+from workbench.core import review as review_mod
+from workbench.core import rules as rules_mod
+from workbench.core.ocr_ir import OCR_IR_SCHEMA, validate_ir
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "paddleocr_vl_fixture"
+FIXTURE_IR = FIXTURE_DIR / "ocr_ir.json"
+
+
+def _fixture() -> dict[str, Any]:
+    data = json.loads(FIXTURE_IR.read_text(encoding="utf-8"))
+    assert data["fixture"]["synthetic"] is True  # 明确标注为合成 fixture
+    return data
+
+
+def _sample_mineru_middle() -> dict[str, Any]:
+    """构造含 header/text/doc_title/list/image(seal)/table(caption/footnote)/page_number 与旋转页的 Middle JSON。"""
+    return {
+        "schema": "docvortex.middle",
+        "schema_version": "2.1",
+        "metadata": {"file_suffix": "pdf", "producer": {"name": "mineru", "version": "4.5.8-test"}},
+        "extensions": {
+            "mineru": {"tier": "basic", "parse_mode": "ocr"},
+            "mineru_source_transforms": {"1": [[0.0, 1.0, 0.0], [-1.0, 0.0, 1.0], [0.0, 0.0, 1.0]]},
+            "mineru_table_cells": [
+                {"page_idx": 0, "table_index": 5, "row": 0, "col": 0, "row_span": 1, "col_span": 1, "bbox": [0.1, 0.6, 0.5, 0.74], "text": "A", "html": "A"},
+                {"page_idx": 0, "table_index": 5, "row": 0, "col": 1, "row_span": 1, "col_span": 1, "bbox": [0.5, 0.6, 0.9, 0.74], "text": "B", "html": "B"},
+            ],
+        },
+        "pages": [
+            {
+                "page_idx": 0,
+                "blocks": [
+                    {"type": "header", "index": 0, "bbox": [0.7, 0.06, 0.92, 0.1], "content": [{"type": "text", "content": "ACME Ltd"}]},
+                    {"type": "text", "index": 1, "bbox": [0.1, 0.15, 0.5, 0.2], "content": [{"type": "text", "content": "Invoice No. 4200027963"}]},
+                    {"type": "doc_title", "index": 2, "bbox": [0.1, 0.12, 0.4, 0.14], "content": [{"type": "text", "content": "Proforma Invoice"}]},
+                    {
+                        "type": "table", "index": 5, "bbox": [0.1, 0.6, 0.9, 0.88],
+                        "content": [
+                            {"type": "table_caption", "index": 6, "bbox": [0.1, 0.58, 0.4, 0.6], "content": [{"type": "text", "content": "Table 1 caption"}]},
+                            {"type": "table_body", "index": 5, "bbox": [0.1, 0.6, 0.9, 0.88], "content": "<table><tr><td>A</td><td>B</td></tr></table>"},
+                            {"type": "table_footnote", "index": 7, "bbox": [0.1, 0.88, 0.5, 0.9], "content": [{"type": "text", "content": "Source: ACME"}]},
+                        ],
+                    },
+                    {"type": "image", "index": 8, "sub_type": "seal", "bbox": [0.6, 0.7, 0.8, 0.85], "content": [{"type": "image_body", "image_path": "images/page_0_image_8.webp", "content": "SEAL OCR"}]},
+                    {"type": "page_number", "index": 9, "bbox": [0.8, 0.92, 0.92, 0.94], "content": [{"type": "text", "content": "Page 1/2"}]},
+                ],
+            },
+            {"page_idx": 1, "blocks": [{"type": "text", "index": 0, "bbox": [0.1, 0.2, 0.3, 0.4], "content": [{"type": "text", "content": "Rotated page text"}]}]},
+        ],
+    }
+
+
+def _write_task_shell(task_dir: Path, *, task_id: str, middle: dict[str, Any], sha: str = "a" * 64, backend: str | None = "mineru", pdf: bool = False) -> dict[str, Any]:
+    (task_dir / "output").mkdir(parents=True, exist_ok=True)
+    (task_dir / "output" / "middle_json.json").write_text(json.dumps(middle, ensure_ascii=False), encoding="utf-8")
+    (task_dir / "output" / "markdown.md").write_text("# demo\n", encoding="utf-8")
+    source_path = task_dir / "input" / "a.pdf"
+    if pdf:
+        from PIL import Image
+
+        source_path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (200, 280), (255, 255, 255)).save(source_path, "PDF")
+    task: dict[str, Any] = {
+        "id": task_id, "created_at": "2026-12-31T00:00:00+08:00", "updated_at": "2026-12-31T00:00:00+08:00",
+        "filename": "a.pdf", "suffix": "pdf", "size_bytes": 1, "sha256": sha, "source_file": "input/a.pdf",
+        "source_path": str(source_path), "tier": "basic", "page_range": "", "ocr_mode": "auto",
+        "status": "succeeded", "auto_start": True, "progress": {"stage": "done", "message": "", "percent": 100},
+        "tier_actual": "basic", "parse_mode": "ocr", "started_at": None, "finished_at": "2026-12-31T00:00:01+08:00",
+        "elapsed_ms": 1, "queue_ms": 0, "error": None, "error_detail": None, "plan": {}, "runner_meta": None, "summary": None, "artifacts": None,
+    }
+    if backend is not None:
+        task["backend"] = backend
+    (task_dir / "task.json").write_text(json.dumps(task, ensure_ascii=False), encoding="utf-8")
+    return task
+
+
+# ---------------------------------------------------------------------------
+# IR 校验与往返
+# ---------------------------------------------------------------------------
+
+
+def test_ir_fixture_is_valid_and_roundtrips(tmp_path: Path) -> None:
+    data = _fixture()
+    assert validate_ir(data) == []
+    assert data["schema_version"] == OCR_IR_SCHEMA
+    assert data["capabilities"]["cell_bbox"] is False and data["table_cells"] == []
+    out = tmp_path / "ocr_ir.json"
+    ocr_ir.write_ir_file(out, data)
+    loaded, errors = ocr_ir.load_ir_file(out)
+    assert errors == [] and loaded == data
+    stats = ocr_ir.ir_stats(loaded)
+    assert stats["pages"] == 1 and stats["tables"] == 1 and stats["table_cells"] == 0 and stats["blocks"] == len(data["blocks"])
+
+
+def test_ir_validation_rejects_contract_violations() -> None:
+    base = _fixture()
+    assert validate_ir({**base, "schema_version": "ocr-ir/2"})
+    bad_bool = json.loads(json.dumps(base))
+    bad_bool = json.loads(json.dumps(base))
+    bad_bool["capabilities"]["cell_bbox"] = "yes"
+    assert any("cell_bbox" in e for e in validate_ir(bad_bool))
+    # cell_bbox=false 却伪造单元格坐标
+    fake_cells = json.loads(json.dumps(base))
+    fake_cells["table_cells"] = [{"id": "p0-t0-r0c0", "table_id": "p0-t0", "page": 0, "row": 0, "col": 0, "row_span": 1, "col_span": 1, "bbox": [0.1, 0.1, 0.2, 0.2], "text": "x", "html": "x"}]
+    assert any("cell_bbox=false" in e for e in validate_ir(fake_cells))
+    # block_bbox=false 却有 bbox
+    bad_block_bbox = json.loads(json.dumps(base))
+    bad_block_bbox["capabilities"]["block_bbox"] = False
+    assert any("block_bbox=false" in e for e in validate_ir(bad_block_bbox))
+    # bbox 越界 / 非法类型 / 重复 id / 未知类型 / polygon 伪造
+    bad_bbox = json.loads(json.dumps(base))
+    bad_bbox["blocks"][0]["bbox"] = [0.1, 0.2, 1.4, 0.3]
+    assert any("blocks[0].bbox" in e for e in validate_ir(bad_bbox))
+    bad_type = json.loads(json.dumps(base))
+    bad_type["blocks"][0]["type"] = "unknown_thing"
+    assert any("type 不支持" in e for e in validate_ir(bad_type))
+    dup = json.loads(json.dumps(base))
+    dup["blocks"][1]["id"] = dup["blocks"][0]["id"]
+    assert any("重复" in e for e in validate_ir(dup))
+    poly = json.loads(json.dumps(base))
+    poly["blocks"][0]["polygon"] = [[0.1, 0.1], [0.2, 0.1], [0.2, 0.2]]
+    assert any("polygon" in e for e in validate_ir(poly))
+    bad_cell = json.loads(json.dumps(base))
+    bad_cell["table_cells"] = [{"id": "c1", "table_id": "missing", "page": 0, "row": 0, "col": 0, "row_span": 1, "col_span": 1, "bbox": None}]
+    errs = validate_ir(bad_cell)
+    assert any("table_id=missing" in e for e in errs) and any("bbox 缺失" in e for e in errs)
+
+
+# ---------------------------------------------------------------------------
+# MinerU 适配器
+# ---------------------------------------------------------------------------
+
+
+def test_mineru_ir_adapter_builds_contract_from_artifacts(tmp_path: Path) -> None:
+    middle = _sample_mineru_middle()
+    task_id = "20261231-000001-abcdef"
+    task_dir = tmp_path / task_id
+    task = _write_task_shell(task_dir, task_id=task_id, middle=middle, pdf=True)
+    task.update({"tier": "basic", "tier_actual": "basic", "sha256": "b" * 64, "filename": "demo.pdf"})
+    (task_dir / "output" / "markdown.md").write_text("# 发票 demo\n\n<table><tr><td>A</td><td>B</td></tr></table>\n", encoding="utf-8")
+    cells_payload, _ = pages_mod.load_task_cells(task_dir, task_dir / "output")
+    assert cells_payload["source"] == "middle_json" and len(cells_payload["cells"]) == 2
+    ir, errors = ir_artifacts.write_mineru_ir(task_dir, task, middle, cells_payload)
+    assert errors == []
+    assert ir is not None
+    assert ir_artifacts.ir_path(task_dir).is_file()
+    assert validate_ir(ir) == []
+    assert ir["backend"]["id"] == "mineru" and ir["backend"]["profile"] == "basic"
+    assert ir["backend"]["version"] == "4.5.8-test"
+    assert ir["source"] == {"file": "demo.pdf", "sha256": "b" * 64, "page_count": 2}
+    caps = ir["capabilities"]
+    assert caps["cell_bbox"] is True and caps["block_bbox"] is True
+    assert caps["confidence"] == "none" and caps["polygon"] is False
+    assert caps["html_tables"] is True and caps["chart_seal_default_image"] is True
+    assert ir["doc"]["postprocess_markdown"].startswith("# 发票 demo")
+    # 块类型映射、顺序、表格块与表题/表注 parent_table、单元格 id/bbox
+    by_type = {b["type"] for b in ir["blocks"]}
+    assert {"header", "text", "doc_title", "table", "table_caption", "table_footnote", "seal", "page_number"} <= by_type
+    p0_blocks = [b for b in ir["blocks"] if b["page"] == 0]
+    assert [b["order"] for b in p0_blocks] == list(range(len(p0_blocks)))
+    assert all(b["id"] == f"p0-b{b['order']}" for b in p0_blocks)
+    table_block = next(b for b in p0_blocks if b["type"] == "table")
+    assert table_block["html"].startswith("<table>") and table_block["bbox"] == [0.1, 0.6, 0.9, 0.88]
+    caption = next(b for b in p0_blocks if b["type"] == "table_caption")
+    assert caption["parent_table"] == "p0-t0" and caption["text"] == "Table 1 caption"
+    assert next(b for b in p0_blocks if b["type"] == "seal")["image_path"] == "images/page_0_image_8.webp"
+    assert len(ir["tables"]) == 1
+    table = ir["tables"][0]
+    assert table["id"] == "p0-t0" and table["block_id"] == table_block["id"]
+    assert (table["n_row"], table["n_col"]) == (1, 2) and table["merged_across_pages"] is False
+    assert [c["id"] for c in ir["table_cells"]] == ["p0-t0-r0c0", "p0-t0-r0c1"]
+    assert ir["table_cells"][0]["text"] == "A" and ir["table_cells"][0]["bbox"] == [0.1, 0.6, 0.5, 0.74]
+    # 旋转页：source_bbox 已投影回原页
+    p1 = [b for b in ir["blocks"] if b["page"] == 1][0]
+    assert p1["bbox"] == [0.2, 0.7, 0.4, 0.9] and p1.get("layout_bbox") == [0.1, 0.2, 0.3, 0.4]
+    # pages 含实际页尺寸，页图路径相对输出目录
+    assert [p["index"] for p in ir["pages"]] == [0, 1]
+    assert all(p["image"] == f"pages/page_{p['index']}.png" for p in ir["pages"])
+    assert ir["pages"][0]["width"] > 0 and ir["pages"][0]["height"] > 0
+    # 页图补齐输出到 output/pages/
+    assert (task_dir / "output" / "pages" / "page_0.png").is_file()
+
+
+def test_mineru_ir_adapter_flash_without_cells_sets_cell_bbox_false(tmp_path: Path) -> None:
+    middle = _sample_mineru_middle()
+    middle["extensions"].pop("mineru_table_cells", None)
+    task_id = "20261231-000002-abcdef"
+    task_dir = tmp_path / task_id
+    task = _write_task_shell(task_dir, task_id=task_id, middle=middle)
+    task.update({"tier": "flash", "tier_actual": "flash"})
+    cells_payload, _ = pages_mod.load_task_cells(task_dir, task_dir / "output")
+    assert cells_payload["cells"] == []
+    ir, errors = ir_artifacts.write_mineru_ir(task_dir, task, middle, cells_payload, materialize_pages=False)
+    assert errors == [] and ir is not None
+    assert ir["backend"]["profile"] == "flash"
+    assert ir["capabilities"]["cell_bbox"] is False
+    assert ir["table_cells"] == []
+    assert ir["tables"][0]["id"] == "p0-t0" and ir["tables"][0]["n_row"] == 1 and ir["tables"][0]["n_col"] == 2
+
+
+# ---------------------------------------------------------------------------
+# 后端注册表
+# ---------------------------------------------------------------------------
+
+
+def test_backend_registry_matrix_and_paddle_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("WORKBENCH_PADDLE_ADAPTER_CMD", raising=False)
+    backends = list_backends(env={"WORKBENCH_PADDLE_ADAPTER_CMD": ""}, repo_root=ROOT)
+    ids = [b["id"] for b in backends]
+    assert ids == ["mineru", "paddleocr_vl"]
+    mineru = get_backend("mineru", env={"WORKBENCH_PADDLE_ADAPTER_CMD": ""}, repo_root=ROOT)
+    assert mineru is not None and mineru["available"] is True
+    assert [p["id"] for p in mineru["profiles"]] == ["flash", "basic", "standard", "advanced"]
+    assert profile_capabilities("mineru", "flash")["cell_bbox"] is False
+    assert profile_capabilities("mineru", "basic")["cell_bbox"] is True
+    assert profile_capabilities("mineru", "basic")["confidence"] == "none"
+    paddle = get_backend("paddleocr_vl", env={"WORKBENCH_PADDLE_ADAPTER_CMD": ""}, repo_root=ROOT)
+    assert paddle is not None
+    assert paddle["available"] is False and paddle["configured"] is False
+    assert "WORKBENCH_PADDLE_ADAPTER_CMD" in paddle["unavailable_reason"]
+    assert paddle["profiles"][0]["id"] == "v1.8"
+    caps = paddle["profiles"][0]["capabilities"]
+    assert caps["cell_bbox"] is False and caps["block_bbox"] is True and caps["html_tables"] is True
+    assert caps["confidence"] == "layout_only" and caps["polygon"] is False
+    assert caps["chart_seal_default_image"] is True
+    # 能力降级说明
+    deg = degradations_for(caps)
+    assert any("不提供单元格级坐标" in d for d in deg)
+    assert any("布局级弱置信度" in d for d in deg)
+    assert any("不提供单元格级坐标" in d for d in degradations_for(profile_capabilities("mineru", "flash")))
+    assert backend_label("paddleocr_vl") == "PaddleOCR-VL"
+
+
+def test_paddle_adapter_status_available_with_existing_script(tmp_path: Path) -> None:
+    script = tmp_path / "adapter.py"
+    script.write_text("print('ok')\n", encoding="utf-8")
+    env = {"WORKBENCH_PADDLE_ADAPTER_CMD": f'"{sys.executable}" "{script}"'}
+    paddle = get_backend("paddleocr_vl", env=env, repo_root=ROOT)
+    assert paddle is not None and paddle["available"] is True and paddle["unavailable_reason"] == ""
+    missing = get_backend("paddleocr_vl", env={"WORKBENCH_PADDLE_ADAPTER_CMD": f'"{sys.executable}" "{tmp_path / "nope.py"}"'}, repo_root=ROOT)
+    assert missing is not None and missing["available"] is False and "不存在" in missing["unavailable_reason"]
+    from workbench.backends import paddleocr_vl as paddle_mod
+
+    argv = paddle_mod.build_adapter_command(input_path=tmp_path / "a.pdf", output_dir=tmp_path / "out", pages="1-2", env=env, repo_root=ROOT)
+    assert argv[0] == sys.executable and argv[1] == str(script)
+    assert "--pages" in argv and argv[argv.index("--pages") + 1] == "1-2"
+    assert str((tmp_path / "a.pdf").resolve()) in argv and str((tmp_path / "out").resolve()) in argv
+    with pytest.raises(BackendError):
+        paddle_mod.build_adapter_command(input_path=tmp_path / "a.pdf", output_dir=tmp_path / "out", env={"WORKBENCH_PADDLE_ADAPTER_CMD": ""}, repo_root=ROOT)
+
+
+# ---------------------------------------------------------------------------
+# PaddleOCR-VL 外部适配器子进程（fake adapter + fixture IR，不依赖真实运行时）
+# ---------------------------------------------------------------------------
+
+
+def _make_fake_adapter(tmp_path: Path) -> Path:
+    script = tmp_path / "fake_paddle_adapter.py"
+    script.write_text(
+        "\n".join(
+            [
+                "import argparse, json, shutil, sys",
+                "from pathlib import Path",
+                "parser = argparse.ArgumentParser()",
+                "parser.add_argument('--input', required=True)",
+                "parser.add_argument('--output-dir', required=True)",
+                "parser.add_argument('--pages', default='')",
+                "args = parser.parse_args()",
+                f"src = Path(r'{FIXTURE_DIR}')",
+                "out = Path(args.output_dir)",
+                "out.mkdir(parents=True, exist_ok=True)",
+                "shutil.copy2(src / 'ocr_ir.json', out / 'ocr_ir.json')",
+                "shutil.copytree(src / 'pages', out / 'pages', dirs_exist_ok=True)",
+                "record = {'input': args.input, 'output_dir': args.output_dir, 'pages': args.pages, 'python': sys.executable}",
+                "(out.parent / 'adapter_invocation.json').write_text(json.dumps(record), encoding='utf-8')",
+                "print('@@WF_PROGRESS ' + json.dumps({'stage': 'parse', 'message': 'fake PaddleOCR-VL adapter 运行中'}))",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return script
+
+
+def _wait_done(manager: Any, task_id: str, timeout: float = 40.0) -> dict[str, Any]:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        task = manager.get_task(task_id)
+        if task.get("status") not in ("queued", "running"):
+            return task
+        time.sleep(0.15)
+    raise AssertionError(f"task {task_id} not finished in {timeout}s")
+
+
+def test_paddle_backend_subprocess_runs_adapter_and_degrades_cells(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from workbench.tasks import ApiError, TaskManager
+
+    adapter = _make_fake_adapter(tmp_path)
+    monkeypatch.setenv("WORKBENCH_PADDLE_ADAPTER_CMD", f'"{sys.executable}" "{adapter}"')
+    manager = TaskManager(data_dir=tmp_path / "data", repo_root=ROOT)
+    try:
+        summary = manager.create_task(
+            filename="fixture.png",
+            stream=io.BytesIO(b"fake-image-bytes"),
+            tier="v1.8",
+            page_range="",
+            ocr_mode="auto",
+            auto_start=False,
+            backend="paddleocr_vl",
+        )
+        task_id = summary["id"]
+        assert summary["backend"] == "paddleocr_vl" and summary["backend_label"] == "PaddleOCR-VL"
+        assert summary["tier"] == "v1.8"
+        plan = summary["plan"]
+        assert plan["backend"] == "paddleocr_vl" and plan["capabilities"]["cell_bbox"] is False
+        assert plan["degradations"] and any("单元格级" in d for d in plan["degradations"])
+        manager.start_task(task_id)
+        task = _wait_done(manager, task_id)
+        assert task["status"] == "succeeded", task.get("error")
+        assert task["tier_actual"] == "v1.8" and task["parse_mode"] == "ocr"
+        assert task["capabilities"]["cell_bbox"] is False and task["capabilities"]["confidence"] == "layout_only"
+        assert task["capabilities_source"] == "ir"
+        # CLI 契约：--input 绝对路径、--output-dir 为任务 output 目录
+        invocation = json.loads((tmp_path / "data" / task_id / "adapter_invocation.json").read_text(encoding="utf-8"))
+        assert Path(invocation["input"]).is_absolute() and Path(invocation["output_dir"]).is_absolute()
+        assert Path(invocation["output_dir"]) == (tmp_path / "data" / task_id / "output").resolve()
+        # 产物
+        task_dir = tmp_path / "data" / task_id
+        assert (task_dir / "output" / "ocr_ir.json").is_file()
+        assert (task_dir / "output" / "document_blocks.json").is_file()
+        assert (task_dir / "output" / "pages" / "page_0.png").is_file()
+        summary_meta = task["summary"]
+        assert summary_meta["has_ocr_ir"] is True and summary_meta["cells"] == 0 and summary_meta["tables"] == 1
+        assert summary_meta["blocks"] == 16
+        # run_log 记录 backend
+        run_log = json.loads((task_dir / "run_log.json").read_text(encoding="utf-8"))
+        parse_events = [e for e in run_log if e.get("kind") == "parse"]
+        assert parse_events and parse_events[-1]["backend"] == "paddleocr_vl"
+        assert parse_events[-1]["actual"]["backend"] == "paddleocr_vl"
+        assert any("cell_bbox=false" in d for d in parse_events[-1]["deviations"])
+        # cells 视图：无单元格、表格 HTML 只读栅格、能力矩阵
+        view = manager.cells_view(task_id)
+        assert view["backend"] == "paddleocr_vl" and view["cell_bbox"] is False
+        assert view["capabilities"]["cell_bbox"] is False and view["confidence_level"] == "layout_only"
+        assert view["cells"] == [] and view["source"] is None
+        assert "不提供单元格级坐标" in (view["reason"] or "")
+        assert view["stats"]["table_count"] == 1 and view["stats"]["tables_with_cells"] == 0
+        table = view["tables"][0]
+        assert table["has_cells"] is False and table["cell_ids"] == []
+        assert table["format"] == "html" and table["html_cells"] and table["rows"] == 4 and table["cols"] == 6
+        assert view["pages"][0]["px_w"] == 1240 and view["pages"][0]["render_kind"] == "ir"
+        assert view["degradations"]
+        # blocks 视图：不含 table 块，含置信度弱信号与能力
+        bview = manager.blocks_view(task_id)
+        assert bview["source"] == "ocr_ir" and bview["confidence_level"] == "layout_only"
+        assert bview["stats"]["block_count"] == 16
+        assert all(b["type"] != "table" for b in bview["blocks"])
+        assert any(b["type"] == "seal" for b in bview["blocks"])
+        assert any(b["confidence"] is not None for b in bview["blocks"])
+        # IR 视图与页图
+        ir_view = manager.ir_view(task_id)
+        assert ir_view["present"] is True and ir_view["errors"] == [] and ir_view["stats"]["table_cells"] == 0
+        assert ir_view["ir"]["backend"]["id"] == "paddleocr_vl"
+        png = pages_mod.render_page_image(task_dir, task, 0)
+        assert png and png[:8] == b"\x89PNG\r\n\x1a\n"
+        # 适配器未配置时明确报错、不建任务
+        monkeypatch.delenv("WORKBENCH_PADDLE_ADAPTER_CMD", raising=False)
+        before = set(p.name for p in (tmp_path / "data").iterdir())
+        with pytest.raises(ApiError) as exc:
+            manager.create_task(filename="fixture.png", stream=io.BytesIO(b"x"), tier="v1.8", page_range="", ocr_mode="auto", auto_start=False, backend="paddleocr_vl")
+        assert exc.value.code == "backend_unavailable" and "WORKBENCH_PADDLE_ADAPTER_CMD" in exc.value.message
+        assert set(p.name for p in (tmp_path / "data").iterdir()) == before
+        # 不支持的档位 / 后端
+        with pytest.raises(ApiError) as exc2:
+            manager.create_task(filename="fixture.png", stream=io.BytesIO(b"x"), tier="standard", page_range="", ocr_mode="auto", auto_start=False, backend="paddleocr_vl")
+        assert exc2.value.code == "invalid_tier"
+        with pytest.raises(ApiError) as exc3:
+            manager.create_task(filename="fixture.png", stream=io.BytesIO(b"x"), tier="v1.8", page_range="", ocr_mode="auto", auto_start=False, backend="nope")
+        assert exc3.value.code == "invalid_backend"
+    finally:
+        manager._executor.shutdown(wait=False)
+
+
+def test_paddle_adapter_invalid_ir_fails_honestly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from workbench.tasks import TaskManager
+
+    script = tmp_path / "bad_adapter.py"
+    script.write_text(
+        "\n".join(
+            [
+                "import argparse",
+                "from pathlib import Path",
+                "parser = argparse.ArgumentParser()",
+                "parser.add_argument('--input', required=True)",
+                "parser.add_argument('--output-dir', required=True)",
+                "parser.add_argument('--pages', default='')",
+                "args = parser.parse_args()",
+                "out = Path(args.output_dir)",
+                "out.mkdir(parents=True, exist_ok=True)",
+                "(out / 'ocr_ir.json').write_text('{\"schema_version\": \"ocr-ir/1\", \"backend\": {\"id\": \"paddleocr_vl\"}}', encoding='utf-8')",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("WORKBENCH_PADDLE_ADAPTER_CMD", f'"{sys.executable}" "{script}"')
+    manager = TaskManager(data_dir=tmp_path / "data", repo_root=ROOT)
+    try:
+        summary = manager.create_task(filename="fixture.png", stream=io.BytesIO(b"x"), tier="v1.8", page_range="", ocr_mode="auto", auto_start=True, backend="paddleocr_vl")
+        task = _wait_done(manager, summary["id"])
+        assert task["status"] == "failed" and "未通过契约校验" in (task.get("error") or "")
+    finally:
+        manager._executor.shutdown(wait=False)
+
+
+# ---------------------------------------------------------------------------
+# 导入已有 IR / API / 降级 / 跨后端复核
+# ---------------------------------------------------------------------------
+
+
+def test_import_ir_api_and_backward_compatible_old_task(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from workbench.server import create_app
+
+    data_dir = tmp_path / "data"
+    old_id = "20261231-000003-abcdef"
+    old_dir = data_dir / old_id
+    _write_task_shell(old_dir, task_id=old_id, middle=_sample_mineru_middle(), backend=None)
+    app = create_app(data_dir=data_dir, repo_root=ROOT)
+    client = TestClient(app)
+    # 后端注册表
+    backends = client.get("/api/backends").json()
+    ids = [b["id"] for b in backends["backends"]]
+    assert ids == ["mineru", "paddleocr_vl"]
+    assert "capabilities" in backends["labels"]
+    # 导入 fixture IR
+    resp = client.post("/api/import-ir", json={"path": str(FIXTURE_DIR)})
+    assert resp.status_code == 200, resp.text
+    imported = resp.json()
+    task_id = imported["id"]
+    assert imported["backend"] == "paddleocr_vl" and imported["backend_label"] == "PaddleOCR-VL"
+    assert imported["tier"] == "v1.8"
+    assert imported["capabilities"]["cell_bbox"] is False
+    assert imported["sha256"] == _fixture()["source"]["sha256"]
+    assert imported["plan"]["kind"] == "import_ir" and imported["plan"]["backend"] == "paddleocr_vl"
+    task_dir = data_dir / task_id
+    assert (task_dir / "output" / "ocr_ir.json").is_file()
+    assert (task_dir / "output" / "pages" / "page_0.png").is_file()
+    assert (task_dir / "output" / "document_blocks.json").is_file()
+    assert (task_dir / "output" / "markdown.md").is_file()
+    # 视图 API
+    cells = client.get(f"/api/tasks/{task_id}/cells").json()
+    assert cells["backend"] == "paddleocr_vl" and cells["cell_bbox"] is False and cells["cells"] == []
+    assert cells["tables"][0]["html_cells"] and cells["tables"][0]["has_cells"] is False
+    blocks = client.get(f"/api/tasks/{task_id}/blocks").json()
+    assert blocks["stats"]["block_count"] == 16 and blocks["confidence_level"] == "layout_only"
+    ir_api = client.get(f"/api/tasks/{task_id}/ir").json()
+    assert ir_api["present"] is True and ir_api["ir"]["schema_version"] == "ocr-ir/1"
+    assert client.get(f"/api/tasks/{task_id}/pages/0/image").status_code == 200
+    dl = client.get(f"/api/tasks/{task_id}/files/ocr_ir")
+    assert dl.status_code == 200 and "ocr_ir" in dl.headers.get("content-disposition", "")
+    # 继续可用：离线模板提示词 + 下载
+    example = {"invoice_number": "Proforma Invoice No.", "delivery_term": "FCA"}
+    pr = client.post(
+        f"/api/tasks/{task_id}/prompt",
+        json={
+            "mode": "offline",
+            "prompt": "提取发票号与交货条件",
+            "example": example,
+            "template": {
+                "invoice_number": r"{{regex:Proforma Invoice No\. (\d+)|group:1|source:block}}",
+                "delivery_term": r"{{regex:FCA\s+La Wantzenau|source:block}}",
+            },
+        },
+    )
+    assert pr.status_code == 200, pr.text
+    rec = pr.json()
+    assert rec["ok"] is True and rec["data"]["invoice_number"] == "4200027963"
+    assert rec["data"]["delivery_term"] == "FCA La Wantzenau"
+    # 非法 IR 导入
+    bad_dir = tmp_path / "bad_ir"
+    bad_dir.mkdir()
+    (bad_dir / "ocr_ir.json").write_text(json.dumps({"schema_version": "ocr-ir/1"}), encoding="utf-8")
+    bad_resp = client.post("/api/import-ir", json={"path": str(bad_dir)})
+    assert bad_resp.status_code == 400 and bad_resp.json()["error"]["code"] == "invalid_ir"
+    assert client.post("/api/import-ir", json={"path": str(tmp_path / "missing")}).status_code == 404
+    # 旧格式任务（无 backend 字段）：按 mineru 处理、不报错；访问 IR 时按需生成
+    old_task = client.get(f"/api/tasks/{old_id}").json()
+    assert old_task["backend"] == "mineru" and old_task["capabilities"]["cell_bbox"] is True
+    old_cells = client.get(f"/api/tasks/{old_id}/cells").json()
+    assert old_cells["backend"] == "mineru" and old_cells["cell_bbox"] is True
+    assert old_cells["cells"]
+    old_ir = client.get(f"/api/tasks/{old_id}/ir").json()
+    assert old_ir["present"] is True and old_ir["ir"]["backend"]["id"] == "mineru"
+    assert (old_dir / "output" / "ocr_ir.json").is_file()
+    # 任务列表包含后端徽标信息
+    listed = {t["id"]: t for t in client.get("/api/tasks").json()["tasks"]}
+    assert listed[task_id]["backend"] == "paddleocr_vl" and listed[old_id]["backend"] == "mineru"
+
+
+def test_cross_backend_reference_review_block_level_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from workbench.server import create_app
+
+    data_dir = tmp_path / "data"
+    fixture = _fixture()
+    sha = fixture["source"]["sha256"]
+    # 参考任务：模拟同源的 MinerU standard 任务（含块级 bbox + 单元格），sha 相同
+    ref_id = "20261231-000004-abcdef"
+    ref_dir = data_dir / ref_id
+    table = fixture["tables"][0]
+    grid = cells_mod.parse_html_table(table["html"])
+    cells_ext = []
+    for c in grid["cells"]:
+        cells_ext.append(
+            {
+                "page_idx": 0,
+                "table_index": 0,
+                "row": c["row"],
+                "col": c["col"],
+                "row_span": c["row_span"],
+                "col_span": c["col_span"],
+                "bbox": cells_mod.interpolate_grid_bbox(table["bbox"], grid["rows"], grid["cols"], c["row"], c["col"], c["row_span"], c["col_span"]),
+                "text": c["text"],
+                "html": c["html"],
+            }
+        )
+    mj_blocks = []
+    for b in fixture["blocks"]:
+        if b["type"] == "table":
+            mj_blocks.append(
+                {
+                    "type": "table", "index": 99, "bbox": b["bbox"],
+                    "content": [{"type": "table_body", "index": 99, "bbox": b["bbox"], "content": b["html"]}],
+                }
+            )
+        else:
+            mj_blocks.append({"type": b["type"], "index": b["order"], "bbox": b["bbox"], "content": [{"type": "text", "content": b["text"]}]})
+    middle = {
+        "schema": "docvortex.middle", "schema_version": "2.1",
+        "metadata": {"producer": {"name": "mineru", "version": "test"}},
+        "extensions": {"mineru": {"tier": "standard", "parse_mode": "ocr"}, "mineru_table_cells": cells_ext},
+        "pages": [{"page_idx": 0, "blocks": mj_blocks}],
+    }
+    _write_task_shell(ref_dir, task_id=ref_id, middle=middle, sha=sha, backend="mineru")
+    ref_task = json.loads((ref_dir / "task.json").read_text(encoding="utf-8"))
+    ref_task.update({"tier": "standard", "tier_actual": "standard", "filename": fixture["source"]["file"]})
+    (ref_dir / "task.json").write_text(json.dumps(ref_task, ensure_ascii=False), encoding="utf-8")
+    # 主任务：导入的 PaddleOCR-VL fixture IR（无单元格）
+    app = create_app(data_dir=data_dir, repo_root=ROOT)
+    client = TestClient(app)
+    imported = client.post("/api/import-ir", json={"path": str(FIXTURE_DIR)}).json()
+    primary_id = imported["id"]
+    assert imported["sha256"] == sha
+    # 两个后端任务 sha 相同 → 可作为参考；主任务 capability cell_bbox=false → 仅块级对比
+    resp = client.post(f"/api/tasks/{primary_id}/review", json={"reference_task_id": ref_id, "profile": "auto"})
+    assert resp.status_code == 200, resp.text
+    result = resp.json()
+    assert result["compare_level"] == "block_only"
+    assert result["cells"] == []  # 主任务无单元格
+    assert result["reference_cells"] and all(c["role"] == "reference" for c in result["reference_cells"])
+    assert result["plan"]["primary"]["backend"] == "paddleocr_vl"
+    assert result["plan"]["reference"]["backend"] == "mineru"
+    assert result["plan"]["reference"]["independent"] is True
+    assert any("块级对比" in d and "单元格级坐标" in d for d in result["plan"]["deviations"])
+    assert result["diff"]["compare_level"] == "block_only"
+    assert any("单元格级坐标" in n for n in result["diff"]["notes"])
+    # 块级对齐应有配对/一致（fixture 块位置/文本与参考任务一致）
+    blk_stats = result["diff"]["summary"]["blocks"]
+    assert blk_stats["paired"] >= 10 and blk_stats["agree"] >= 10
+    assert result["blocks"] and any(b["status"] in ("green", "yellow") for b in result["blocks"])
+    # 块级复核可用（cell 复核停用由前端按能力隐藏）：块证据含弱信号说明
+    layout_block = next((b for b in result["blocks"] if b["type"] == "seal"), result["blocks"][0])
+    ms = layout_block["evidence"]["model_signal"]
+    assert ms["confidence_level"] == "layout_only" and "弱信号" in ms["note"]
+    # run_log 复核事件记录 backend
+    pdir = data_dir / primary_id
+    run_log = json.loads((pdir / "run_log.json").read_text(encoding="utf-8"))
+    review_events = [e for e in run_log if e.get("kind") == "review"]
+    assert review_events and review_events[-1]["plan"]["primary"]["backend"] == "paddleocr_vl"
+    # 两边都有单元格时的同源对比（同后端不同档位）仍为 cell_and_block（用 Python 直接验证不破坏既有语义）
+    corpus_a = corpus_mod.build_corpus(ref_dir, ref_task, source="primary")
+    assert corpus_a.backend == "mineru" and corpus_a.cells_payload["cells"]
+    corpus_b = corpus_mod.build_corpus(ref_dir, {**ref_task, "tier": "basic", "tier_actual": "basic"}, source="reference")
+    assert review_mod._ref_independent(corpus_a, corpus_b) is True
+    diff = review_mod.compare_corpora(corpus_a, corpus_b, rules_mod.load_rules_config()["thresholds"])
+    assert diff["compare_level"] == "cell_and_block"
+
+
+def test_capability_degradation_notes_and_helpers() -> None:
+    caps = {"block_bbox": True, "cell_bbox": False, "reading_order": True, "html_tables": True, "confidence": "layout_only", "polygon": False, "page_image": True, "image_crops": True, "multi_page_postprocess": [], "chart_seal_default_image": True}
+    steps = ir_artifacts.cells_payload_from_ir(_fixture())
+    assert steps["cells"] == [] and steps["tables"][0]["has_cells"] is False
+    assert "不提供单元格级坐标" in steps["reason"]
+    notes = degradations_for(caps)
+    assert any("布局级弱置信度" in n for n in notes) and any("多边形" in n for n in notes)
+    # IR 输出能力诚实：fixture 的 cell_bbox=false 与 table_cells=[] 一致
+    assert validate_ir(_fixture()) == []
+    # 无 bbox 的卡片式块保留 null（不伪造）
+    assert all(b["bbox"] is not None for b in _fixture()["blocks"])
+    _ = (blocks_mod, corpus_mod, rules_mod)

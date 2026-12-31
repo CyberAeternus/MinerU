@@ -23,6 +23,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
+from .backends import labels as backend_labels
+from .backends import list_backends
 from .core import llm as llm_mod
 from .core import pages as pages_mod
 from .core import prompt_mode, review as review_mod
@@ -155,7 +157,10 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
 
     @api.exception_handler(ApiError)
     async def _api_error_handler(_request: Request, exc: ApiError) -> JSONResponse:
-        return _err(exc.status_code, exc.code, exc.message)
+        error: dict[str, Any] = {"code": exc.code, "message": exc.message}
+        if exc.details is not None:
+            error["details"] = exc.details
+        return JSONResponse(status_code=exc.status_code, content={"ok": False, "error": error})
 
     @api.exception_handler(Exception)
     async def _unhandled_handler(_request: Request, exc: Exception) -> JSONResponse:
@@ -181,12 +186,18 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
             "task_timeout_s": timeout_s,
             "active_tasks": active,
             "llm": llm_value,
+            "backends": [b["id"] for b in list_backends(repo_root=repo)],
             "server_time": now_iso(),
         }
 
     @api.get("/api/plan/logic")
     def plan_logic() -> dict[str, Any]:
         return {"parse": PARSE_LOGIC, "prompt": PROMPT_LOGIC, "review": REVIEW_LOGIC}
+
+    @api.get("/api/backends")
+    def backends() -> dict[str, Any]:
+        """识别后端注册表：后端 + 档位 + 能力矩阵 + 可用状态。"""
+        return {"backends": list_backends(repo_root=repo), "labels": backend_labels(), "env": {"paddle_adapter": "WORKBENCH_PADDLE_ADAPTER_CMD"}}
 
     @api.get("/api/rules/default")
     def rules_default() -> dict[str, Any]:
@@ -230,6 +241,7 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
         page_range: str = Form(""),
         ocr_mode: str = Form("auto"),
         auto_start: str = Form("true"),
+        backend: str = Form("mineru"),
     ) -> JSONResponse:
         auto = str(auto_start).strip().lower() not in ("0", "false", "no", "")
         try:
@@ -240,6 +252,7 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
                 page_range=page_range,
                 ocr_mode=ocr_mode,
                 auto_start=auto,
+                backend=backend,
             )
         finally:
             try:
@@ -247,6 +260,19 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
             except Exception:  # noqa: BLE001
                 pass
         return JSONResponse(summary)
+
+    @api.post("/api/import-ir")
+    async def import_ir(request: Request) -> JSONResponse:
+        """从本地目录（或 ocr_ir.json 文件路径）导入已有 IR 为预览任务。"""
+        body = await _read_json_body(request)
+        source = body.get("path") or body.get("source_dir") or body.get("ir_file") or ""
+        summary = manager.import_ir(str(source))
+        return JSONResponse(summary)
+
+    @api.get("/api/tasks/{task_id}/ir")
+    def task_ir(task_id: str) -> JSONResponse:
+        """返回任务的公共 IR（ocr-ir/1）、能力矩阵与校验结果；旧 MinerU 任务按需生成。"""
+        return JSONResponse(manager.ir_view(task_id))
 
     @api.get("/api/tasks")
     def list_tasks(limit: int = 100) -> dict[str, Any]:
@@ -329,6 +355,8 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
         if mode not in ("all", "cells", "tables", "blocks"):
             mode = "all"
         view = manager.cells_view(task_id)
+        if mode == "cells" and not view.get("cell_bbox"):
+            mode = "all"  # 后端不提供单元格坐标：降级为块级（含表格区域）叠加
         blocks_payload = manager.blocks_view(task_id) if mode in ("all", "blocks") else None
         status_map: dict[str, str] | None = None
         block_status_map: dict[str, str] | None = None
@@ -482,6 +510,11 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
             "review": (directory / "review.json", "application/json; charset=utf-8", "review.json"),
             "review_last": (directory / "review_last.json", "application/json; charset=utf-8", "review_last.json"),
         }
+        if key == "ocr_ir":
+            if task.get("status") != "succeeded":
+                raise ApiError(409, "task_not_ready", "任务尚未成功完成")
+            path = manager.ensure_ir_file(task_id)
+            return FileResponse(path, media_type="application/json; charset=utf-8", filename=f"{stem}_ocr_ir.json")
         if key == "table_cells":
             if task.get("status") != "succeeded":
                 raise ApiError(409, "task_not_ready", "任务尚未成功完成")

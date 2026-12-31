@@ -1,0 +1,99 @@
+"""MinerU 识别后端：走现有 runner 子进程（mineru.parser.parse），按档位给出能力矩阵。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .base import profile_descriptor
+
+_BASE_CAPS: dict[str, Any] = {
+    "block_bbox": True,
+    "cell_bbox": True,
+    "reading_order": True,
+    "html_tables": True,
+    "confidence": "none",
+    "polygon": False,
+    "page_image": True,
+    "image_crops": True,
+    "multi_page_postprocess": [],
+    "chart_seal_default_image": True,
+}
+
+_FLASH_CAPS: dict[str, Any] = {**_BASE_CAPS, "cell_bbox": False}
+
+_FLASH_PATH = "无：flash 档不运行表格结构模型，不产出单元格坐标；表格以整表 HTML 或 Markdown 形式输出。"
+_BASIC_PATH = "basic TSR 路径：表格结构模型（UNet/LynxTSR）逐格产出 bbox、行列与跨度 → 换算为页内 [0,1] 归一化坐标 → 写入 Middle JSON 的 extensions.mineru_table_cells。"
+_VLM_PATH = "VLM 整表 HTML + 附加 table_cells.json（解析器在本机表结构模型可用时对表格裁图做单元格定位）；单元格坐标以实际产物为准。"
+
+_PROFILES: list[dict[str, Any]] = [
+    profile_descriptor(
+        profile_id="flash",
+        label="flash · 极速",
+        description="不加载 AI 大模型，速度快；适合文字型 PDF、Office/HTML/CSV/EPUB 等原生格式与快速预览；不产出单元格坐标。",
+        capabilities=_FLASH_CAPS,
+        uses_vlm=False,
+        uses_structure_model=False,
+        cell_path=_FLASH_PATH,
+    ),
+    profile_descriptor(
+        profile_id="basic",
+        label="basic · 中",
+        description="ONNX 小模型（布局/OCR/公式/表格结构），不加载 VLM；速度快，表格有逐格坐标但文本质量取决于 OCR。",
+        capabilities=_BASE_CAPS,
+        uses_vlm=False,
+        uses_structure_model=True,
+        cell_path=_BASIC_PATH,
+    ),
+    profile_descriptor(
+        profile_id="standard",
+        label="standard · 高",
+        description="ONNX 小模型（版面/OCR/公式）+ 本地 VLM（llama.cpp GGUF）直接输出文本与整表 HTML；表格单元格定位依赖附加 table_cells.json。",
+        capabilities=_BASE_CAPS,
+        uses_vlm=True,
+        uses_structure_model=False,
+        cell_path=_VLM_PATH,
+    ),
+    profile_descriptor(
+        profile_id="advanced",
+        label="advanced · 极高",
+        description="复用 standard 模型并提高推理投入（xhigh），速度最慢，适合排版困难的页面。",
+        capabilities=_BASE_CAPS,
+        uses_vlm=True,
+        uses_structure_model=False,
+        cell_path=_VLM_PATH,
+    ),
+]
+
+BACKEND_ID = "mineru"
+
+DESCRIPTOR: dict[str, Any] = {
+    "id": BACKEND_ID,
+    "label": "MinerU",
+    "description": "仓库内置 MinerU 解析管线（ONNX 小模型 / 本地 VLM），由 workbench.runner 子进程执行；支持 flash/basic/standard/advanced 四档。",
+    "upload_supported": True,
+    "available": True,
+    "unavailable_reason": "",
+    "configure_hint": "",
+    "default_profile": "basic",
+    "profiles": _PROFILES,
+    "external": False,
+}
+
+
+def describe() -> dict[str, Any]:
+    """返回 MinerU 后端描述（动态字段不缓存）。"""
+    try:
+        import mineru  # noqa: F401
+
+        version = str(getattr(mineru, "__version__", "") or "")
+        reason = ""
+        available = True
+    except Exception as exc:  # noqa: BLE001 - 环境缺失时明确标记不可用
+        version = ""
+        reason = f"无法导入 mineru 包：{type(exc).__name__}: {exc}"
+        available = False
+    desc = dict(DESCRIPTOR)
+    desc["available"] = available
+    desc["unavailable_reason"] = reason
+    desc["version"] = version
+    return desc

@@ -120,6 +120,28 @@ def _image_body_info(block: dict[str, Any]) -> tuple[str, str]:
     return image_path, text
 
 
+def block_content_text(block: dict[str, Any]) -> str:
+    """提取任意 Middle JSON 块 content 的纯文本（公式保留 $...$，列表换行，跳过表格/图像子体）。"""
+    content = block.get("content")
+    if isinstance(content, list):
+        parts: list[str] = []
+        for child in content:
+            if isinstance(child, dict) and child.get("type") in ("table_body", "image_body"):
+                continue
+            child_text = _node_text(child)
+            if child_text:
+                parts.append(child_text)
+        return normalize_exact(" ".join(parts))
+    if isinstance(content, (str, dict)):
+        return normalize_exact(_node_text(content))
+    return ""
+
+
+def block_image_info(block: dict[str, Any]) -> tuple[str, str]:
+    """提取图像类块的 (image_path, OCR 文本)。"""
+    return _image_body_info(block)
+
+
 def _project_bbox(bbox: list[float] | None, matrix: Any) -> list[float] | None:
     """按页面逆变换把布局坐标投影回原文页坐标；无变换时返回原 bbox。"""
     if bbox is None:

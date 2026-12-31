@@ -167,6 +167,8 @@ const state = {
   mdMode: 'rendered', mdCache: {}, mdLoading: false,
   // 上传
   pendingFiles: [], uploading: false,
+  // 识别后端注册表
+  backends: [], backendLabels: null, backendId: 'mineru',
   // 抽屉
   drawer: { open: false, tab: 'task', ctx: null, logTimer: null, planCache: {} },
   llmStatus: null,
@@ -181,7 +183,7 @@ const state = {
 // ---------------------------------------------------------------------------
 async function init() {
   bindGlobalEvents();
-  await Promise.all([loadLlmStatus(), loadTasks(), loadRulesDefault(), loadLogic()]);
+  await Promise.all([loadBackends(), loadLlmStatus(), loadTasks(), loadRulesDefault(), loadLogic()]);
   const qs = new URLSearchParams(location.search);
   const wanted = qs.get('task');
   if (wanted && state.tasks.some((t) => t.id === wanted)) {
@@ -227,6 +229,12 @@ function bindGlobalEvents() {
   });
   fi.addEventListener('change', () => { addPendingFiles(Array.from(fi.files || [])); fi.value = ''; });
   $('#btn-upload').addEventListener('click', () => uploadPending().catch((e) => toast(e.message, 'error')));
+  const backendSel = $('#backend-select');
+  if (backendSel) backendSel.addEventListener('change', () => { state.backendId = backendSel.value; renderProfileSelector(); });
+  const tierSel = $('#tier-select');
+  if (tierSel) tierSel.addEventListener('change', () => renderBackendCaps());
+  const importBtn = $('#btn-import-ir');
+  if (importBtn) importBtn.addEventListener('click', () => importIrDirectory().catch((e) => toast(e.message, 'error')));
   $('#btn-refresh-tasks').addEventListener('click', () => loadTasks().then(() => toast('任务列表已刷新', 'info', 1500)));
   $('#btn-llm-recheck').addEventListener('click', () => loadLlmStatus(true));
   $('#btn-global-logic').addEventListener('click', () => openDrawer('parse', { scope: 'global' }));
@@ -246,6 +254,137 @@ function bindGlobalEvents() {
   const ocrSel = $('#ocr-mode');
   force.addEventListener('change', () => { if (force.checked) ocrSel.value = 'ocr'; else if (ocrSel.value === 'ocr') ocrSel.value = 'auto'; });
   ocrSel.addEventListener('change', () => { force.checked = ocrSel.value === 'ocr'; });
+}
+
+// ---------------------------------------------------------------------------
+// 识别后端与能力矩阵
+// ---------------------------------------------------------------------------
+const CONFIDENCE_TEXT = { full: '完整置信度', layout_only: '仅布局级弱信号', none: '无置信度' };
+const CONFIDENCE_SAFE = (level) => CONFIDENCE_TEXT[level || 'none'] || String(level || '无置信度');
+
+/** 能力徽标（单元格级定位 / 阅读顺序 / HTML 表格 / 置信度级别 / 多页后处理等）。 */
+function capabilityBadgesHtml(caps) {
+  const c = caps || {};
+  const conf = c.confidence || 'none';
+  const mp = Array.isArray(c.multi_page_postprocess) ? c.multi_page_postprocess : [];
+  const items = [
+    ['cell_bbox', '单元格级定位', c.cell_bbox ? '支持' : '不支持', !!c.cell_bbox],
+    ['block_bbox', '块级定位', c.block_bbox ? '支持' : '不支持', !!c.block_bbox],
+    ['reading_order', '阅读顺序', c.reading_order ? '支持' : '不支持', !!c.reading_order],
+    ['html_tables', 'HTML 表格', c.html_tables ? '支持' : '不支持', !!c.html_tables],
+    ['confidence', '置信度', CONFIDENCE_TEXT[conf] || conf, conf !== 'none'],
+    ['multi_page_postprocess', '多页后处理', mp.length ? mp.join('、') : '不启用', mp.length > 0],
+    ['polygon', '多边形', c.polygon ? '支持' : '仅矩形 bbox', !!c.polygon],
+    ['page_image', '页图', c.page_image ? '可用' : '不可用', !!c.page_image],
+    ['image_crops', '图像裁图', c.image_crops ? '可用' : '不可用', !!c.image_crops],
+  ];
+  return `<div class="cap-badges">${items.map(([key, label, text, on]) => `<span class="cap-badge ${on ? 'on' : 'off'}" data-cap="${esc(key)}" title="${esc(label)}：${esc(text)}"><b>${esc(label)}</b>${esc(text)}</span>`).join('')}</div>`;
+}
+
+function backendChip(t) {
+  const id = (t && (t.backend || (t.backend_info && t.backend_info.id))) || 'mineru';
+  const label = (t && (t.backend_label || (t.backend_info && t.backend_info.label))) || (id === 'paddleocr_vl' ? 'PaddleOCR-VL' : 'MinerU');
+  return `<span class="chip backend chip-${esc(id)}" title="识别后端">${esc(label)}</span>`;
+}
+
+async function loadBackends(force = false) {
+  try {
+    const data = await api('/api/backends');
+    state.backends = data.backends || [];
+    state.backendLabels = data.labels || null;
+    if (!state.backends.some((b) => b.id === state.backendId)) state.backendId = (state.backends[0] && state.backends[0].id) || 'mineru';
+    renderBackendSelector();
+  } catch (err) {
+    // 注册表加载失败不阻塞页面；保留默认 MinerU 选项
+    const box = $('#backend-caps');
+    if (box) box.innerHTML = `<div class="notice warn small">后端注册表加载失败：${esc(err.message)}</div>`;
+  }
+}
+
+function currentBackend() {
+  return state.backends.find((b) => b.id === state.backendId) || state.backends[0] || null;
+}
+
+function currentBackendProfile() {
+  const b = currentBackend();
+  if (!b) return null;
+  const sel = $('#tier-select');
+  const tier = sel ? sel.value : '';
+  return (b.profiles || []).find((p) => p.id === tier) || (b.profiles || [])[0] || null;
+}
+
+function renderBackendSelector() {
+  const sel = $('#backend-select');
+  if (sel) {
+    if (state.backends.length) {
+      sel.innerHTML = state.backends.map((b) => `<option value="${esc(b.id)}" ${b.id === state.backendId ? 'selected' : ''}>${esc(b.label)}${b.available ? '' : '（不可用）'}</option>`).join('');
+    }
+    sel.value = state.backendId;
+  }
+  renderProfileSelector();
+}
+
+function renderProfileSelector() {
+  const sel = $('#tier-select');
+  const b = currentBackend();
+  if (sel && b) {
+    const prev = sel.value;
+    const profiles = b.profiles || [];
+    if (profiles.length) {
+      sel.innerHTML = profiles.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}${p.description ? ' — ' + esc(p.description) : ''}</option>`).join('');
+      if (profiles.some((p) => p.id === prev)) sel.value = prev;
+    }
+  }
+  renderBackendCaps();
+}
+
+function renderBackendCaps() {
+  const box = $('#backend-caps');
+  const b = currentBackend();
+  const profile = currentBackendProfile();
+  const uploadBtn = $('#btn-upload');
+  if (!b) { if (box) box.innerHTML = ''; if (uploadBtn) uploadBtn.disabled = false; return; }
+  const caps = (profile && profile.capabilities) || {};
+  const degs = (profile && profile.degradations) || [];
+  const unavailable = !b.available;
+  if (box) {
+    box.innerHTML = `
+      <div class="cap-head"><b>${esc(b.label)}</b>${profile ? ` · <span class="muted">${esc(profile.label)}</span>` : ''}${unavailable ? ' <span class="badge red small"><span class="ic">✕</span>不可用</span>' : ' <span class="badge green small"><span class="ic">✓</span>可用</span>'}</div>
+      ${unavailable ? `<div class="notice warn small" style="margin:6px 0"><b>未配置 / 不可用：</b>${esc(b.unavailable_reason || '未配置')}${b.configure_hint ? `<br><span class="muted">${esc(b.configure_hint)}</span>` : ''}</div>` : ''}
+      ${capabilityBadgesHtml(caps)}
+      ${degs.length ? `<details class="fold small"><summary>该后端/档位的预期降级项（${degs.length}）</summary><ul class="plan-list small">${degs.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></details>` : ''}`;
+  }
+  if (uploadBtn) uploadBtn.disabled = unavailable || state.uploading;
+  if (uploadBtn && unavailable) uploadBtn.title = b.unavailable_reason || '该后端未配置';
+  else if (uploadBtn) uploadBtn.title = '';
+}
+
+async function importIrDirectory() {
+  const input = $('#ir-import-path');
+  const path = input ? input.value.trim() : '';
+  if (!path) { toast('请填写 ocr_ir.json 所在本地目录或文件路径', 'warn'); return; }
+  const btn = $('#btn-import-ir');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/api/import-ir', { method: 'POST', body: { path } });
+    toast('已导入 IR（只读预览任务）', 'info');
+    await loadTasks();
+    await selectTask(res.id);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// 当前任务的能力矩阵（优先用视图里的实际能力，其次任务摘要里的静态能力）
+function taskCapabilities() {
+  if (state.view && state.view.capabilities) return state.view.capabilities;
+  if (state.task && state.task.capabilities) return state.task.capabilities;
+  return state.blocksView && state.blocksView.capabilities ? state.blocksView.capabilities : {};
+}
+
+function cellBboxSupported() {
+  const c = taskCapabilities();
+  return c.cell_bbox !== false;
 }
 
 // ---------------------------------------------------------------------------
@@ -291,6 +430,7 @@ async function uploadPending() {
     item.status = 'uploading'; item.message = ''; renderUploadQueue();
     const fd = new FormData();
     fd.append('file', item.file, item.file.name);
+    fd.append('backend', state.backendId || 'mineru');
     fd.append('tier', tier); fd.append('page_range', pageRange); fd.append('ocr_mode', ocrMode); fd.append('auto_start', 'false');
     try {
       const res = await api('/api/tasks', { method: 'POST', form: fd });
@@ -302,7 +442,7 @@ async function uploadPending() {
     renderUploadQueue();
   }
   state.uploading = false;
-  $('#btn-upload').disabled = false;
+  renderBackendCaps();
   await loadTasks();
   if (firstTaskId) {
     // 打开最近创建的任务（展示执行方案）
@@ -319,7 +459,8 @@ function item_last_id(pending) {
 
 function taskMetaLine(t) {
   const s = t.summary || {};
-  const bits = [`<span class="chip tier">${esc(t.tier_actual || t.tier)}${t.tier_actual && t.tier_actual !== t.tier ? '（请求 ' + esc(t.tier) + '）' : ''}</span>`];
+  const bits = [backendChip(t), `<span class="chip tier">${esc(t.tier_actual || t.tier)}${t.tier_actual && t.tier_actual !== t.tier ? '（请求 ' + esc(t.tier) + '）' : ''}</span>`];
+  if (t.ir_import) bits.push('<span class="chip">导入IR</span>');
   if (t.parse_mode) bits.push(`<span class="chip">${esc(t.parse_mode)}</span>`);
   if (s.pages != null) bits.push(`<span class="chip">${s.pages} 页</span>`);
   if (s.tables != null) bits.push(`<span class="chip">表格 ${s.tables}</span>`);
@@ -538,10 +679,14 @@ async function loadSucceededData() {
   if (state.view && state.view.pages && state.view.pages.length && !state.view.pages.some((p) => p.page_idx === state.pageIdx)) {
     state.pageIdx = state.view.pages[0].page_idx;
   }
-  // 未手动选择参考任务时，自动选同一源文件的另一档位成功任务，便于直接运行交叉复核
+  // 未手动选择参考任务时，自动选同一源文件（SHA-256 相同）的另一后端/另一档位成功任务，便于直接运行跨后端/跨档位交叉复核
   if (!state.referenceId) {
     const candidates = (state.tasks || []).filter((t) => t.id !== id && t.status === 'succeeded' && t.sha256 === state.task.sha256);
-    const prefer = candidates.find((t) => (t.tier_actual || t.tier) !== (state.task.tier_actual || state.task.tier)) || candidates[0];
+    const curBackend = state.task.backend || 'mineru';
+    const curTier = state.task.tier_actual || state.task.tier;
+    const prefer = candidates.find((t) => (t.backend || 'mineru') !== curBackend)
+      || candidates.find((t) => (t.tier_actual || t.tier) !== curTier)
+      || candidates[0];
     if (prefer) state.referenceId = prefer.id;
   }
   renderDownloadMenu();
@@ -564,8 +709,7 @@ function renderTaskHeader() {
   const chip = $('#task-status');
   chip.className = `status-chip ${t.status}`;
   chip.textContent = TASK_STATUS_LABEL[t.status] || t.status;
-  const bits = [];
-  bits.push(`档位 ${t.tier_actual || t.tier}${t.tier_actual && t.tier_actual !== t.tier ? `（请求 ${t.tier}）` : ''}`);
+  const bits = [`识别后端 ${t.backend_label || t.backend || 'MinerU'}`, `档位 ${t.tier_actual || t.tier}${t.tier_actual && t.tier_actual !== t.tier ? `（请求 ${t.tier}）` : ''}${t.ir_import ? '（导入 IR）' : ''}`];
   if (t.parse_mode) bits.push(`parse_mode=${t.parse_mode}`);
   if (t.summary) { if (t.summary.pages != null) bits.push(`${t.summary.pages} 页`); if (t.summary.tables != null) bits.push(`表格 ${t.summary.tables}`); if (t.summary.cells != null) bits.push(`单元格 ${t.summary.cells}`); if (t.summary.blocks != null) bits.push(`非表格内容块 ${t.summary.blocks}`); }
   if (t.elapsed_ms != null) bits.push(`耗时 ${fmtMs(t.elapsed_ms)}`);
@@ -627,7 +771,10 @@ function renderPlanBanner() {
     </div>
     <div class="plan-section">
       <div class="kv">
-        <dt>档位 / 引擎</dt><dd><b>${esc(plan.tier_label || plan.tier)}</b> · ${esc((plan.engines || []).join('；'))}${plan.uses_vlm ? ' · 使用 VLM' : ' · 不使用 VLM'}</dd>
+        <dt>识别后端 / 档位</dt><dd><b>${esc(plan.backend_label || plan.backend || 'MinerU')}</b> · <b>${esc(plan.tier_label || plan.tier)}</b> · ${esc((plan.engines || []).join('；'))}${plan.uses_vlm ? ' · 使用 VLM' : ' · 不使用 VLM'}</dd>
+        <dt>后端能力</dt><dd>${capabilityBadgesHtml(plan.capabilities)}</dd>
+        ${(plan.degradations || []).length ? `<dt>预期降级项</dt><dd><ul class="plan-list small">${plan.degradations.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></dd>` : ''}
+        ${plan.adapter ? `<dt>外部适配器</dt><dd>${plan.adapter.available ? `已配置：<code>${esc(plan.adapter.command || '')}</code>` : `未配置/不可用：${esc(plan.adapter.reason || '')}${plan.adapter.hint ? ' · ' + esc(plan.adapter.hint) : ''}`}</dd>` : ''}
         <dt>页码范围</dt><dd>${esc(plan.page_range || '全部页')}${plan.input && plan.input.pdf_text_layer_pages != null ? `（PDF 共 ${plan.input.pdf_page_count ?? '?'} 页，所选页含文本层 ${plan.input.pdf_text_layer_pages} 页 / ${plan.input.pdf_text_layer_chars} 字符${plan.input.scanned ? '，判定为扫描件' : ''}）` : ''}</dd>
         <dt>OCR 模式</dt><dd>${esc(plan.ocr_mode)} → 预计 <b>${esc(plan.expected_parse_mode)}</b>：${esc(plan.parse_mode_reason || '')}</dd>
         <dt>单元格来源</dt><dd>${esc(plan.cell_path || '')}</dd>
@@ -665,6 +812,7 @@ function renderDownloadMenu() {
   const exists = (k) => byKey[k] && byKey[k].exists;
   const sections = [];
   const orig = [];
+  if (exists('ocr_ir')) orig.push(link(byKey.ocr_ir.url, 'ocr_ir.json（公共识别 IR ocr-ir/1）', byKey.ocr_ir.size));
   if (exists('markdown')) orig.push(link(byKey.markdown.url, 'markdown.md（原始 Markdown）', byKey.markdown.size));
   if (exists('middle_json')) orig.push(link(byKey.middle_json.url, 'middle_json.json（Middle JSON 2.1）', byKey.middle_json.size));
   if (exists('structured_content')) orig.push(link(byKey.structured_content.url, 'structured_content.json', byKey.structured_content.size));
@@ -849,6 +997,9 @@ function renderLocate() {
   const pages = view.pages || [];
   const pageMeta = pages.find((p) => p.page_idx === state.pageIdx) || pages[0];
   if (pageMeta && pageMeta.page_idx !== state.pageIdx) state.pageIdx = pageMeta.page_idx;
+  const caps = view.capabilities || {};
+  const cellSupported = view.cell_bbox !== false && caps.cell_bbox !== false;
+  const confLevel = view.confidence_level || caps.confidence || 'none';
   const statusMap = state.colorByStatus ? statusMapForTask(state.currentId) : {};
   const blockStatusMap = state.colorByStatus ? blockStatusMapForTask(state.currentId) : {};
   const cellById = Object.fromEntries((view.cells || []).map((c) => [c.id, c]));
@@ -862,15 +1013,18 @@ function renderLocate() {
   const blocksOnPage = allBlocks.filter((b) => b.page_idx === state.pageIdx);
   const stats = view.stats || {};
   const bstats = blocksView.stats || {};
-  const mode = state.contentMode || 'all';
+  const mode = state.contentMode === 'cells' && !cellSupported ? 'all' : (state.contentMode || 'all');
   const showTables = mode !== 'blocks' && state.showTables;
-  const showCells = mode !== 'blocks' && state.showCells;
+  const showCells = cellSupported && mode !== 'blocks' && state.showCells;
   const showBlocks = mode !== 'cells' && state.showBlocks;
 
   // 工具栏
   const pageOptions = pages.map((p) => `<option value="${p.page_idx}" ${p.page_idx === state.pageIdx ? 'selected' : ''}>第 ${p.page_idx + 1} 页${p.has_transform ? '（已矫正）' : ''}${p.has_text_layer ? ' · 文本层 ' + p.text_layer_chars + ' 字' : ''}</option>`).join('');
   const tableFilterOptions = ['<option value="all">全部表格</option>'].concat((view.tables || []).map((t) => `<option value="${esc(String(t.table_index))}" ${String(t.table_index) === String(state.tableFilter) ? 'selected' : ''}>p${t.page_idx + 1} 表${esc(t.table_index)} · ${t.rows}×${t.cols}${t.has_cells ? '' : (t.format === 'plain_text' ? '（纯文本）' : '（仅HTML）')}</option>`)).join('');
-  const modeOptions = [['all', '全部（表格单元格 + 非表格块）'], ['cells', '仅表格单元格'], ['blocks', '仅非表格内容块']].map(([v, label]) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${label}</option>`).join('');
+  const modeOptions = (cellSupported
+    ? [['all', '全部（表格单元格 + 内容块）'], ['cells', '仅表格单元格'], ['blocks', '仅非表格内容块']]
+    : [['all', '全部（表格块区域 + 内容块）'], ['blocks', '仅非表格内容块']]
+  ).map(([v, label]) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${label}</option>`).join('');
 
   let pageHtml = '';
   if (pageMeta && pageMeta.image_url && pageMeta.render_kind !== 'none') {
@@ -913,20 +1067,25 @@ function renderLocate() {
   let sourceLine = '';
   if (view.source === 'middle_json') sourceLine = `单元格来源：<b>middle_json.extensions.mineru_table_cells</b>（basic TSR 或解析器产出）`;
   else if (view.source === 'sidecar') sourceLine = `单元格来源：<b>附加文件 ${esc((view.source_files || []).join('、'))}</b>（VLM 附加产出，字段语义同单元格块）`;
-  else sourceLine = '未找到单元格坐标';
-  const totalOnPage = (view.cells || []).filter((c) => c.page_idx === state.pageIdx).length;
+  else if (view.source === 'ocr_ir') sourceLine = `单元格来源：<b>output/ocr_ir.json（公共 IR table_cells）</b>`;
+  else sourceLine = cellSupported ? '未找到单元格坐标' : '该后端不提供单元格级坐标（capabilities.cell_bbox=false）';
+  const totalOnPage = cellSupported ? (view.cells || []).filter((c) => c.page_idx === state.pageIdx).length : 0;
   const summaryHtml = `<div class="cells-summary">
-      <span class="chip tier">tier ${esc(view.tier_actual || view.tier || '')}</span>
+      ${backendChip(view)}
+      <span class="chip tier">${esc(view.tier_actual || view.tier || '')}</span>
       <span class="chip">parse_mode ${esc(view.parse_mode || '—')}</span>
-      <span class="chip">单元格 ${stats.cell_count ?? 0}</span>
-      <span class="chip">表格 ${stats.table_count ?? 0}（有坐标 ${stats.tables_with_cells ?? 0}）</span>
-      <span class="chip">非表格内容块 ${bstats.block_count ?? 0}</span>
+      <span class="chip">单元格 ${cellSupported ? (stats.cell_count ?? 0) : '不支持'}</span>
+      <span class="chip">表格 ${stats.table_count ?? 0}${cellSupported ? `（有坐标 ${stats.tables_with_cells ?? 0}）` : '（整表 HTML 只读）'}</span>
+      <span class="chip">内容块 ${bstats.block_count ?? 0}</span>
       <span class="muted">${sourceLine}</span>
-      <span class="muted">本页 ${totalOnPage} 格 · ${blocksOnPage.length} 块${cellsOnPage.length !== totalOnPage ? `（当前筛选 ${cellsOnPage.length} 格）` : ''}</span>
-    </div>`;
-  const noCellsNotice = !view.source
-    ? `<div class="notice warn" style="margin-bottom:10px"><b>未识别到可定位的单元格</b>：${esc(view.reason || '本次解析没有单元格坐标')}${(view.warnings || []).length ? '<br>附加文件告警：' + esc(view.warnings.join('；')) : ''}${allBlocks.length ? `<br>本任务仍有 ${allBlocks.length} 个非表格内容块可在页图上定位（见下方内容块列表）。` : ''}${view.tables && view.tables.length ? `<br>右侧仍可浏览 ${view.tables.length} 张整表（HTML 栅格），但无法在页图上逐格定位。` : ''}</div>`
-    : '';
+      <span class="muted">本页 ${cellSupported ? totalOnPage + ' 格 · ' : ''}${blocksOnPage.length} 块${cellSupported && cellsOnPage.length !== totalOnPage ? `（当前筛选 ${cellsOnPage.length} 格）` : ''}</span>
+    </div>
+    <div class="cap-line">${capabilityBadgesHtml(caps)}${confLevel === 'layout_only' ? '<span class="notice warn small" style="margin:0">置信度仅布局级弱信号（confidence=layout_only），不作为校准置信度，不参与绿/黄/红判定。</span>' : ''}</div>`;
+  const noCellsNotice = !cellSupported
+    ? `<div class="notice warn" style="margin-bottom:10px"><b>该后端不提供单元格级坐标</b>（capabilities.cell_bbox=false）：单元格叠加、单元格浏览器与单元格复核已停用；页面仅做块级定位（表格区域 + 非表格内容块），表格仅以整表 HTML 只读浏览。非表格/块级定位、块级复核、提示词结构化与输出下载继续可用。${allBlocks.length ? `本任务有 ${allBlocks.length} 个非表格内容块可定位。` : ''}</div>`
+    : (!view.source
+      ? `<div class="notice warn" style="margin-bottom:10px"><b>未识别到可定位的单元格</b>：${esc(view.reason || '本次解析没有单元格坐标')}${(view.warnings || []).length ? '<br>附加文件告警：' + esc(view.warnings.join('；')) : ''}${allBlocks.length ? `<br>本任务仍有 ${allBlocks.length} 个非表格内容块可在页图上定位（见下方内容块列表）。` : ''}${view.tables && view.tables.length ? `<br>右侧仍可浏览 ${view.tables.length} 张整表（HTML 栅格），但无法在页图上逐格定位。` : ''}</div>`
+      : '');
 
   // 内容块 / 单元格详情
   let detailHtml = `<div class="cd-empty">点击页图上的<b>点虚线框（非表格内容块）</b>或<b>实线框（单元格）</b>，或点击右侧列表查看详情。</div>`;
@@ -948,7 +1107,8 @@ function renderLocate() {
         ${selectedBlock.parent_table_index != null ? `<dt>所属表格</dt><dd>table_index=${esc(String(selectedBlock.parent_table_index))}（表题/表注子块）</dd>` : ''}
         <dt>bbox（布局）</dt><dd class="mono">${bb ? '[' + bb.map((v) => v.toFixed(4)).join(', ') + ']' : '无 bbox'}</dd>
         <dt>叠加坐标</dt><dd class="mono">${sb ? '[' + sb.map((v) => v.toFixed(4)).join(', ') + ']' + (bb && JSON.stringify(sb) !== JSON.stringify(bb) ? '（已按逆变换投影回原文页）' : '') : '无 bbox'}</dd>
-        <dt>来源</dt><dd>${esc(selectedBlock.origin || 'middle_json')} · output/document_blocks.json</dd>
+        <dt>来源</dt><dd>${esc(selectedBlock.origin || 'middle_json')} · ${selectedBlock.origin === 'ocr_ir' ? 'output/ocr_ir.json' : 'output/document_blocks.json'}</dd>
+        ${selectedBlock.confidence != null ? `<dt>置信度（${esc(CONFIDENCE_TEXT[confLevel] || confLevel)}）</dt><dd>${selectedBlock.confidence} <span class="muted small">（弱信号，不作为校准置信度）</span></dd>` : ''}
         ${selectedBlock.image_path ? `<dt>图像路径</dt><dd class="mono">${esc(selectedBlock.image_path)}</dd>` : ''}
       </dl>
       ${img}
@@ -1036,10 +1196,15 @@ function renderLocate() {
       gridHtml = `<div class="table-grid-wrap" data-scroll-key="table-grid"><table class="table-grid">${rowsHtml}</table></div>`;
     }
     const tsvBtn = activeTable ? `<button class="btn tiny" data-act="copy-table-tsv" data-key="${esc(tkey)}">复制表格 TSV</button><button class="btn tiny" data-act="copy-table-html" data-key="${esc(tkey)}">复制 HTML</button>` : '';
-    const note = activeTable && !activeTable.has_cells ? `<div class="notice small" style="margin-top:8px">${activeTable.format === 'plain_text' ? '该表格为纯文本栅格（flash/原生解析），无单元格坐标' : '该表格为整表 HTML（无单元格坐标）'}，只读展示文本栅格；单元格坐标需 basic 档或附加 *table_cells*.json。</div>` : '';
+    const note = activeTable && (!activeTable.has_cells || !cellSupported)
+      ? `<div class="notice small" style="margin-top:8px">${!cellSupported
+        ? '该后端不提供单元格级坐标（capabilities.cell_bbox=false）：表格仅以整表 HTML 只读浏览（HTML 栅格文本，不可逐格定位/复核）；跨后端对比按块级/表格文本进行。'
+        : (activeTable.format === 'plain_text' ? '该表格为纯文本栅格（flash/原生解析），无单元格坐标' : '该表格为整表 HTML（无单元格坐标）') + '，只读展示文本栅格；单元格坐标需 basic 档或附加 *table_cells*.json。'}</div>`
+      : '';
+    const htmlSource = activeTable && activeTable.html ? `<details class="fold" style="margin-top:6px"><summary>表格 HTML 源码（只读）</summary><pre class="raw" style="max-height:28vh;white-space:pre-wrap">${esc(activeTable.html)}</pre></details>` : '';
     tableBrowserHtml = `
       <div class="tb-toolbar"><select data-change="table-panel" style="max-width:100%">${tableOptions}</select>${tsvBtn}</div>
-      ${gridHtml}${note}`;
+      ${gridHtml}${note}${htmlSource}`;
   }
 
   panel.innerHTML = `
@@ -1055,7 +1220,7 @@ function renderLocate() {
           <label class="small muted">显示 <select data-change="content-mode">${modeOptions}</select></label>
           <label class="small muted">表格 <select data-change="table-filter">${tableFilterOptions}</select></label>
           <label class="checkbox"><input type="checkbox" data-change="toggle-tables" ${state.showTables ? 'checked' : ''} /> 表格框</label>
-          <label class="checkbox"><input type="checkbox" data-change="toggle-cells" ${state.showCells ? 'checked' : ''} /> 单元格框</label>
+          ${cellSupported ? `<label class="checkbox"><input type="checkbox" data-change="toggle-cells" ${state.showCells ? 'checked' : ''} /> 单元格框</label>` : ''}
           <label class="checkbox"><input type="checkbox" data-change="toggle-blocks" ${state.showBlocks ? 'checked' : ''} /> 非表格块</label>
           <label class="checkbox"><input type="checkbox" data-change="toggle-status-color" ${state.colorByStatus ? 'checked' : ''} ${state.review ? '' : 'disabled title="先在 ③ 复核页运行复核"'} /> 按复核状态着色</label>
           <span class="zoom">缩放 <input type="range" min="40" max="220" step="10" value="${Math.round(state.zoom * 100)}" data-change="zoom" /> <span class="muted small">${Math.round(state.zoom * 100)}%</span></span>
@@ -1144,7 +1309,7 @@ function blockListHtml() {
   const statusOpts = [['all', '全部状态'], ['green', '✓ 确定'], ['yellow', '! 待复核'], ['red', '✕ 冲突'], ['neutral', '· 空/图像块'], ['unreviewed', '未复核']].map(([k, l]) => `<option value="${k}" ${state.blockStatusFilter === k ? 'selected' : ''}>${l}</option>`).join('');
   return `
     <div class="filter-row">
-      <span class="muted small">共 ${stats.block_count ?? blocks.length} 块（有文本 ${stats.text_blocks ?? '?'} · 图像/印章 ${stats.image_blocks ?? 0}${stats.table_child_blocks ? ' · 表题/表注 ' + stats.table_child_blocks : ''}${stats.without_bbox ? ' · 无 bbox ' + stats.without_bbox : ''}）· 来源：middle_json → output/document_blocks.json</span>
+      <span class="muted small">共 ${stats.block_count ?? blocks.length} 块（有文本 ${stats.text_blocks ?? '?'} · 图像/印章 ${stats.image_blocks ?? 0}${stats.table_child_blocks ? ' · 表题/表注 ' + stats.table_child_blocks : ''}${stats.without_bbox ? ' · 无 bbox ' + stats.without_bbox : ''}）· 来源：${bv.source === 'ocr_ir' ? 'output/ocr_ir.json → output/document_blocks.json' : 'middle_json → output/document_blocks.json'}</span>
     </div>
     <div class="filter-row">
       <select data-change="block-page-filter"><option value="all">全部页</option>${pages.map((p) => `<option value="${p}" ${String(state.blockPageFilter) === String(p) ? 'selected' : ''}>第 ${p + 1} 页</option>`).join('')}</select>
@@ -1673,8 +1838,8 @@ function renderReviewTab() {
   const candidates = state.tasks.filter((t) => t.id !== task.id && t.status === 'succeeded' && t.sha256 === task.sha256);
   const others = state.tasks.filter((t) => t.id !== task.id && t.status === 'succeeded' && t.sha256 !== task.sha256);
   const refOptions = ['<option value="">不使用参考任务（仅单一来源）</option>']
-    .concat(candidates.map((t) => `<option value="${esc(t.id)}" ${state.referenceId === t.id ? 'selected' : ''}>${esc(t.filename)} · ${esc(t.tier_actual || t.tier)} · ${esc(t.parse_mode || '')} · ${esc(t.id)}（同源）</option>`))
-    .concat(others.length ? ['<optgroup label="其它文件（源文件不同，仅供参考）">'].concat(others.map((t) => `<option value="${esc(t.id)}" ${state.referenceId === t.id ? 'selected' : ''}>${esc(t.filename)} · ${esc(t.tier_actual || t.tier)} · ${esc(t.id)}</option>`)).concat(['</optgroup>']) : [])
+    .concat(candidates.map((t) => `<option value="${esc(t.id)}" ${state.referenceId === t.id ? 'selected' : ''}>${esc(t.filename)} · ${esc(t.backend_label || t.backend || 'MinerU')} · ${esc(t.tier_actual || t.tier)} · ${esc(t.parse_mode || '')} · ${esc(t.id)}（同源）</option>`))
+    .concat(others.length ? ['<optgroup label="其它文件（源文件不同，仅供参考）">'].concat(others.map((t) => `<option value="${esc(t.id)}" ${state.referenceId === t.id ? 'selected' : ''}>${esc(t.filename)} · ${esc(t.backend_label || t.backend || 'MinerU')} · ${esc(t.tier_actual || t.tier)} · ${esc(t.id)}</option>`)).concat(['</optgroup>']) : [])
     .join('');
   const profiles = (state.rulesDefault && state.rulesDefault.profiles) || {};
   const profileOpts = ['<option value="auto">自动识别档案</option>'].concat(Object.entries(profiles).map(([k, p]) => `<option value="${esc(k)}" ${state.profile === k ? 'selected' : ''}>${esc(p.label || k)}（${esc(k)}）</option>`)).join('');
@@ -1690,7 +1855,7 @@ function renderReviewTab() {
         <button class="btn tiny ghost" data-act="review-logic">查看完整判定逻辑</button>
       </div>
       <div class="review-controls" style="margin-top:10px">
-        <label class="field" style="flex:1 1 300px">参考任务（用于交叉印证；建议选同一文件的不同档位，如 standard 对 basic）
+        <label class="field" style="flex:1 1 300px">参考任务（用于交叉印证；可跨后端：同一源文件 SHA-256 相同的不同后端/档位任务，如 PaddleOCR-VL 对 MinerU standard 或 standard 对 basic）
           <select data-change="review-reference">${refOptions}</select>
         </label>
         <label class="field small-input">规则档案
@@ -1704,7 +1869,7 @@ function renderReviewTab() {
           <button class="btn ghost" data-act="review-logic">判定逻辑</button>
         </div>
       </div>
-      <div class="small muted" style="margin-top:8px">结构化来源：${stInfo}${candidates.length ? '' : ' · 未找到同源其它档位任务（可在左侧用另一档位重新解析同一文件以启用跨档位交叉印证）'}</div>
+      <div class="small muted" style="margin-top:8px">结构化来源：${stInfo}${candidates.length ? '' : ' · 未找到同源其它任务（可用另一后端/档位解析同一文件，或导入同源 IR，以启用跨后端/跨档位交叉印证）'}</div>
       <div id="review-rules-summary" class="small muted" style="margin-top:4px"></div>
       <details class="fold rules-config">
         <summary>规则配置（可编辑后用于本次复核，仅影响当前复核请求，不修改仓库文件）</summary>
@@ -1841,6 +2006,12 @@ function renderReviewFields(r) {
 }
 
 function renderReviewCells(r) {
+  if (!cellBboxSupported()) {
+    return `<div class="card" style="margin-top:12px">
+      <div class="section-title"><h3>单元格复核</h3><span class="muted small">已停用（该后端不提供单元格级坐标）</span></div>
+      <div class="notice warn">该后端不提供单元格级坐标（capabilities.cell_bbox=false）：单元格叠加、单元格浏览器、单元格复核与逐格对比已停用。请使用下方「非表格内容块复核」与跨来源块级对比；字段复核、提示词结构化与输出下载继续可用。</div>
+    </div>`;
+  }
   const primary = r.cells || [];
   const reference = r.reference_cells || [];
   const bucket = reference.length && (state.reviewBucket === 'reference' || primary.length === 0) ? 'reference' : 'primary';
@@ -1929,12 +2100,14 @@ function renderReviewBlocks(r) {
     if (human && human.action === 'modified') textHtml += `<div class="human-note">人工改为：<b>${esc(human.value)}</b>（原：${esc(shortText(b.text, 40))}）</div>`;
     if (isEditing) textHtml += `<div class="inline-edit"><textarea rows="2" data-edit-block="${esc(key)}">${esc(b.display_text ?? b.text)}</textarea><button class="btn tiny primary" data-act="block-edit-save" data-key="${esc(key)}">保存修改</button><button class="btn tiny ghost" data-act="block-edit-cancel">取消</button></div>`;
     const humanLine = human ? `<div class="human-note">人工：${esc({ confirmed: '已确认', modified: '已修改', flagged: '标记存疑' }[human.action] || human.action)}${human.reviewer ? ' · ' + esc(human.reviewer) : ''}${human.note ? ' · 备注：' + esc(human.note) : ''}</div>` : '';
+    const ms = (b.evidence || {}).model_signal;
+    const msLine = ms && ms.available ? `<div class="muted small" style="margin-top:2px">${esc(ms.note || '')}</div>` : '';
     const ownerTask = bucket === 'reference' && r.reference_task_id ? r.reference_task_id : '';
     return `<tr>
       <td>${badge(b.status)}</td>
       <td class="mono small nowrap"><span class="loc-chip" data-act="loc-jump" data-task="${esc(ownerTask)}" data-page="${b.page_idx}" data-origin="block" data-block="${esc(b.block_id)}">p${b.page_idx}·${esc(b.block_id)}</span><div class="muted">${esc(b.type_label || b.type)} · ${esc(b.role === 'primary' ? '主任务' : '参考任务')} · ${esc(b.tier || '')}${b.has_bbox === false ? ' · 无bbox' : ''}</div></td>
       <td>${textHtml}</td>
-      <td>${reasonsList(b.reasons, 6)}${humanLine}</td>
+      <td>${reasonsList(b.reasons, 6)}${humanLine}${msLine}</td>
       <td>
         <input type="text" class="note-input" data-note-block="${esc(key)}" placeholder="备注（可选）" value="${esc(noteVal)}" style="width:120px;padding:3px 6px;font-size:12px" />
         <div class="action-row" style="margin-top:4px">
@@ -1969,9 +2142,14 @@ function renderReviewBlocks(r) {
 
 function renderReviewDiff(r) {
   if (!r.diff) {
-    return `<div class="card" style="margin-top:12px"><div class="section-title"><h3>跨来源对比</h3></div><div class="notice">未选择参考任务：没有跨来源对比数据。可以在上方“参考任务”里选择同一文件用另一档位（如 standard 对 basic）解析出的任务，运行复核后进行表格/单元格交叉对比。</div></div>`;
+    return `<div class="card" style="margin-top:12px"><div class="section-title"><h3>跨来源对比</h3></div><div class="notice">未选择参考任务：没有跨来源对比数据。可以在上方“参考任务”里选择同一文件（SHA-256 相同）用另一后端/档位（如 PaddleOCR-VL 对 MinerU standard，或 standard 对 basic）解析出的任务，运行复核后进行表格/内容块交叉对比。</div></div>`;
   }
   const d = r.diff;
+  const cellSupported = cellBboxSupported();
+  const compareLevel = r.compare_level || d.compare_level || null;
+  const blockOnlyNotice = compareLevel === 'block_only'
+    ? `<div class="notice info small" style="margin-top:6px"><b>对比级别：仅块级对比</b> — 主任务或参考任务不提供单元格级坐标（capabilities.cell_bbox=false 或无 table_cells），因此未做单元格级逐格对比；已按非表格内容块（位置 IoU + 文本相似度）与表格 HTML 栅格文本做跨来源对比。</div>`
+    : '';
   const bd = d.blocks || null;
   let blocksHtml = '';
   if (bd && bd.stats) {
@@ -2006,7 +2184,7 @@ function renderReviewDiff(r) {
       const mism = (t.mismatches || []).map((m) => {
         const mCls = m.status === 'conflict' ? 'red' : (m.status === 'text_empty_mismatch' ? 'yellow' : 'yellow');
         const pCell = m.primary; const rCell = m.reference;
-        const focus = pCell ? `<button class="btn tiny soft-blue" data-act="locate-diff-cell" data-page="${p.page_idx}" data-table="${esc(String(p.table_index))}" data-row="${pCell.row}" data-col="${pCell.col}">定位主格</button>` : '';
+        const focus = pCell && cellSupported ? `<button class="btn tiny soft-blue" data-act="locate-diff-cell" data-page="${p.page_idx}" data-table="${esc(String(p.table_index))}" data-row="${pCell.row}" data-col="${pCell.col}">定位主格</button>` : '';
         return `<div class="mismatch-item">
           <div class="mm-head"><span class="badge ${mCls} small"><span class="ic">${mCls === 'red' ? '✕' : '!'}</span>${m.status === 'conflict' ? '冲突' : m.status === 'only_primary' ? '仅主任务' : m.status === 'only_reference' ? '仅参考' : '文本缺失差异'}</span>
             <span class="muted small">相似度 ${m.similarity}</span>
@@ -2034,7 +2212,8 @@ function renderReviewDiff(r) {
     return `<div style="margin-top:10px"><div class="section-title" style="margin-bottom:2px"><h4 style="font-size:13px">第 ${pg.page_idx + 1} 页</h4>${tlLine}</div>${tableCards}</div>`;
   }).join('');
   return `<div class="card" style="margin-top:12px">
-    <div class="section-title"><h3>跨来源对比（表格 / 单元格 / 非表格内容块）</h3><span class="muted small">配对 ${d.summary.tables_paired} 张表 · 逐格对齐 ${d.summary.grids_aligned} · 网格不一致 ${d.summary.grids_mismatched} · 对比 ${d.summary.cells_compared} 格 · 一致 ${d.summary.agree} · 冲突 ${d.summary.conflict} · 仅主 ${d.summary.only_primary} · 仅参考 ${d.summary.only_reference}</span></div>
+    <div class="section-title"><h3>跨来源对比（表格 / 单元格 / 非表格内容块）</h3><span class="muted small">${compareLevel === 'block_only' ? '仅块级对比 · ' : (compareLevel === 'cell_and_block' ? '单元格级 + 块级对比 · ' : '')}配对 ${d.summary.tables_paired} 张表 · 逐格对齐 ${d.summary.grids_aligned} · 网格不一致 ${d.summary.grids_mismatched} · 对比 ${d.summary.cells_compared} 格 · 一致 ${d.summary.agree} · 冲突 ${d.summary.conflict} · 仅主 ${d.summary.only_primary} · 仅参考 ${d.summary.only_reference}</span></div>
+    ${blockOnlyNotice}
     <ul class="plan-list small muted">${(d.notes || []).map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
     ${pagesHtml || '<div class="notice">两份任务中都没有识别到表格，无可对比的表格内容。</div>'}
     ${blocksHtml}
@@ -2167,6 +2346,7 @@ function renderOutputTab() {
       <div class="kv">
         <dt>文件</dt><dd>${esc(t.filename)}（${fmtBytes(t.size_bytes)}）</dd>
         <dt>任务 ID</dt><dd><code>${esc(t.id)}</code> · 目录 <code>.orca/workbench/${esc(t.id)}/</code></dd>
+        <dt>识别后端</dt><dd>${backendChip(t)} 档位 <b>${esc(t.tier_actual || t.tier)}</b>${t.ir_import ? ' · 导入已有 IR（不重新识别）' : ''}${t.capabilities ? ` · 单元格级定位：${t.capabilities.cell_bbox ? '支持' : '不支持'} · 置信度：${esc(CONFIDENCE_TEXT[t.capabilities.confidence || 'none'] || '—')}` : ''}</dd>
         <dt>实际执行</dt><dd>档位 <b>${esc(t.tier_actual || t.tier)}</b>${t.tier_actual && t.tier_actual !== t.tier ? `（请求 ${esc(t.tier)}）` : ''} · parse_mode <b>${esc(t.parse_mode || '—')}</b> · ${s.pages ?? '?'} 页 · 表格 ${s.tables ?? '?'} · 单元格 ${s.cells ?? 0}（${esc(s.cells_label || s.cell_source || '无单元格坐标')}） · 非表格内容块 ${s.blocks ?? 0}${s.blocks_by_type ? '（' + esc(Object.entries(s.blocks_by_type).map(([k, n]) => `${k}:${n}`).join('、')) + '）' : ''}</dd>
         <dt>耗时</dt><dd>${fmtMs(t.elapsed_ms)}${t.queue_ms != null ? `（排队 ${fmtMs(t.queue_ms)}）` : ''}</dd>
         <dt>源文件 SHA-256</dt><dd class="mono small">${esc(t.sha256 || '')}</dd>
@@ -2183,6 +2363,7 @@ function renderOutputTab() {
     <div class="card" style="margin-top:12px">
       <div class="section-title"><h3>下载中心</h3><span class="muted small">与原版输出兼容（markdown / middle_json / structured_content），另提供单元格与结构化 JSON、执行记录</span></div>
       <div class="download-grid">
+        ${dl(`/api/tasks/${t.id}/files/ocr_ir`, 'ocr_ir.json', '公共识别 IR（ocr-ir/1：backend / capabilities / pages / blocks / tables / table_cells；跨后端对比与追溯）', byKey.ocr_ir && byKey.ocr_ir.exists, byKey.ocr_ir && byKey.ocr_ir.size)}
         ${dl(`/api/tasks/${t.id}/files/markdown`, 'markdown.md', '原始 Markdown 输出（含表格 HTML）', byKey.markdown && byKey.markdown.exists, byKey.markdown && byKey.markdown.size)}
         ${dl(`/api/tasks/${t.id}/files/middle_json`, 'middle_json.json', 'Middle JSON 2.1（含 extensions.mineru_table_cells）', byKey.middle_json && byKey.middle_json.exists, byKey.middle_json && byKey.middle_json.size)}
         ${dl(`/api/tasks/${t.id}/files/structured_content`, 'structured_content.json', '结构化内容输出', byKey.structured_content && byKey.structured_content.exists, byKey.structured_content && byKey.structured_content.size)}
@@ -2290,19 +2471,27 @@ function stepsHtml(steps) {
 }
 
 function eventCard(ev) {
-  const kindLabel = { parse: '解析', prompt: '提示词结构化', review: '复核' }[ev.kind] || ev.kind;
+  const kindLabel = { parse: '解析', import: '导入 IR', prompt: '提示词结构化', review: '复核' }[ev.kind] || ev.kind;
   const status = ev.status === 'succeeded' || ev.status === 'ok' ? 'green' : ev.status === 'failed' ? 'red' : 'neutral';
   const icon = status === 'green' ? '✓' : status === 'red' ? '✕' : '·';
   const plan = ev.plan || {};
   const actualBits = [];
-  if (ev.kind === 'parse' && ev.actual) { actualBits.push(`请求 ${ev.actual.tier_requested} → 实际 ${ev.actual.tier_actual || '?'} · parse_mode=${ev.actual.parse_mode || '?'} · 单元格来源 ${ev.actual.cell_source || '无'}`); if (ev.actual.elapsed_ms != null) actualBits.push(`耗时 ${fmtMs(ev.actual.elapsed_ms)}`); }
+  if (ev.kind === 'parse' && ev.actual) { if (ev.actual.backend) actualBits.push(`后端 ${ev.actual.backend_label || ev.actual.backend}`); actualBits.push(`请求 ${ev.actual.tier_requested} → 实际 ${ev.actual.tier_actual || '?'} · parse_mode=${ev.actual.parse_mode || '?'} · 单元格来源 ${ev.actual.cell_source || '无'}`); if (ev.actual.elapsed_ms != null) actualBits.push(`耗时 ${fmtMs(ev.actual.elapsed_ms)}`); }
+  if (ev.kind === 'import' && ev.actual) actualBits.push(`后端 ${ev.actual.backend_label || ev.actual.backend} · 导入 ${ev.actual.pages ?? '?'} 页 · ${ev.actual.blocks ?? '?'} 块 · ${ev.actual.tables ?? '?'} 表 · ${ev.actual.cells ?? 0} 单元格（不重新识别）`);
   if (ev.kind === 'prompt' && ev.actual) actualBits.push(ev.mode === 'llm' ? `LLM 尝试 ${ev.actual.attempts ?? '?'} 次 · 校验${ev.actual.validation_ok ? '通过' : '未通过'} · 引用核验 ${ev.actual.evidence_verified ?? 0}/${ev.actual.evidence_quotes ?? 0}` : `离线来源 ${ev.actual.evidence ?? 0} 条 · 未解析 ${ev.actual.unresolved ?? 0} 项`);
   if (ev.kind === 'review' && ev.actual) { const s = ev.actual.summary || {}; actualBits.push(`字段 绿${(s.fields || {}).green || 0}/黄${(s.fields || {}).yellow || 0}/红${(s.fields || {}).red || 0} · 主单元格 绿${(s.cells || {}).green || 0}/黄${(s.cells || {}).yellow || 0}/红${(s.cells || {}).red || 0} · 档案 ${ev.actual.profile || ''}`); }
+  const planBits = plan.mode || plan.tier || plan.backend
+    ? (ev.kind === 'parse'
+      ? `${esc(plan.backend_label || plan.backend || 'MinerU')} · ${esc(plan.tier_label || plan.tier || '')}（${plan.uses_vlm ? '使用 VLM' : '不使用 VLM'}）· ${esc(plan.page_range || '')} · ocr_mode=${esc(plan.ocr_mode || '')} → 预计 ${esc(plan.expected_parse_mode || '')}`
+      : ev.kind === 'import'
+        ? `${esc(plan.backend_label || plan.backend || 'MinerU')} · ${esc(plan.tier_label || plan.tier || '')} · 导入已有 IR（${esc((plan.ir && plan.ir.stats && JSON.stringify(plan.ir.stats)) || '')}）`
+        : `${esc(plan.mode === 'llm' ? 'LLM 模式' : '离线模板')} · 上下文预算 ${esc(String((plan.context || {}).budget_chars ?? ''))} 字符 · 实际 ${esc(String((plan.context || {}).total_chars ?? ''))} 字符`)
+    : '';
   const devs = ev.deviations || [];
   return `<div class="plan-card">
-    <div class="pc-title"><span class="badge ${status} small"><span class="ic">${icon}</span>${esc(kindLabel)}</span><span class="muted small">${esc(fmtTime(ev.at))}</span>${ev.run_id ? `<span class="muted small mono">${esc(ev.run_id)}</span>` : ''}</div>
+    <div class="pc-title"><span class="badge ${status} small"><span class="ic">${icon}</span>${esc(kindLabel)}</span><span class="muted small">${esc(fmtTime(ev.at))}</span>${ev.run_id ? `<span class="muted small mono">${esc(ev.run_id)}</span>` : ''}${ev.backend ? backendChip({ backend: ev.backend }) : ''}</div>
     ${actualBits.length ? `<div class="small" style="margin-bottom:4px">${esc(actualBits.join(' · '))}</div>` : ''}
-    ${plan.mode || plan.tier ? `<div class="small muted">方案：${ev.kind === 'parse' ? `${esc(plan.tier_label || plan.tier || '')}（${plan.uses_vlm ? '使用 VLM' : '不使用 VLM'}）· ${esc(plan.page_range || '')} · ocr_mode=${esc(plan.ocr_mode || '')} → 预计 ${esc(plan.expected_parse_mode || '')}` : `${esc(plan.mode === 'llm' ? 'LLM 模式' : '离线模板')} · 上下文预算 ${esc(String((plan.context || {}).budget_chars ?? ''))} 字符 · 实际 ${esc(String((plan.context || {}).total_chars ?? ''))} 字符`}</div>` : ''}
+    ${planBits ? `<div class="small muted">方案：${planBits}</div>` : ''}
     ${plan.summary ? `<div class="small" style="white-space:pre-wrap;margin:4px 0">${esc(plan.summary)}</div>` : ''}
     ${devs.length ? `<div class="notice warn small" style="margin-top:4px"><b>偏差/说明：</b><ul class="dev-list">${devs.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></div>` : ''}
     ${(ev.steps || []).length ? `<details class="fold"><summary>步骤与耗时（${ev.steps.length}）</summary>${stepsHtml(ev.steps)}</details>` : ''}
@@ -2351,6 +2540,9 @@ function renderDrawer() {
       <div class="pc-title">📋 解析执行方案 <span class="chip tier">${esc(plan.tier_label || plan.tier || '')}</span><span class="muted small">${esc(fmtTime(plan.created_at))}</span></div>
       <div class="notice info small" style="white-space:pre-wrap">${esc(plan.summary || '')}</div>
       <div class="kv" style="margin-top:8px">
+        <dt>识别后端 / 档位</dt><dd><b>${esc(plan.backend_label || plan.backend || 'MinerU')}</b> · ${esc(plan.tier_label || plan.tier || '')}</dd>
+        <dt>后端能力</dt><dd>${capabilityBadgesHtml(plan.capabilities)}</dd>
+        ${(plan.degradations || []).length ? `<dt>预期降级项</dt><dd><ul class="plan-list small">${plan.degradations.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></dd>` : ''}
         <dt>引擎</dt><dd>${esc((plan.engines || []).join('；'))}${plan.uses_vlm ? ' · 使用 VLM' : ' · 不使用 VLM'}</dd>
         <dt>页码范围</dt><dd>${esc(plan.page_range || '全部页')}</dd>
         <dt>OCR 模式</dt><dd>${esc(plan.ocr_mode || '')} → 预计 ${esc(plan.expected_parse_mode || '')}：${esc(plan.parse_mode_reason || '')}</dd>
@@ -2362,6 +2554,7 @@ function renderDrawer() {
       <div class="pc-title">⚙ 实际执行对照 ${parseActual ? `<span class="badge ${parseActual.status === 'succeeded' ? 'green' : parseActual.status === 'failed' ? 'red' : 'neutral'} small"><span class="ic">${parseActual.status === 'succeeded' ? '✓' : parseActual.status === 'failed' ? '✕' : '·'}</span>${esc(TASK_STATUS_LABEL[parseActual.status] || parseActual.status || '')}</span>` : ''}</div>
       ${parseActual ? `
         <div class="kv">
+          <dt>识别后端</dt><dd><b>${esc(parseActual.actual.backend_label || parseActual.actual.backend || 'MinerU')}</b>${parseActual.actual.capabilities ? ` · 单元格级定位 ${parseActual.actual.capabilities.cell_bbox ? '支持' : '不支持'} · 置信度 ${esc(CONFIDENCE_SAFE(parseActual.actual.capabilities.confidence))}` : ''}</dd>
           <dt>请求 → 实际档位</dt><dd>${esc(parseActual.actual.tier_requested || '')} → <b>${esc(parseActual.actual.tier_actual || '未执行')}</b></dd>
           <dt>实际 parse_mode</dt><dd><b>${esc(parseActual.actual.parse_mode || '—')}</b></dd>
           <dt>页 / 表 / 单元格</dt><dd>${esc(String(parseActual.actual.pages ?? '—'))} 页 · ${esc(String(parseActual.actual.tables ?? '—'))} 表 · ${esc(String(parseActual.actual.cells ?? '—'))} 格（来源 ${esc(parseActual.actual.cell_source || '无')}）</dd>
@@ -2545,6 +2738,7 @@ async function handleAction(act, el, ev) {
     case 'locate-diff-cell': {
       // 在主任务页图上按 table + row/col 定位（优先找对应单元格 id）
       const pageIdx = Number(el.dataset.page); const table = el.dataset.table; const row = Number(el.dataset.row); const col = Number(el.dataset.col);
+      if (!cellBboxSupported()) { state.pageIdx = pageIdx; state.tableFilter = String(table); state.tablePanelKey = `${pageIdx}:${table}`; state.tabScroll.locate = null; switchTab('locate'); toast('该后端不提供单元格级坐标，已切到对应表格（块级/HTML 只读浏览）', 'info'); return; }
       const cell = ((state.view && state.view.cells) || []).find((c) => c.page_idx === pageIdx && String(c.table_index) === String(table) && c.row === row && c.col === col);
       if (cell) focusCell(cell.id, pageIdx, table); else { state.pageIdx = pageIdx; state.tableFilter = String(table); switchTab('locate'); toast('主任务该位置没有单元格块（仅整表 HTML），已切到对应表格', 'info'); }
       return;
@@ -2560,10 +2754,10 @@ async function handleChange(kind, el) {
     case 'table-panel': { state.tablePanelKey = el.value; const [p, t] = el.value.split(':'); state.pageIdx = Number(p); const tb = (state.view.tables || []).find((x) => `${x.page_idx}:${x.table_index}` === el.value); if (tb) state.tablePanelKey = `${tb.page_idx}:${tb.table_index}`; state.tabScroll.locate = null; renderLocate(); return; }
     case 'page-select': { state.pageIdx = Number(el.value); state.selectedCellId = null; state.selectedBlockId = null; state.tabScroll.locate = null; renderLocate(); return; }
     case 'content-mode': { state.tabScroll.locate = null;
-      state.contentMode = el.value;
-      if (el.value === 'all') { state.showTables = true; state.showCells = true; state.showBlocks = true; }
-      else if (el.value === 'cells') { state.showTables = true; state.showCells = true; state.showBlocks = false; }
-      else if (el.value === 'blocks') { state.showTables = false; state.showCells = false; state.showBlocks = true; }
+      state.contentMode = (el.value === 'cells' && !cellBboxSupported()) ? 'all' : el.value;
+      if (state.contentMode === 'all') { state.showTables = true; state.showCells = true; state.showBlocks = true; }
+      else if (state.contentMode === 'cells') { state.showTables = true; state.showCells = true; state.showBlocks = false; }
+      else if (state.contentMode === 'blocks') { state.showTables = false; state.showCells = false; state.showBlocks = true; }
       state.tabScroll.locate = null;
       renderLocate(); return;
     }
@@ -2573,7 +2767,7 @@ async function handleChange(kind, el) {
     case 'block-status-filter': { state.blockStatusFilter = el.value; refreshBlockList(); return; }
     case 'table-filter': { state.tableFilter = el.value; if (el.value !== 'all') { const t = (state.view.tables || []).find((x) => String(x.table_index) === String(el.value)); if (t) { state.pageIdx = t.page_idx; state.tablePanelKey = `${t.page_idx}:${t.table_index}`; } } state.tabScroll.locate = null; renderLocate(); return; }
     case 'toggle-tables': { state.showTables = el.checked; if (el.checked && state.contentMode === 'blocks') state.contentMode = 'all'; state.tabScroll.locate = null; renderLocate(); return; }
-    case 'toggle-cells': { state.showCells = el.checked; if (el.checked && state.contentMode === 'blocks') state.contentMode = 'all'; state.tabScroll.locate = null; renderLocate(); return; }
+    case 'toggle-cells': { if (!cellBboxSupported()) return; state.showCells = el.checked; if (el.checked && state.contentMode === 'blocks') state.contentMode = 'all'; state.tabScroll.locate = null; renderLocate(); return; }
     case 'toggle-status-color': { state.colorByStatus = el.checked; state.tabScroll.locate = null; renderLocate(); return; }
     case 'zoom': { state.zoom = Number(el.value) / 100; state.tabScroll.locate = null; renderLocate(); return; }
     case 'pf-profile': { state.promptForm.profile = el.value; state.promptForm.profileTouched = true; return; }

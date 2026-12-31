@@ -101,12 +101,16 @@ class Corpus:
         text_layer_pdf_pages: list[int] | None = None,
         blocks_payload: dict[str, Any] | None = None,
         source: str = "primary",
+        backend: str = "mineru",
+        capabilities: dict[str, Any] | None = None,
     ) -> None:
         self.task_id = task_id
         self.tier = tier
         self.parse_mode = parse_mode
         self.file_suffix = file_suffix
         self.source = source
+        self.backend = backend or "mineru"
+        self.capabilities = capabilities if isinstance(capabilities, dict) else {}
         self.cells_payload = cells_payload
         self.middle_json = middle_json
         self.markdown = markdown or ""
@@ -433,23 +437,50 @@ def build_corpus(
 ) -> Corpus:
     """读取任务产物并构建语料（含可选的 PDF 文本层）。"""
     output_dir = task_dir / "output"
-    middle_json = load_middle_json(output_dir)
-    cells_payload = load_cells(task_dir, middle_json)
-    blocks_payload: dict[str, Any] | None = None
-    if isinstance(middle_json, dict):
-        try:
-            from .blocks import build_document_blocks_payload
+    from .ir_artifacts import blocks_payload_from_ir, cells_payload_from_ir, is_ir_backed, load_task_ir
+    from .ocr_ir import normalize_capabilities
 
-            blocks_payload = build_document_blocks_payload(str(task_meta.get("id") or ""), middle_json)
-        except Exception:  # noqa: BLE001
-            blocks_payload = None
+    backend_id = str(task_meta.get("backend") or "mineru")
+    ir_backed = is_ir_backed(task_meta)
+    ir: dict[str, Any] | None = None
+    middle_json = load_middle_json(output_dir)
+    capabilities: dict[str, Any] = {}
+    blocks_payload: dict[str, Any] | None = None
+    if ir_backed:
+        ir, _errors = load_task_ir(task_dir)
+        if ir is not None:
+            backend_id = str((ir.get("backend") or {}).get("id") or backend_id)
+            capabilities = normalize_capabilities(ir.get("capabilities"))
+            cells_payload = cells_payload_from_ir(ir)
+            blocks_payload = blocks_payload_from_ir(ir, str(task_meta.get("id") or ""))
+        else:
+            cells_payload = {"cells": [], "tables": [], "source": None, "source_files": [], "reason": "任务缺少可读的 output/ocr_ir.json", "warnings": [], "stats": {"cell_count": 0, "table_count": 0, "tables_with_cells": 0}}
+            blocks_payload = {"blocks": [], "stats": {}}
+        middle_json = None
+    else:
+        cells_payload = load_cells(task_dir, middle_json)
+        capabilities = normalize_capabilities(task_meta.get("capabilities"))
+        if isinstance(middle_json, dict):
+            try:
+                from .blocks import build_document_blocks_payload
+
+                blocks_payload = build_document_blocks_payload(str(task_meta.get("id") or ""), middle_json)
+            except Exception:  # noqa: BLE001
+                blocks_payload = None
     markdown = _read_text(output_dir / "markdown.md")
     ext_mineru = {}
     if isinstance(middle_json, dict) and isinstance(middle_json.get("extensions"), dict):
         ext_mineru = middle_json["extensions"].get("mineru") or {}
-    tier = str(task_meta.get("tier") or ext_mineru.get("tier") or "")
-    parse_mode = str(ext_mineru.get("parse_mode") or "")
-    suffix = str(task_meta.get("file_suffix") or "").lower()
+    tier = str(task_meta.get("tier_actual") or task_meta.get("tier") or ext_mineru.get("tier") or "")
+    if ir is not None:
+        tier = str(task_meta.get("tier_actual") or task_meta.get("tier") or (ir.get("backend") or {}).get("profile") or "")
+        backend_id = str((ir.get("backend") or {}).get("id") or backend_id)
+    parse_mode = str(task_meta.get("parse_mode") or ext_mineru.get("parse_mode") or ("ocr" if ir_backed else ""))
+    suffix = str(task_meta.get("file_suffix") or task_meta.get("suffix") or "").lower()
+    if not suffix:
+        source_name = str(task_meta.get("filename") or (ir or {}).get("source", {}).get("file") or "")
+        if "." in source_name:
+            suffix = source_name.rsplit(".", 1)[-1].lower()
     text_layer_pages: dict[int, str] = {}
     pdf_pages: list[int] = []
     if include_text_layer and suffix == "pdf":
@@ -460,6 +491,8 @@ def build_corpus(
                 pdf_indices = pdf_page_indices(source_path, task_meta.get("page_range") or "")
                 pdf_pages = pdf_indices
                 page_ids = [p.get("page_idx") for p in ((middle_json or {}).get("pages") or []) if isinstance(p, dict)]
+                if not page_ids and ir is not None:
+                    page_ids = [int(p.get("index", i)) for i, p in enumerate(ir.get("pages") or []) if isinstance(p, dict)]
                 if not page_ids:
                     page_ids = list(range(len(pdf_indices)))
                 for order, page_idx in enumerate(page_ids):
@@ -477,4 +510,6 @@ def build_corpus(
         text_layer_pdf_pages=pdf_pages,
         blocks_payload=blocks_payload,
         source=source,
+        backend=backend_id,
+        capabilities=capabilities,
     )

@@ -33,7 +33,12 @@
         </div>
         <div id="upload-queue" class="upload-queue"></div>
         <div class="form-grid">
-          <label class="field">解析档位
+          <label class="field">识别后端
+            <select id="backend-select">
+              <option value="mineru" selected>MinerU（内置管线）</option>
+            </select>
+          </label>
+          <label class="field">档位 / 配置
             <select id="tier-select">
               <option value="basic" selected>basic · 中（有单元格坐标，ONNX+TSR）</option>
               <option value="standard">standard · 高（VLM + 附加单元格）</option>
@@ -53,8 +58,19 @@
           </label>
           <label class="checkbox"><input id="force-ocr" type="checkbox" /> 强制 OCR（忽略 PDF 文本层）</label>
         </div>
+        <div id="backend-caps" class="backend-caps"></div>
         <button id="btn-upload" class="btn primary block">上传并生成执行方案</button>
-        <p class="hint">上传后会先展示「本次执行方案」，确认后才真正开始解析；解析跑在独立子进程，输出落到 <code>.orca/workbench/&lt;任务id&gt;</code>。</p>
+        <p class="hint">上传后会先展示「本次执行方案」（含识别后端、档位、能力矩阵与预期降级项），确认后才真正开始解析；解析跑在独立子进程，输出落到 <code>.orca/workbench/&lt;任务id&gt;</code>。</p>
+        <details class="fold ir-import">
+          <summary>导入已有 IR（本地目录，联调/降级演示）</summary>
+          <div class="form-grid">
+            <label class="field">ocr_ir.json 所在目录或文件路径
+              <input id="ir-import-path" type="text" placeholder="如 workbench/tests/fixtures/paddleocr_vl_fixture" autocomplete="off" />
+            </label>
+          </div>
+          <button id="btn-import-ir" class="btn ghost block">导入 IR 为预览任务（不重新识别）</button>
+          <p class="hint">读取本地目录中的 ocr_ir.json（ocr-ir/1）及页面图/页面图路径，校验后作为只读任务打开；不运行任何识别模型。</p>
+        </details>
       </section>
 
       <section class="card tasks-card">
@@ -105,7 +121,7 @@
         <div id="progress-bar" class="progress hidden"><div class="progress-inner"></div><span class="progress-text"></span></div>
 
         <nav class="tabs" id="tabs">
-          <button data-tab="locate" class="tab active">① 单元格定位</button>
+          <button data-tab="locate" class="tab active">① 定位（单元格 / 内容块）</button>
           <button data-tab="prompt" class="tab">② 提示词结构化 JSON</button>
           <button data-tab="review" class="tab">③ 复核对比与置信度</button>
           <button data-tab="output" class="tab">④ 输出与下载</button>

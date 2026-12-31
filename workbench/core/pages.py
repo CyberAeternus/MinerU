@@ -276,13 +276,27 @@ def page_metas(task_dir: Path, task_meta: dict[str, Any], middle_json: dict[str,
 
 
 def render_page_image(task_dir: Path, task_meta: dict[str, Any], page_idx: int) -> bytes | None:
-    """返回指定页的 PNG 字节（首选缓存）；无法渲染返回 None。"""
+    """返回指定页的 PNG 字节（首选缓存）；无法渲染返回 None。
+
+    IR 任务（非 MinerU 后端或导入的 IR）优先读取 output/ocr_ir.json 的 pages[].image。
+    """
     cache_path = task_dir / "pages" / f"page_{page_idx}.png"
     if cache_path.exists() and cache_path.stat().st_size > 0:
         try:
             return cache_path.read_bytes()
         except OSError:
             pass
+    backend = str((task_meta or {}).get("backend") or "mineru")
+    if backend != "mineru" or bool((task_meta or {}).get("ir_import")):
+        try:
+            from .ir_artifacts import read_ir_page_image
+
+            data = read_ir_page_image(task_dir, page_idx)
+        except Exception:  # noqa: BLE001 - IR 页图读取失败按无页图处理
+            data = None
+        if data:
+            return data
+        return None
     source_path = Path(task_meta.get("source_path") or "")
     if not source_path.exists():
         return None

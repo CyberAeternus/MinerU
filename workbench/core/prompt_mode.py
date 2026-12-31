@@ -89,7 +89,7 @@ def build_context(
                 pass
     header_lines = [
         f"文件：{task_meta.get('filename') or task_meta.get('original_filename') or ''}",
-        f"解析档位：{corpus.tier or task_meta.get('tier') or '未知'}；解析模式：{corpus.parse_mode or '未知'}；页数：{len(page_ids) or len(pages)}",
+        f"识别后端：{corpus.backend or 'mineru'}；解析档位：{corpus.tier or task_meta.get('tier') or '未知'}；解析模式：{corpus.parse_mode or '未知'}；页数：{len(page_ids) or len(pages)}",
     ]
     size_parts: list[str] = []
     for page_id in page_ids[:40]:
@@ -448,7 +448,7 @@ def _base_plan(mode: str, task_meta: dict[str, Any], corpus: Corpus, context: di
         "kind": "prompt",
         "mode": mode,
         "created_at": now_iso(),
-        "task": {"task_id": task_meta.get("id"), "filename": task_meta.get("filename"), "tier": corpus.tier, "parse_mode": corpus.parse_mode},
+        "task": {"task_id": task_meta.get("id"), "filename": task_meta.get("filename"), "backend": corpus.backend, "tier": corpus.tier, "parse_mode": corpus.parse_mode},
         "prompt": prompt,
         "target": target,
         "context": {

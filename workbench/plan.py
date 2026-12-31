@@ -160,23 +160,51 @@ def build_parse_plan(
     page_range: str | None,
     ocr_mode: str,
     size_bytes: int | None = None,
+    backend: str = "mineru",
 ) -> dict[str, Any]:
     """生成解析执行方案（解析开始前写入 plan.json 并展示给用户）。"""
-    tier_info = TIER_INFO.get(tier) or TIER_INFO["standard"]
+    from .backends import backend_label, describe_capabilities, get_backend, profile_capabilities, profile_degradations
+
+    backend_id = (backend or "mineru").strip().lower() or "mineru"
+    spec = get_backend(backend_id) or {
+        "id": backend_id, "label": backend_label(backend_id), "description": "", "profiles": [],
+        "available": False, "unavailable_reason": f"未知识别后端：{backend_id}", "configure_hint": "",
+    }
+    profile_info = next((p for p in spec.get("profiles") or [] if str(p.get("id")) == str(tier)), None)
+    capabilities = profile_capabilities(backend_id, tier)
+    degradations = profile_degradations(backend_id, tier)
     probe = probe_document(source_path, suffix, page_range)
-    parse_mode_expected, mode_reason = expected_parse_mode(tier, ocr_mode, probe)
+    if backend_id == "mineru":
+        tier_info = TIER_INFO.get(tier) or TIER_INFO["standard"]
+        parse_mode_expected, mode_reason = expected_parse_mode(tier, ocr_mode, probe)
+    else:
+        tier_info = {
+            "label": str((profile_info or {}).get("label") or f"{spec['label']} · {tier}"),
+            "engines": [f"外部适配器（{spec['label']}，子进程 CLI）：{spec.get('description') or ''}"],
+            "uses_vlm": bool((profile_info or {}).get("uses_vlm", True)),
+            "uses_structure_model": False,
+            "cell_path": str((profile_info or {}).get("cell_path") or ""),
+            "description": str((profile_info or {}).get("description") or ""),
+        }
+        parse_mode_expected, mode_reason = "ocr", f"{spec['label']} 外部适配器识别（OCR/VL），不按 PDF 文本层自动分流；ocr_mode 仅作记录。"
     notes: list[str] = []
+    if backend_id != "mineru":
+        if not spec.get("available"):
+            notes.append(f"识别后端当前不可用：{spec.get('unavailable_reason') or '未配置'}。{spec.get('configure_hint') or ''}".strip())
+        else:
+            notes.append(f"识别后端 {spec['label']} 通过外部适配器子进程执行，产出 output/ocr_ir.json（ocr-ir/1）后由工作台读入并校验。")
     if suffix != "pdf" and tier != "flash":
         if suffix in ("png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "jp2"):
             notes.append("图片输入：按图片档位执行（flash 走 Flash OCR，其余档位按所选档位处理）。")
         else:
             notes.append("非 PDF/图片格式（Office/HTML/CSV/EPUB/OFD 等）：按仓库约定固定使用 Flash 原生解析。")
-    if tier in ("standard", "advanced"):
-        notes.append("VLM 档表格默认只有整表 HTML；单元格叠加依赖输出目录中附加的 *table_cells*.json（若有）。")
-    if tier == "basic":
-        notes.append("basic 档的表格单元格坐标来自 UNet/LynxTSR 表结构模型，写入 extensions.mineru_table_cells。")
-    if tier == "flash":
-        notes.append("flash 档不产出单元格坐标。")
+    if backend_id == "mineru":
+        if tier in ("standard", "advanced"):
+            notes.append("VLM 档表格默认只有整表 HTML；单元格叠加依赖输出目录中附加的 *table_cells*.json（若有）。")
+        if tier == "basic":
+            notes.append("basic 档的表格单元格坐标来自 UNet/LynxTSR 表结构模型，写入 extensions.mineru_table_cells。")
+        if tier == "flash":
+            notes.append("flash 档不产出单元格坐标。")
     page_desc = "全部页" if not page_range else page_range
     if probe.get("selected_labels"):
         page_desc = f"{page_desc}（实际 {probe['selected_labels']}）"
@@ -184,6 +212,12 @@ def build_parse_plan(
         "kind": "parse",
         "task_id": task_id,
         "created_at": _now(),
+        "backend": backend_id,
+        "backend_label": spec["label"],
+        "profile": tier,
+        "capabilities": capabilities,
+        "capability_badges": describe_capabilities(capabilities),
+        "degradations": degradations,
         "input": {
             "filename": filename,
             "suffix": suffix,
@@ -194,7 +228,7 @@ def build_parse_plan(
             "pdf_text_layer_chars": probe.get("text_layer_chars"),
             "scanned": probe.get("scanned"),
         },
-        "requested": {"tier": tier, "page_range": page_range or "", "ocr_mode": ocr_mode},
+        "requested": {"backend": backend_id, "tier": tier, "page_range": page_range or "", "ocr_mode": ocr_mode},
         "tier": tier,
         "tier_label": tier_info["label"],
         "engines": list(tier_info["engines"]),
@@ -207,31 +241,113 @@ def build_parse_plan(
         "cell_path": tier_info["cell_path"],
         "notes": notes,
         "outputs": [
+            "output/ocr_ir.json（公共识别 IR ocr-ir/1）",
             "output/markdown.md",
-            "output/middle_json.json（含 extensions.mineru_table_cells，若该档位产出）",
-            "output/structured_content.json",
+            "output/middle_json.json（含 extensions.mineru_table_cells，若该档位产出；外部后端不产出）",
+            "output/structured_content.json（MinerU 管线产物）",
             "output/images/（表格/公式/图表裁图，如有）",
             "plan.json（本方案）/ run_log.json（实际执行与耗时）/ task.log（进程日志）",
         ],
         "steps_plan": [
             {"step": "校验上传文件并保存副本", "expected": "扩展名/大小合法，复制到 input/"},
-            {"step": f"启动解析子进程（tier={tier}, ocr_mode={ocr_mode}, pages={page_range or 'all'}）", "expected": f"预计 parse_mode={parse_mode_expected}"},
-            {"step": "写出 Markdown / Middle JSON / Structured Content / images", "expected": "ParseResult.save 产物"},
-            {"step": "加载单元格（middle_json 扩展 → 附加 *table_cells*.json）", "expected": "basic 预期来自 middle_json 扩展；VLM 档预期无坐标或来自附加文件"},
+            (
+                {"step": f"启动解析子进程（backend=mineru, tier={tier}, ocr_mode={ocr_mode}, pages={page_range or 'all'}）", "expected": f"预计 parse_mode={parse_mode_expected}"}
+                if backend_id == "mineru"
+                else {"step": f"启动外部适配器子进程（backend={backend_id}, profile={tier}, pages={page_range or 'all'}）", "expected": "写出 output/ocr_ir.json 并通过契约校验"}
+            ),
+            {"step": "写出 Markdown / Middle JSON / Structured Content / images", "expected": "ParseResult.save 产物（外部后端为 IR + 页面图）"},
+            {"step": "加载单元格（middle_json 扩展 → 附加 *table_cells*.json → ocr_ir.json）", "expected": "按后端能力矩阵决定是否有单元格坐标"},
             {"step": "渲染原始页图并换算坐标（source transforms）", "expected": "生成页图缓存与 bbox 叠加"},
         ],
         "deviations": [],
     }
+    if backend_id != "mineru":
+        plan["adapter"] = {
+            "env_var": "WORKBENCH_PADDLE_ADAPTER_CMD" if backend_id == "paddleocr_vl" else "",
+            "available": bool(spec.get("available")),
+            "reason": spec.get("unavailable_reason") or "",
+            "command": spec.get("adapter_command") or "",
+            "hint": spec.get("configure_hint") or "",
+        }
     body = "\n".join(
         [
             f"任务 {task_id} · {filename}",
-            f"档位：{tier_info['label']}（{'使用 VLM' if tier_info['uses_vlm'] else '不使用 VLM'}）",
+            f"识别后端：{spec['label']} · {tier_info['label']}（{'使用 VLM' if tier_info['uses_vlm'] else '不使用 VLM'}）",
+            f"档位：{tier_info['label']}",
             f"页码：{page_desc}；OCR 模式：{ocr_mode} → 预计 {parse_mode_expected}",
             f"单元格来源：{tier_info['cell_path']}",
         ]
     )
     plan["summary"] = body
     plan["logic"] = PARSE_LOGIC
+    return plan
+
+
+def build_import_plan(
+    *,
+    task_id: str,
+    filename: str,
+    backend_id: str,
+    backend_label: str,
+    profile: str,
+    capabilities: dict[str, Any],
+    degradations: list[str],
+    source_file: str,
+    sha256: str,
+    page_count: int,
+    copied_pages: list[str],
+    ir_stats: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """生成“导入已有 IR”任务的执行方案（plan.json）。"""
+    from .backends import describe_capabilities
+
+    stats = ir_stats or {}
+    notes = [
+        "本任务由本地 ocr_ir.json（ocr-ir/1）导入，不运行解析子进程；IR 已通过结构校验。",
+        f"IR 来源：{source_file}（SHA-256 {sha256[:16] or '未提供'}…，{page_count} 页；复制页面图 {len(copied_pages)} 个）。",
+    ]
+    if not capabilities.get("cell_bbox"):
+        notes.append("该后端不提供单元格级坐标（capabilities.cell_bbox=false）：仅启用块级定位、表格 HTML 只读浏览与块级复核。")
+    plan: dict[str, Any] = {
+        "kind": "import_ir",
+        "task_id": task_id,
+        "created_at": _now(),
+        "backend": backend_id,
+        "backend_label": backend_label,
+        "profile": profile,
+        "tier": profile,
+        "tier_label": f"{backend_label} · {profile}",
+        "capabilities": capabilities,
+        "capability_badges": describe_capabilities(capabilities),
+        "degradations": degradations,
+        "requested": {"backend": backend_id, "tier": profile, "page_range": "", "ocr_mode": "import"},
+        "input": {"filename": filename, "source_file": source_file, "sha256": sha256, "page_count": page_count},
+        "engines": [f"导入已有 IR（{backend_label} {profile}，不重新识别）"],
+        "uses_vlm": False,
+        "uses_structure_model": False,
+        "page_range": "全部页",
+        "ocr_mode": "import",
+        "expected_parse_mode": "import",
+        "parse_mode_reason": "直接读取 ocr_ir.json，不执行解析。",
+        "cell_path": "由 IR capabilities 决定：cell_bbox=true 时加载 table_cells，否则仅块级/表格 HTML。",
+        "notes": notes,
+        "ir": {"schema_version": "ocr-ir/1", "stats": stats, "copied_pages": copied_pages},
+        "outputs": ["output/ocr_ir.json", "output/document_blocks.json", "output/markdown.md（若 IR doc 包含）", "plan.json / run_log.json"],
+        "steps_plan": [
+            {"step": "读取并校验 ocr_ir.json", "expected": "schema=ocr-ir/1，能力字段与内容一致"},
+            {"step": "复制 IR、页面图与 images/ 到任务 output/", "expected": f"复制页面图 {len(copied_pages)} 个"},
+            {"step": "按能力矩阵生成视图（单元格/内容块/页）", "expected": "cell_bbox=false 时仅块级定位与表格 HTML 只读浏览"},
+        ],
+        "deviations": [],
+        "logic": PARSE_LOGIC,
+    }
+    plan["summary"] = "\n".join(
+        [
+            f"任务 {task_id} · {filename}",
+            f"识别后端：{backend_label} · {profile}（导入已有 IR，不重新识别）",
+            f"IR 统计：{stats.get('pages', page_count)} 页 · {stats.get('blocks', '?')} 块 · {stats.get('tables', '?')} 表 · {stats.get('table_cells', '?')} 单元格",
+        ]
+    )
     return plan
 
 
