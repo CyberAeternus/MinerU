@@ -161,9 +161,11 @@ def build_parse_plan(
     ocr_mode: str,
     size_bytes: int | None = None,
     backend: str = "mineru",
+    postprocess: list[str] | None = None,
 ) -> dict[str, Any]:
     """生成解析执行方案（解析开始前写入 plan.json 并展示给用户）。"""
     from .backends import backend_label, describe_capabilities, get_backend, profile_capabilities, profile_degradations
+    from .core.postprocess import postprocess_plan_block
 
     backend_id = (backend or "mineru").strip().lower() or "mineru"
     spec = get_backend(backend_id) or {
@@ -202,9 +204,17 @@ def build_parse_plan(
         if tier in ("standard", "advanced"):
             notes.append("VLM 档表格默认只有整表 HTML；单元格叠加依赖输出目录中附加的 *table_cells*.json（若有）。")
         if tier == "basic":
-            notes.append("basic 档的表格单元格坐标来自 UNet/LynxTSR 表结构模型，写入 extensions.mineru_table_cells。")
+            notes.append("basic 档的表格单元格坐标来自 UNet/LynxTSR 表结构模型，写入 extensions.mineru_table_cells（含单元格多边形与 OCR 识别分弱信号）。")
         if tier == "flash":
             notes.append("flash 档不产出单元格坐标。")
+    requested_postprocess = [str(name) for name in (postprocess or []) if str(name)]
+    postprocess_plan = postprocess_plan_block(requested_postprocess)
+    if backend_id != "mineru" and requested_postprocess:
+        notes.append("多页后处理（llm_aided）仅适用于 MinerU 后端；当前后端将忽略该开关。")
+        postprocess_plan["enabled"] = False
+        postprocess_plan["summary"] = f"{spec['label']} 后端不执行 MinerU 多页后处理（已忽略 {', '.join(requested_postprocess)}）"
+    else:
+        notes.append(f"多页后处理：{postprocess_plan['summary']}")
     page_desc = "全部页" if not page_range else page_range
     if probe.get("selected_labels"):
         page_desc = f"{page_desc}（实际 {probe['selected_labels']}）"
@@ -228,7 +238,8 @@ def build_parse_plan(
             "pdf_text_layer_chars": probe.get("text_layer_chars"),
             "scanned": probe.get("scanned"),
         },
-        "requested": {"backend": backend_id, "tier": tier, "page_range": page_range or "", "ocr_mode": ocr_mode},
+        "requested": {"backend": backend_id, "tier": tier, "page_range": page_range or "", "ocr_mode": ocr_mode, "postprocess": requested_postprocess},
+        "postprocess": postprocess_plan,
         "tier": tier,
         "tier_label": tier_info["label"],
         "engines": list(tier_info["engines"]),
@@ -275,6 +286,7 @@ def build_parse_plan(
             f"识别后端：{spec['label']} · {tier_info['label']}（{'使用 VLM' if tier_info['uses_vlm'] else '不使用 VLM'}）",
             f"档位：{tier_info['label']}",
             f"页码：{page_desc}；OCR 模式：{ocr_mode} → 预计 {parse_mode_expected}",
+            f"多页后处理：{postprocess_plan.get('summary') or '未开启'}",
             f"单元格来源：{tier_info['cell_path']}",
         ]
     )

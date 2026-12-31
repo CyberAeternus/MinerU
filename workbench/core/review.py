@@ -854,11 +854,18 @@ def assess_cells(
         confidence = cell.get("confidence")
         signals = cell.get("signals") if isinstance(cell.get("signals"), dict) else None
         if confidence is not None:
+            conf_source = cell.get("confidence_source")
+            conf_note = (
+                "单元格 OCR 识别分均值（confidence_source=ocr_rec_mean，未校准，仅作弱证据，不参与绿色判定）"
+                if conf_source == "ocr_rec_mean"
+                else "单元格自带的识别置信度（若存在）只作弱证据，不参与绿色判定"
+            )
             model_signal = {
                 "available": True,
                 "confidence": confidence,
+                "confidence_source": conf_source,
                 "signals": signals,
-                "note": "单元格自带的识别置信度（若存在）只作弱证据，不参与绿色判定",
+                "note": conf_note,
             }
         elif signals:
             parts: list[str] = []

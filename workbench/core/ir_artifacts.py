@@ -151,6 +151,7 @@ def build_mineru_ir(
     *,
     blocks_payload: dict[str, Any] | None = None,
     markdown: str | None = None,
+    runner_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """由 MinerU pipeline 产物构建 ocr-ir/1 数据（不写盘）。"""
     task_id = str(task_meta.get("id") or "")
@@ -202,6 +203,37 @@ def build_mineru_ir(
 
     cells_tables = {(int(t.get("page_idx", 0) or 0), str(t.get("table_index"))): t for t in cells_payload.get("tables") or []}
 
+    # 块级版面检测分（PP-DocLayoutV4 score，弱信号）：来自 middle_json.extensions.mineru_block_scores。
+    block_score_entries: list[dict[str, Any]] = []
+    if isinstance(middle_json, dict) and isinstance(middle_json.get("extensions"), dict):
+        raw_scores = middle_json["extensions"].get("mineru_block_scores")
+        if isinstance(raw_scores, list):
+            block_score_entries = [entry for entry in raw_scores if isinstance(entry, dict)]
+
+    def match_block_score(page_idx: int, layout_bbox: list[float] | None) -> tuple[float, str] | None:
+        """按页 + 布局 bbox 匹配版面检测分；匹配不到返回 None（不伪造）。"""
+        if not block_score_entries or layout_bbox is None:
+            return None
+        best: tuple[float, str] | None = None
+        best_diff = 1e9
+        for entry in block_score_entries:
+            try:
+                if int(entry.get("page_idx", -1)) != page_idx:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            score = entry.get("score")
+            if not isinstance(score, (int, float)) or isinstance(score, bool):
+                continue
+            ebbox = normalize_bbox(entry.get("bbox"))
+            if ebbox is None:
+                continue
+            diff = max(abs(float(a) - float(b)) for a, b in zip(ebbox, layout_bbox))
+            if diff <= 0.02 and diff < best_diff:
+                best_diff = diff
+                best = (max(0.0, min(1.0, float(score))), str(entry.get("source") or "layout_model"))
+        return best
+
     blocks_ir: list[dict[str, Any]] = []
     tables_ir: list[dict[str, Any]] = []
     table_cells_ir: list[dict[str, Any]] = []
@@ -222,6 +254,8 @@ def build_mineru_ir(
         parent_table: str | None = None,
         image_path: str | None = None,
         confidence: float | None = None,
+        confidence_source: str | None = None,
+        level: Any = None,
     ) -> str:
         base = f"p{page_idx}-b{order}"
         block_id = base
@@ -242,9 +276,13 @@ def build_mineru_ir(
             "html": html,
             "order": order,
             "parent_table": parent_table,
-            "confidence": confidence,
+            "confidence": round(float(confidence), 4) if confidence is not None else None,
             "image_path": image_path or None,
         }
+        if confidence_source:
+            entry["confidence_source"] = confidence_source
+        if level is not None:
+            entry["level"] = level
         if source_bbox is not None and bbox is not None and list(source_bbox) != list(bbox):
             # 保留布局坐标供交叉核验（非契约必填字段）
             entry["layout_bbox"] = list(bbox)
@@ -297,6 +335,7 @@ def build_mineru_ir(
                     html = _table_body_html(block)
                     if not html and isinstance(table_record, dict):
                         html = str(table_record.get("html") or "")
+                    table_score = match_block_score(page_idx, t_bbox)
                     table_block_id = add_block(
                         page_idx=page_idx,
                         order=order,
@@ -306,22 +345,27 @@ def build_mineru_ir(
                         source_bbox=t_source,
                         text="",
                         html=html,
+                        confidence=table_score[0] if table_score else None,
+                        confidence_source=table_score[1] if table_score else None,
                     )
                     order += 1
-                    tables_ir.append(
-                        {
-                            "id": table_id,
-                            "page": page_idx,
-                            "block_id": table_block_id,
-                            "bbox": t_source,
-                            "html": html,
-                            "n_row": 0,
-                            "n_col": 0,
-                            "merged_across_pages": False,
-                            "continued_from": None,
-                            "_layout_bbox": t_bbox,
-                        }
-                    )
+                    cell_merge = block.get("cell_merge") if isinstance(block.get("cell_merge"), list) else None
+                    table_entry: dict[str, Any] = {
+                        "id": table_id,
+                        "page": page_idx,
+                        "block_id": table_block_id,
+                        "bbox": t_source,
+                        "html": html,
+                        "n_row": 0,
+                        "n_col": 0,
+                        "merged_across_pages": bool(cell_merge and any(bool(flag) for flag in cell_merge)),
+                        "continued_from": None,
+                        "_continues_prev": bool(block.get("continues_prev")),
+                        "_layout_bbox": t_bbox,
+                    }
+                    if cell_merge is not None:
+                        table_entry["cell_merge"] = [1 if bool(flag) else 0 for flag in cell_merge]
+                    tables_ir.append(table_entry)
                     for child in children:
                         if isinstance(child, dict) and child.get("type") == "table_footnote":
                             cbbox = normalize_bbox(child.get("bbox"))
@@ -346,6 +390,7 @@ def build_mineru_ir(
                     image_path, text = block_image_info(block)
                 else:
                     text = block_content_text(block)
+                block_score = match_block_score(page_idx, bbox)
                 add_block(
                     page_idx=page_idx,
                     order=order,
@@ -355,6 +400,9 @@ def build_mineru_ir(
                     source_bbox=source_bbox,
                     text=text,
                     image_path=image_path or None,
+                    confidence=block_score[0] if block_score else None,
+                    confidence_source=block_score[1] if block_score else None,
+                    level=block.get("level"),
                 )
                 order += 1
 
@@ -402,20 +450,28 @@ def build_mineru_ir(
             cell_id = f"{base_id}-{suffix}"
             suffix += 1
         used_cell_ids.add(cell_id)
-        table_cells_ir.append(
-            {
-                "id": cell_id,
-                "table_id": tid,
-                "page": page_idx,
-                "row": row,
-                "col": col,
-                "row_span": int(cell.get("row_span", 1) or 1),
-                "col_span": int(cell.get("col_span", 1) or 1),
-                "bbox": bbox,
-                "text": normalize_exact(cell.get("text") or ""),
-                "html": str(cell.get("html") or ""),
-            }
-        )
+        cell_entry: dict[str, Any] = {
+            "id": cell_id,
+            "table_id": tid,
+            "page": page_idx,
+            "row": row,
+            "col": col,
+            "row_span": int(cell.get("row_span", 1) or 1),
+            "col_span": int(cell.get("col_span", 1) or 1),
+            "bbox": bbox,
+            "text": normalize_exact(cell.get("text") or ""),
+            "html": str(cell.get("html") or ""),
+        }
+        cell_polygon = normalize_polygon(cell.get("polygon"))
+        if cell_polygon is not None:
+            cell_entry["polygon"] = cell_polygon
+        raw_conf = cell.get("confidence")
+        if isinstance(raw_conf, (int, float)) and not isinstance(raw_conf, bool):
+            cell_entry["confidence"] = round(max(0.0, min(1.0, float(raw_conf))), 4)
+            conf_source = cell.get("confidence_source")
+            if isinstance(conf_source, str) and conf_source:
+                cell_entry["confidence_source"] = conf_source
+        table_cells_ir.append(cell_entry)
 
     # 表格统计 n_row/n_col、bbox 兜底
     cells_by_table: dict[str, list[dict[str, Any]]] = {}
@@ -442,22 +498,37 @@ def build_mineru_ir(
         table.pop("_layout_bbox", None)
 
     tables_ir.sort(key=lambda t: (int(t["page"]), t["id"]))
+    # 跨页续表：MinerU 确定性后处理在后续表块上写 continues_prev=True；此处解析为 continued_from 表 id。
+    for table in tables_ir:
+        continues_prev = bool(table.pop("_continues_prev", False))
+        if continues_prev:
+            previous_tables = [t for t in tables_ir if int(t["page"]) == int(table["page"]) - 1]
+            if previous_tables:
+                table["continued_from"] = previous_tables[-1]["id"]
     blocks_ir.sort(key=lambda b: (int(b["page"]), int(b["order"])))
     table_cells_ir.sort(key=lambda c: (int(c["page"]), c["table_id"], int(c["row"]), int(c["col"]), c["id"]))
 
     images_dir = task_dir / "output" / "images"
     has_image_crops = any(b.get("image_path") for b in blocks_ir) or (images_dir.is_dir() and any(p.is_file() for p in images_dir.rglob("*")))
     has_pages = any(p.get("image") for p in pages_ir) and any(dims.get(p["index"], (0, 0))[0] > 0 for p in pages_ir)
+    has_block_confidence = any(b.get("confidence") is not None for b in blocks_ir)
+    has_cell_confidence = any(c.get("confidence") is not None for c in table_cells_ir)
+    has_polygon = any(b.get("polygon") is not None for b in blocks_ir) or any(c.get("polygon") is not None for c in table_cells_ir)
+    postprocess_meta = runner_meta.get("postprocess") if isinstance(runner_meta, dict) and isinstance(runner_meta.get("postprocess"), dict) else {}
+    requested_postprocess = [str(name) for name in (postprocess_meta.get("requested") or []) if str(name) in ("title_leveling", "cross_page_table_cell_merge")] if isinstance(postprocess_meta.get("requested"), list) else []
+    postprocess_applied = bool(postprocess_meta.get("applied")) and not postprocess_meta.get("error")
+    applied_postprocess = requested_postprocess if postprocess_applied else []
     caps = {
         "block_bbox": any(b.get("bbox") is not None for b in blocks_ir),
         "cell_bbox": bool(table_cells_ir),
         "reading_order": True,
         "html_tables": any(re.search(r"<table\b", str(t.get("html") or ""), re.I) for t in tables_ir),
-        "confidence": "none",
-        "polygon": False,
+        # 版面检测分仅块级布局分（弱信号，不参与校准）；单元格 OCR 识别分均值同为弱信号 → layout_only
+        "confidence": "layout_only" if (has_block_confidence or has_cell_confidence) else "none",
+        "polygon": bool(has_polygon),
         "page_image": bool(has_pages),
         "image_crops": bool(has_image_crops),
-        "multi_page_postprocess": [],
+        "multi_page_postprocess": applied_postprocess,
         "chart_seal_default_image": True,
     }
     source_file = str(task_meta.get("filename") or task_meta.get("source_file") or "")
@@ -484,8 +555,21 @@ def build_mineru_ir(
     if markdown is None:
         md_path = task_dir / "output" / "markdown.md"
         markdown = md_path.read_text(encoding="utf-8", errors="replace") if md_path.is_file() else ""
+    doc_obj: dict[str, Any] = {}
     if markdown:
-        ir["doc"] = {"postprocess_markdown": markdown}
+        doc_obj["postprocess_markdown"] = markdown
+    if postprocess_meta:
+        report = postprocess_meta.get("features") if isinstance(postprocess_meta.get("features"), dict) else (postprocess_meta.get("report") if isinstance(postprocess_meta.get("report"), dict) else {})
+        doc_obj["postprocess"] = {
+            "source": "mineru.llm_aided",
+            "requested": requested_postprocess,
+            "applied": postprocess_applied,
+            "features": report,
+            "llm": postprocess_meta.get("llm") if isinstance(postprocess_meta.get("llm"), dict) else {},
+            "error": postprocess_meta.get("error"),
+        }
+    if doc_obj:
+        ir["doc"] = doc_obj
     return ir
 
 
@@ -535,9 +619,10 @@ def write_mineru_ir(
     blocks_payload: dict[str, Any] | None = None,
     markdown: str | None = None,
     materialize_pages: bool = True,
+    runner_meta: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """构建并写出 output/ocr_ir.json；返回 (IR 数据, 校验错误)。"""
-    ir = build_mineru_ir(task_dir, task_meta, middle_json, cells_payload, blocks_payload=blocks_payload, markdown=markdown)
+    ir = build_mineru_ir(task_dir, task_meta, middle_json, cells_payload, blocks_payload=blocks_payload, markdown=markdown, runner_meta=runner_meta)
     errors = ocr_ir.validate_ir(ir)
     try:
         atomic_write_json(ir_path(task_dir), ir)
@@ -605,7 +690,8 @@ def cells_payload_from_ir(ir: dict[str, Any]) -> dict[str, Any]:
             "source_bbox": bbox,
             "text": normalize_exact(raw.get("text") or ""),
             "html": str(raw.get("html") or ""),
-            "confidence": raw.get("confidence") if isinstance(raw.get("confidence"), (int, float)) else None,
+            "confidence": raw.get("confidence") if isinstance(raw.get("confidence"), (int, float)) and not isinstance(raw.get("confidence"), bool) else None,
+            "confidence_source": raw.get("confidence_source") if isinstance(raw.get("confidence_source"), str) else None,
             "polygon": normalize_polygon(raw.get("polygon")),
             "origin": "ocr_ir",
         }
@@ -666,6 +752,9 @@ def cells_payload_from_ir(ir: dict[str, Any]) -> dict[str, Any]:
                 "cells_source": table.get("cells_source") if isinstance(table.get("cells_source"), str) else None,
                 "rotation_deg": table.get("rotation_deg") if isinstance(table.get("rotation_deg"), (int, float)) and not isinstance(table.get("rotation_deg"), bool) else None,
                 "rotation_source": table.get("rotation_source") if isinstance(table.get("rotation_source"), str) else None,
+                "merged_across_pages": bool(table.get("merged_across_pages")),
+                "continued_from": table.get("continued_from") if isinstance(table.get("continued_from"), str) else None,
+                "cell_merge": table.get("cell_merge") if isinstance(table.get("cell_merge"), list) else None,
             }
         )
 
@@ -720,11 +809,12 @@ def blocks_payload_from_ir(ir: dict[str, Any], task_id: str = "") -> dict[str, A
                 "has_bbox": bbox is not None,
                 "text": text,
                 "image_path": str(raw.get("image_path") or ""),
-                "level": None,
+                "level": raw.get("level") if isinstance(raw.get("level"), int) and not isinstance(raw.get("level"), bool) else None,
                 "origin": "ocr_ir",
                 "chars": len(text),
                 "continues_prev": False,
-                "confidence": raw.get("confidence") if isinstance(raw.get("confidence"), (int, float)) else None,
+                "confidence": raw.get("confidence") if isinstance(raw.get("confidence"), (int, float)) and not isinstance(raw.get("confidence"), bool) else None,
+                "confidence_source": raw.get("confidence_source") if isinstance(raw.get("confidence_source"), str) else None,
                 "polygon": normalize_polygon(raw.get("polygon")),
                 "source_label": raw.get("source_label"),
             }

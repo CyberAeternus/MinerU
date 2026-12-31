@@ -18,7 +18,7 @@ from ..utils.logger import configure_global_log_level
 from ..version import __version__ as mineru_version
 from .analysis.contracts import AnalysisResult, AnalyzeEffort, OfficeSuffix, ParseMode
 from .postprocess.inline_images import attach_inline_images
-from .postprocess.table_cells import attach_table_cells, build_table_cell_blocks
+from .postprocess.table_cells import attach_block_scores, attach_table_cells, build_table_cell_blocks
 
 _SUPPORTED_ANALYZE_EFFORTS = {"flash", "medium", "high", "xhigh"}
 
@@ -110,6 +110,7 @@ def doc_analyze(
     )
     attach_inline_images(middle_json, result.inline_images)
     attach_table_cells(middle_json, result.table_cells)
+    attach_block_scores(middle_json, result.block_scores)
     if extra_outputs is not None:
         extra_outputs["table_cells"] = build_table_cell_blocks(middle_json, result.enhanced_table_cells)
     return middle_json, model_json
@@ -168,6 +169,7 @@ async def aio_doc_analyze(
     middle_json = await aio_model_json_to_middle_json(model_json, llm_aided_config=get_config().llm_aided)
     attach_inline_images(middle_json, result.inline_images)
     attach_table_cells(middle_json, result.table_cells)
+    attach_block_scores(middle_json, result.block_scores)
     if extra_outputs is not None:
         extra_outputs["table_cells"] = build_table_cell_blocks(middle_json, result.enhanced_table_cells)
     return middle_json, model_json

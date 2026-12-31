@@ -1,6 +1,7 @@
 # Copyright (c) Opendatalab. All rights reserved.
 import html
 import logging
+import math
 import time
 import traceback
 from dataclasses import asdict, dataclass
@@ -111,6 +112,21 @@ class WiredTableRecognition:
             cell_box_det_map = self.fill_blank_rec(img, polygons, cell_box_det_map, ocr_engine=engine)
             if unmatched and not atomic_token_indices and engine is not None:
                 self._recover_cross_cell_text(img, polygons, ocr_result, unmatched, cell_box_det_map, ocr_engine=engine)
+            # 单元格 OCR 识别分均值（仅非空文本 token；原始弱信号，非校准置信度），随单元格记录导出。
+            cell_scores: Dict[int, float] = {}
+            for i, cell_tokens in cell_box_det_map.items():
+                scores = [
+                    float(item[2])
+                    for item in cell_tokens or []
+                    if isinstance(item, (list, tuple))
+                    and len(item) >= 3
+                    and str(item[1] or "").strip()
+                    and isinstance(item[2], (int, float))
+                    and not isinstance(item[2], bool)
+                    and math.isfinite(float(item[2]))
+                ]
+                if scores:
+                    cell_scores[i] = max(0.0, min(1.0, sum(scores) / len(scores)))
             # 转换为中间格式，修正识别框坐标,将物理识别框，逻辑识别框，ocr识别框整合为dict，方便后续处理
             t_rec_ocr_list = self.transform_res(cell_box_det_map, polygons, logi_points)
             if image_boxes:
@@ -140,7 +156,7 @@ class WiredTableRecognition:
                 for i, text in recover_cell_symbols(img, simple, text_height).items():
                     cell_box_det_map[i] = [text]
             pred_html = plot_html_table(logi_points, cell_box_det_map, polygons)
-            cells = build_table_cell_records(logi_points, cell_box_det_map, polygons)
+            cells = build_table_cell_records(logi_points, cell_box_det_map, polygons, cell_scores)
             polygons = np.array(polygons).reshape(-1, 8)
             logi_points = np.array(logi_points)
             elapse = time.perf_counter() - s

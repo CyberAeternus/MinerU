@@ -165,8 +165,39 @@ def project_bbox_to_source(bbox: list[float], matrix: Any) -> list[float] | None
     return [left, top, right, bottom]
 
 
+def project_polygon_to_source(polygon: Any, matrix: Any) -> list[list[float]] | None:
+    """把矫正坐标系的多边形顶点投影回原文页面坐标（逐点透视投影并裁剪到 [0,1]）。"""
+    if not isinstance(polygon, (list, tuple)) or len(polygon) < 3:
+        return None
+    parsed = _normalize_matrix(matrix)
+    if parsed is None:
+        points = []
+        for item in polygon:
+            if not isinstance(item, (list, tuple)) or len(item) < 2:
+                return None
+            x, y = float(item[0]), float(item[1])
+            if not (math.isfinite(x) and math.isfinite(y)):
+                return None
+            points.append([round(min(1.0, max(0.0, x)), 4), round(min(1.0, max(0.0, y)), 4)])
+        return points
+    (a, b, c), (d, e, f), (g, h, i) = parsed
+    points: list[list[float]] = []
+    for item in polygon:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            return None
+        x, y = float(item[0]), float(item[1])
+        z = g * x + h * y + i
+        if abs(z) <= 1e-6:
+            return None
+        u, v = (a * x + b * y + c) / z, (d * x + e * y + f) / z
+        if not (math.isfinite(u) and math.isfinite(v)):
+            return None
+        points.append([round(min(1.0, max(0.0, u)), 4), round(min(1.0, max(0.0, v)), 4)])
+    return points if len(points) >= 3 else None
+
+
 def project_cells_payload(cells_payload: dict[str, Any], middle_json: dict[str, Any] | None) -> dict[str, Any]:
-    """为单元格和表格补充 source_bbox（原文页坐标），不改动原始 bbox。"""
+    """为单元格和表格补充 source_bbox（原文页坐标），并同步投影单元格多边形，不改动原始 bbox。"""
     transforms = source_transforms(middle_json)
 
     def project(page_idx: int, bbox: list[float] | None) -> list[float] | None:
@@ -179,6 +210,12 @@ def project_cells_payload(cells_payload: dict[str, Any], middle_json: dict[str, 
 
     for cell in cells_payload.get("cells", []):
         cell["source_bbox"] = project(cell["page_idx"], cell.get("bbox"))
+        raw_polygon = cell.get("polygon")
+        matrix = transforms.get(str(cell["page_idx"]))
+        if raw_polygon is not None and matrix is not None:
+            projected_polygon = project_polygon_to_source(raw_polygon, matrix)
+            cell["layout_polygon"] = raw_polygon
+            cell["polygon"] = projected_polygon
     for table in cells_payload.get("tables", []):
         table["source_bbox"] = project(table["page_idx"], table.get("bbox"))
     return cells_payload

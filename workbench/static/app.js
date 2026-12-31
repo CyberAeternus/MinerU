@@ -303,6 +303,31 @@ function bindGlobalEvents() {
 // ---------------------------------------------------------------------------
 const CONFIDENCE_TEXT = { full: '完整置信度', layout_only: '仅布局级弱信号', none: '无置信度' };
 const CONFIDENCE_SAFE = (level) => CONFIDENCE_TEXT[level || 'none'] || String(level || '无置信度');
+const CONFIDENCE_SOURCE_TEXT = { layout_model: '版面检测分（弱信号）', ocr_rec_mean: 'OCR 识别分均值（弱信号）' };
+function confidenceLabel(obj, level) {
+  const src = obj && obj.confidence_source;
+  if (src && CONFIDENCE_SOURCE_TEXT[src]) return `置信度（${CONFIDENCE_SOURCE_TEXT[src]}）`;
+  return `置信度（${CONFIDENCE_TEXT[level] || level || '弱信号'}）`;
+}
+function postprocessPlanHtml(pp) {
+  if (!pp) return '';
+  const feats = (pp.features || []).map((f) => `<li>${f.requested ? '☑' : '☐'} <b>${esc(f.label)}</b> — ${esc(f.description)}${f.requested && !f.available ? `（不可用：${esc(f.reason || '')}）` : ''}</li>`).join('');
+  return `<dt>多页后处理</dt><dd>${esc(pp.summary || (pp.enabled ? '已开启' : '未开启'))}${feats ? `<ul class="plan-list small" style="margin:4px 0 0">${feats}</ul>` : ''}${pp.notes && pp.notes.length ? `<div class="muted small">${pp.notes.map(esc).join(' ')}</div>` : ''}</dd>`;
+}
+function renderPostprocessHint(data) {
+  const hint = $('#pp-hint');
+  const llm = data || state.llmStatus || {};
+  const available = !!llm.available;
+  const rec = llm.recommended || {};
+  const disabled = !available;
+  ['#pp-title-leveling', '#pp-cell-merge'].forEach((sel) => { const el = $(sel); if (el) { el.disabled = disabled; if (disabled) el.checked = false; } });
+  if (!hint) return;
+  if (available) {
+    hint.innerHTML = `<span class="ok-text">可用：</span>LLM ${esc(rec.base_url || '已探测')}${rec.model ? ' · ' + esc(rec.model) : ''}（API Key ${rec.api_key_set ? '已设置' : '未设置'}）；勾选后解析完成前执行并写入 IR capabilities.multi_page_postprocess。`;
+  } else {
+    hint.innerHTML = `<span class="warn-text">不可用：</span>未探测到可用 LLM（需 OpenAI 兼容服务；配置 WORKBENCH_LLM_BASE_URL/OPENAI_BASE_URL 与 WORKBENCH_LLM_MODEL/OPENAI_MODEL 后重试）。未配置时服务端会明确拒绝开启请求并给出原因，不会静默跳过。`;
+  }
+}
 
 /** 能力徽标（单元格级定位 / 阅读顺序 / HTML 表格 / 置信度级别 / 多页后处理等）。 */
 function capabilityBadgesHtml(caps) {
@@ -468,12 +493,15 @@ async function uploadPending() {
   const tier = $('#tier-select').value;
   const pageRange = $('#page-range').value.trim();
   const ocrMode = $('#ocr-mode').value;
+  const postprocess = [];
+  if ($('#pp-title-leveling') && $('#pp-title-leveling').checked) postprocess.push('title_leveling');
+  if ($('#pp-cell-merge') && $('#pp-cell-merge').checked) postprocess.push('cross_page_table_cell_merge');
   for (const item of pending) {
     item.status = 'uploading'; item.message = ''; renderUploadQueue();
     const fd = new FormData();
     fd.append('file', item.file, item.file.name);
     fd.append('backend', state.backendId || 'mineru');
-    fd.append('tier', tier); fd.append('page_range', pageRange); fd.append('ocr_mode', ocrMode); fd.append('auto_start', 'false');
+    fd.append('tier', tier); fd.append('page_range', pageRange); fd.append('ocr_mode', ocrMode); fd.append('postprocess', JSON.stringify(postprocess)); fd.append('auto_start', 'false');
     try {
       const res = await api('/api/tasks', { method: 'POST', form: fd });
       item.status = 'done'; item.message = res.id;
@@ -502,6 +530,7 @@ function item_last_id(pending) {
 function taskMetaLine(t) {
   const s = t.summary || {};
   const bits = [backendChip(t), `<span class="chip tier">${esc(t.tier_actual || t.tier)}${t.tier_actual && t.tier_actual !== t.tier ? '（请求 ' + esc(t.tier) + '）' : ''}</span>`];
+  if (t.postprocess && t.postprocess.length) bits.push(`<span class="chip" title="MinerU llm_aided 多页后处理">多页后处理 ${t.postprocess_applied ? '已执行' : '已请求'}</span>`);
   if (t.ir_import) bits.push('<span class="chip">导入IR</span>');
   if (t.parse_mode) bits.push(`<span class="chip">${esc(t.parse_mode)}</span>`);
   if (s.pages != null) bits.push(`<span class="chip">${s.pages} 页</span>`);
@@ -562,6 +591,7 @@ async function loadLlmStatus(force = false) {
       pill.title = '未探测到可用的 OpenAI 兼容 LLM；仍可使用离线模板映射模式';
     }
     renderLlmSummary(data);
+    renderPostprocessHint(data);
     // 若表单尚未填写且探测到可用 LLM，自动预填
     const f = state.promptForm.llm;
     if (data.recommended) {
@@ -817,6 +847,7 @@ function renderPlanBanner() {
         <dt>识别后端 / 档位</dt><dd><b>${esc(plan.backend_label || plan.backend || 'MinerU')}</b> · <b>${esc(plan.tier_label || plan.tier)}</b> · ${esc((plan.engines || []).join('；'))}${plan.uses_vlm ? ' · 使用 VLM' : ' · 不使用 VLM'}</dd>
         <dt>后端能力</dt><dd>${capabilityBadgesHtml(plan.capabilities)}</dd>
         ${(plan.degradations || []).length ? `<dt>预期降级项</dt><dd><ul class="plan-list small">${plan.degradations.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></dd>` : ''}
+        ${postprocessPlanHtml(plan.postprocess)}
         ${plan.adapter ? `<dt>外部适配器</dt><dd>${plan.adapter.available ? `已配置：<code>${esc(plan.adapter.command || '')}</code>` : `未配置/不可用：${esc(plan.adapter.reason || '')}${plan.adapter.hint ? ' · ' + esc(plan.adapter.hint) : ''}`}</dd>` : ''}
         <dt>页码范围</dt><dd>${esc(plan.page_range || '全部页')}${plan.input && plan.input.pdf_text_layer_pages != null ? `（PDF 共 ${plan.input.pdf_page_count ?? '?'} 页，所选页含文本层 ${plan.input.pdf_text_layer_pages} 页 / ${plan.input.pdf_text_layer_chars} 字符${plan.input.scanned ? '，判定为扫描件' : ''}）` : ''}</dd>
         <dt>OCR 模式</dt><dd>${esc(plan.ocr_mode)} → 预计 <b>${esc(plan.expected_parse_mode)}</b>：${esc(plan.parse_mode_reason || '')}</dd>
@@ -1171,7 +1202,8 @@ function renderLocate() {
         <dt>叠加坐标</dt><dd class="mono">${sb ? '[' + sb.map((v) => v.toFixed(4)).join(', ') + ']' + (bb && JSON.stringify(sb) !== JSON.stringify(bb) ? '（已按逆变换投影回原文页）' : '') : '无 bbox'}</dd>
         ${polygonDetailHtml(selectedBlock)}
         <dt>来源</dt><dd>${esc(selectedBlock.origin || 'middle_json')} · ${selectedBlock.origin === 'ocr_ir' ? 'output/ocr_ir.json' : 'output/document_blocks.json'}</dd>
-        ${selectedBlock.confidence != null ? `<dt>置信度（${esc(CONFIDENCE_TEXT[confLevel] || confLevel)}）</dt><dd>${selectedBlock.confidence} <span class="muted small">（弱信号，不作为校准置信度）</span></dd>` : ''}
+        ${selectedBlock.confidence != null ? `<dt>${esc(confidenceLabel(selectedBlock, confLevel))}</dt><dd>${selectedBlock.confidence} <span class="muted small">（弱信号，不作为校准置信度）</span></dd>` : ''}
+        ${selectedBlock.level != null ? `<dt>标题层级</dt><dd>level=${esc(String(selectedBlock.level))}</dd>` : ''}
         ${selectedBlock.image_path ? `<dt>图像路径</dt><dd class="mono">${esc(selectedBlock.image_path)}</dd>` : ''}
       </dl>
       ${img}
@@ -1199,7 +1231,7 @@ function renderLocate() {
         <dt>叠加坐标</dt><dd class="mono">[${(selected.source_bbox || selected.bbox || []).map((v) => v.toFixed(4)).join(', ')}]${selected.source_bbox && JSON.stringify(selected.source_bbox) !== JSON.stringify(selected.bbox) ? '（已按逆变换投影回原文页）' : ''}</dd>
         ${polygonDetailHtml(selected)}
         <dt>来源</dt><dd>${esc(selected.origin || '')}</dd>
-        ${selected.confidence != null ? `<dt>模型置信度</dt><dd>${selected.confidence} <span class="muted small">（弱证据，不单独决定状态）</span></dd>` : ''}
+        ${selected.confidence != null ? `<dt>${esc(confidenceLabel(selected, confLevel))}</dt><dd>${selected.confidence} <span class="muted small">（弱证据，不作为校准置信度，不单独决定状态）</span></dd>` : ''}
         ${selected.signals ? `<dt>识别信号</dt><dd>${esc(signalsText(selected))} <span class="muted small">（原始、未校准，仅作弱证据）</span></dd>` : ''}
       </dl>
       ${html ? `<div class="small muted" style="margin-top:8px">HTML 片段：</div><div class="cd-html">${esc(html)}</div>` : ''}
@@ -1274,9 +1306,13 @@ function renderLocate() {
     const htmlVl18 = activeTable && activeTable.html_vl18 ? `<details class="fold" style="margin-top:6px"><summary>1.8 原 VLM HTML 对照（html_vl18，只读）</summary><pre class="raw" style="max-height:28vh;white-space:pre-wrap">${esc(activeTable.html_vl18)}</pre></details>` : '';
     const rotDeg = activeTable && Number(activeTable.rotation_deg) ? Number(activeTable.rotation_deg) : 0;
     const rotChip = rotDeg ? `<span class="chip" title="表格单元格检测前方向分类 + 逆旋转映射回原页坐标">旋转矫正 ${rotDeg}°${activeTable.rotation_source ? '（' + esc(activeTable.rotation_source) + '）' : ''}</span>` : '';
+    const contBits = [];
+    if (activeTable && activeTable.continued_from) contBits.push(`续表自 ${activeTable.continued_from}（MinerU continues_prev 确定性标记）`);
+    if (activeTable && activeTable.merged_across_pages) contBits.push('LLM 确认跨页单元格续接（merged_across_pages=true）');
+    const contNotice = contBits.length ? `<div class="notice info small" style="margin-top:6px">${esc(contBits.join(' · '))}</div>` : '';
     tableBrowserHtml = `
       <div class="tb-toolbar"><select data-change="table-panel" style="max-width:100%">${tableOptions}</select>${rotChip}${tsvBtn}</div>
-      ${gridHtml}${note}${htmlSource}${htmlVl18}`;
+      ${gridHtml}${note}${contNotice}${htmlSource}${htmlVl18}`;
   }
 
   panel.innerHTML = `
@@ -2106,11 +2142,13 @@ function renderReviewCells(r) {
     if (human && human.action === 'modified') textHtml += `<div class="human-note">人工改为：<b>${esc(human.value)}</b>（原：${esc(shortText(c.text, 40))}）</div>`;
     if (isEditing) textHtml += `<div class="inline-edit"><textarea rows="2" data-edit-cell="${esc(c.human_key)}">${esc(c.display_text ?? c.text)}</textarea><button class="btn tiny primary" data-act="cell-edit-save" data-key="${esc(c.human_key)}">保存修改</button><button class="btn tiny ghost" data-act="cell-edit-cancel">取消</button></div>`;
     const humanLine = human ? `<div class="human-note">人工：${esc({ confirmed: '已确认', modified: '已修改', flagged: '标记存疑' }[human.action] || human.action)}${human.reviewer ? ' · ' + esc(human.reviewer) : ''}${human.note ? ' · 备注：' + esc(human.note) : ''}</div>` : '';
+    const cellMs = (c.evidence || {}).model_signal;
+    const cellMsLine = cellMs && cellMs.available ? `<div class="muted small" style="margin-top:2px">${esc(cellMs.note || '')}${cellMs.confidence != null ? ' · ' + esc(String(cellMs.confidence)) : ''}</div>` : '';
     return `<tr>
       <td>${badge(c.status)}</td>
       <td class="mono small nowrap"><span class="loc-chip" data-act="loc-jump" data-task="${esc(bucket === 'reference' && r.reference_task_id ? r.reference_task_id : '')}" data-page="${c.page_idx}" data-table="${esc(String(c.table_index))}" data-row="${c.row}" data-col="${c.col}" data-cell="${esc(c.cell_id)}">p${c.page_idx}·表${esc(String(c.table_index))}·r${c.row}c${c.col}</span><div class="muted">${esc(c.role === 'primary' ? '主任务' : '参考任务')} · ${esc(c.tier || '')}</div></td>
       <td>${textHtml}</td>
-      <td>${reasonsList(c.reasons, 6)}${humanLine}</td>
+      <td>${reasonsList(c.reasons, 6)}${humanLine}${cellMsLine}</td>
       <td>
         <input type="text" class="note-input" data-note-cell="${esc(c.human_key)}" placeholder="备注（可选）" value="${esc(noteVal)}" style="width:120px;padding:3px 6px;font-size:12px" />
         <div class="action-row" style="margin-top:4px">
@@ -2419,7 +2457,8 @@ function renderOutputTab() {
       <div class="kv">
         <dt>文件</dt><dd>${esc(t.filename)}（${fmtBytes(t.size_bytes)}）</dd>
         <dt>任务 ID</dt><dd><code>${esc(t.id)}</code> · 目录 <code>.orca/workbench/${esc(t.id)}/</code></dd>
-        <dt>识别后端</dt><dd>${backendChip(t)} 档位 <b>${esc(t.tier_actual || t.tier)}</b>${t.backend_info && (t.backend_info.engine || t.backend_info.version) ? ` · 引擎 ${esc([t.backend_info.engine, t.backend_info.version].filter(Boolean).join(' '))}` : ''}${t.ir_import ? ' · 导入已有 IR（不重新识别）' : ''}${t.capabilities ? ` · 单元格级定位：${t.capabilities.cell_bbox ? '支持' : '不支持'} · 置信度：${esc(CONFIDENCE_TEXT[t.capabilities.confidence || 'none'] || '—')}` : ''}</dd>
+        <dt>识别后端</dt><dd>${backendChip(t)} 档位 <b>${esc(t.tier_actual || t.tier)}</b>${t.backend_info && (t.backend_info.engine || t.backend_info.version) ? ` · 引擎 ${esc([t.backend_info.engine, t.backend_info.version].filter(Boolean).join(' '))}` : ''}${t.ir_import ? ' · 导入已有 IR（不重新识别）' : ''}${t.capabilities ? ` · 单元格级定位：${t.capabilities.cell_bbox ? '支持' : '不支持'} · 置信度：${esc(CONFIDENCE_TEXT[t.capabilities.confidence || 'none'] || '—')}${t.capabilities.polygon ? ' · 多边形：支持' : ''}` : ''}</dd>
+        ${s.postprocess && (s.postprocess.requested || []).length ? `<dt>多页后处理</dt><dd>${esc(s.postprocess.applied ? '已启用并执行' : '未成功执行')} · 请求：${esc((s.postprocess.requested || []).join('、'))}${s.postprocess.error ? ' · 错误：' + esc(s.postprocess.error) : ''}<div class="mono small" style="white-space:pre-wrap">${esc(JSON.stringify(s.postprocess.features || {}, null, 1))}</div></dd>` : ''}
         <dt>实际执行</dt><dd>档位 <b>${esc(t.tier_actual || t.tier)}</b>${t.tier_actual && t.tier_actual !== t.tier ? `（请求 ${esc(t.tier)}）` : ''} · parse_mode <b>${esc(t.parse_mode || '—')}</b> · ${s.pages ?? '?'} 页 · 表格 ${s.tables ?? '?'} · 单元格 ${s.cells ?? 0}（${esc(s.cells_label || s.cell_source || '无单元格坐标')}） · 非表格内容块 ${s.blocks ?? 0}${s.blocks_by_type ? '（' + esc(Object.entries(s.blocks_by_type).map(([k, n]) => `${k}:${n}`).join('、')) + '）' : ''}</dd>
         <dt>耗时</dt><dd>${fmtMs(t.elapsed_ms)}${t.queue_ms != null ? `（排队 ${fmtMs(t.queue_ms)}）` : ''}</dd>
         <dt>源文件 SHA-256</dt><dd class="mono small">${esc(t.sha256 || '')}</dd>
@@ -2549,7 +2588,7 @@ function eventCard(ev) {
   const icon = status === 'green' ? '✓' : status === 'red' ? '✕' : '·';
   const plan = ev.plan || {};
   const actualBits = [];
-  if (ev.kind === 'parse' && ev.actual) { if (ev.actual.backend) actualBits.push(`后端 ${ev.actual.backend_label || ev.actual.backend}`); actualBits.push(`请求 ${ev.actual.tier_requested} → 实际 ${ev.actual.tier_actual || '?'} · parse_mode=${ev.actual.parse_mode || '?'} · 单元格来源 ${ev.actual.cell_source || '无'}`); if (ev.actual.elapsed_ms != null) actualBits.push(`耗时 ${fmtMs(ev.actual.elapsed_ms)}`); }
+  if (ev.kind === 'parse' && ev.actual) { if (ev.actual.backend) actualBits.push(`后端 ${ev.actual.backend_label || ev.actual.backend}`); actualBits.push(`请求 ${ev.actual.tier_requested} → 实际 ${ev.actual.tier_actual || '?'} · parse_mode=${ev.actual.parse_mode || '?'} · 单元格来源 ${ev.actual.cell_source || '无'}`); if (ev.actual.postprocess && (ev.actual.postprocess.requested || []).length) actualBits.push(`多页后处理 ${ev.actual.postprocess.applied ? '已执行' : (ev.actual.postprocess.error ? '失败' : '未执行')}（${(ev.actual.postprocess.requested || []).join('、')}）`); if (ev.actual.elapsed_ms != null) actualBits.push(`耗时 ${fmtMs(ev.actual.elapsed_ms)}`); }
   if (ev.kind === 'import' && ev.actual) actualBits.push(`后端 ${ev.actual.backend_label || ev.actual.backend} · 导入 ${ev.actual.pages ?? '?'} 页 · ${ev.actual.blocks ?? '?'} 块 · ${ev.actual.tables ?? '?'} 表 · ${ev.actual.cells ?? 0} 单元格（不重新识别）`);
   if (ev.kind === 'prompt' && ev.actual) actualBits.push(ev.mode === 'llm' ? `LLM 尝试 ${ev.actual.attempts ?? '?'} 次 · 校验${ev.actual.validation_ok ? '通过' : '未通过'} · 引用核验 ${ev.actual.evidence_verified ?? 0}/${ev.actual.evidence_quotes ?? 0}` : `离线来源 ${ev.actual.evidence ?? 0} 条 · 未解析 ${ev.actual.unresolved ?? 0} 项`);
   if (ev.kind === 'review' && ev.actual) { const s = ev.actual.summary || {}; actualBits.push(`字段 绿${(s.fields || {}).green || 0}/黄${(s.fields || {}).yellow || 0}/红${(s.fields || {}).red || 0} · 主单元格 绿${(s.cells || {}).green || 0}/黄${(s.cells || {}).yellow || 0}/红${(s.cells || {}).red || 0} · 档案 ${ev.actual.profile || ''}`); }
@@ -2616,6 +2655,7 @@ function renderDrawer() {
         <dt>识别后端 / 档位</dt><dd><b>${esc(plan.backend_label || plan.backend || 'MinerU')}</b> · ${esc(plan.tier_label || plan.tier || '')}</dd>
         <dt>后端能力</dt><dd>${capabilityBadgesHtml(plan.capabilities)}</dd>
         ${(plan.degradations || []).length ? `<dt>预期降级项</dt><dd><ul class="plan-list small">${plan.degradations.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></dd>` : ''}
+        ${postprocessPlanHtml(plan.postprocess)}
         <dt>引擎</dt><dd>${esc((plan.engines || []).join('；'))}${plan.uses_vlm ? ' · 使用 VLM' : ' · 不使用 VLM'}</dd>
         <dt>页码范围</dt><dd>${esc(plan.page_range || '全部页')}</dd>
         <dt>OCR 模式</dt><dd>${esc(plan.ocr_mode || '')} → 预计 ${esc(plan.expected_parse_mode || '')}：${esc(plan.parse_mode_reason || '')}</dd>

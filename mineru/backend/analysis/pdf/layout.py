@@ -39,6 +39,10 @@ def _layout_item_to_content_block(layout_item: dict[str, Any], page_size: tuple[
         "bbox": bbox,
         "angle": layout_item.get("angle", 0),
     }
+    # 版面检测分（PP-DocLayoutV4 score，原始弱信号）：随后由 pipeline 转存到扩展，不进入严格 MiddleJson 块字段。
+    score = layout_item.get("score")
+    if isinstance(score, (int, float)) and not isinstance(score, bool):
+        content_block["score"] = round(float(score), 4)
 
     if block_type == BlockType.IMAGE and label == "seal":
         content_block["sub_type"] = "seal"

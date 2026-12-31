@@ -8,6 +8,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+from .ocr_ir import normalize_polygon
 from .util import html_fragment_to_text, normalize_bbox, normalize_exact
 
 MINERU_CELLS_KEY = "mineru_table_cells"
@@ -367,9 +368,13 @@ def normalize_cell_record(
     }
     if signals is not None:
         record["signals"] = signals
-    for extra_key in ("localized", "bbox_source", "text_anchored", "cell_source"):
+    for extra_key in ("localized", "bbox_source", "text_anchored", "cell_source", "confidence_source"):
         if extra_key in raw:
             record[extra_key] = raw[extra_key]
+    if raw.get("polygon") is not None:
+        polygon = normalize_polygon(raw.get("polygon"))
+        if polygon is not None:
+            record["polygon"] = polygon
     return record
 
 

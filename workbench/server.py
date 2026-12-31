@@ -242,6 +242,7 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
         ocr_mode: str = Form("auto"),
         auto_start: str = Form("true"),
         backend: str = Form("mineru"),
+        postprocess: str = Form(""),
     ) -> JSONResponse:
         auto = str(auto_start).strip().lower() not in ("0", "false", "no", "")
         try:
@@ -253,6 +254,7 @@ def create_app(*, data_dir: Path | None = None, repo_root: Path | None = None) -
                 ocr_mode=ocr_mode,
                 auto_start=auto,
                 backend=backend,
+                postprocess=postprocess,
             )
         finally:
             try:

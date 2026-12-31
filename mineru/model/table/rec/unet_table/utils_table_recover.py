@@ -887,8 +887,9 @@ def build_table_cell_records(
     logi_points: Union[np.ndarray, List],
     cell_box_map: Dict[int, List[str]],
     cell_bboxes: Optional[Union[np.ndarray, List]] = None,
+    cell_confidences: Optional[Dict[int, float]] = None,
 ) -> List[Dict[str, Any]]:
-    """返回与 HTML 渲染一致的行列、跨度、裁图坐标框和单元格片段。"""
+    """返回与 HTML 渲染一致的行列、跨度、裁图坐标框、单元格片段、多边形与 OCR 识别分。"""
     layout = _rendered_table_layout(logi_points, cell_box_map, cell_bboxes)
     if layout is None:
         return []
@@ -910,16 +911,28 @@ def build_table_cell_records(
             rect = _cell_bbox_rect(normalized_bboxes, cell_idx)
             if rect is None:
                 continue
-            records.append(
-                {
-                    "row": row - row_start,
-                    "col": col - col_start,
-                    "row_span": min(origin_row_end, row_end) - clipped_row_start + 1,
-                    "col_span": min(origin_col_end, col_end) - clipped_col_start + 1,
-                    "bbox": [float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3])],
-                    "html": _cell_text(cell_text_map, cell_idx),
-                }
-            )
+            record: Dict[str, Any] = {
+                "row": row - row_start,
+                "col": col - col_start,
+                "row_span": min(origin_row_end, row_end) - clipped_row_start + 1,
+                "col_span": min(origin_col_end, col_end) - clipped_col_start + 1,
+                "bbox": [float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3])],
+                "html": _cell_text(cell_text_map, cell_idx),
+            }
+            # 结构模型输出的单元格多边形（裁图坐标系，逆时针/顺时针顶点顺序由模型保留）；bbox 为其外接矩形。
+            if normalized_bboxes is not None and cell_idx < len(normalized_bboxes):
+                polygon = [[round(float(point[0]), 2), round(float(point[1]), 2)] for point in normalized_bboxes[cell_idx]]
+                if len(polygon) >= 3:
+                    record["polygon"] = polygon
+            if cell_confidences and cell_idx in cell_confidences:
+                try:
+                    confidence = float(cell_confidences[cell_idx])
+                except (TypeError, ValueError):
+                    confidence = None
+                if confidence is not None and 0.0 <= confidence <= 1.0:
+                    record["confidence"] = round(confidence, 4)
+                    record["confidence_source"] = "ocr_rec_mean"
+            records.append(record)
     return records
 
 

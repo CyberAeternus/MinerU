@@ -371,6 +371,9 @@ def validate_ir(data: Any) -> list[str]:
         errors.extend(check_bbox(cell.get("bbox"), path=f"{prefix}.bbox"))
         errors.extend(_check_str(cell.get("text"), path=f"{prefix}.text", allow_none=True))
         errors.extend(_check_str(cell.get("html"), path=f"{prefix}.html", allow_none=True))
+        cell_conf = cell.get("confidence")
+        if cell_conf is not None and (not _is_number(cell_conf) or not (0.0 <= float(cell_conf) <= 1.0)):
+            errors.append(f"{prefix}.confidence 必须是 [0,1] 数值或 null")
         if cell.get("polygon") is not None and not norm_caps.get("polygon"):
             errors.append(f"{prefix}.polygon 非空但 capabilities.polygon=false（不支持的能力不得伪造）")
         errors.extend(check_polygon(cell.get("polygon"), path=f"{prefix}.polygon"))

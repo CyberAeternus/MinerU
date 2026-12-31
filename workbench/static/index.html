@@ -59,6 +59,12 @@
           <label class="checkbox"><input id="force-ocr" type="checkbox" /> 强制 OCR（忽略 PDF 文本层）</label>
         </div>
         <div id="backend-caps" class="backend-caps"></div>
+        <div class="postprocess-box">
+          <div class="small"><b>多页后处理</b> <span class="muted">（可选，仅 MinerU；需 OpenAI 兼容 LLM，默认关闭）</span></div>
+          <label class="checkbox"><input id="pp-title-leveling" type="checkbox" /> 标题层级重排 title_leveling</label>
+          <label class="checkbox"><input id="pp-cell-merge" type="checkbox" /> 跨页表格单元格续接 cross_page_table_cell_merge</label>
+          <div id="pp-hint" class="muted small"></div>
+        </div>
         <button id="btn-upload" class="btn primary block">上传并生成执行方案</button>
         <p class="hint">上传后会先展示「本次执行方案」（含识别后端、档位、能力矩阵与预期降级项），确认后才真正开始解析；解析跑在独立子进程，输出落到 <code>.orca/workbench/&lt;任务id&gt;</code>。</p>
         <details class="fold ir-import">

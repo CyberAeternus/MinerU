@@ -1385,7 +1385,28 @@ def _table_cell_text(fragment: str) -> str:
     return html.unescape(text).strip()
 
 
-_TABLE_CELL_EXTRA_FIELDS = ("localized", "bbox_source", "text_anchored", "cell_source", "signals")
+_TABLE_CELL_EXTRA_FIELDS = ("localized", "bbox_source", "text_anchored", "cell_source", "signals", "confidence", "confidence_source")
+
+
+def _rotate_crop_point(x: float, y: float, width: float, height: float, angle: int) -> tuple[float, float]:
+    """把表格裁图中的点同步旋转（与 docvortex.geometry.rotate_bbox 同方向约定）。"""
+    angle = int(angle) % 360
+    if angle == 270:
+        return (height - y, x)
+    if angle == 90:
+        return (y, width - x)
+    if angle == 180:
+        return (width - x, height - y)
+    return (x, y)
+
+
+def _polygon_area(points: list[list[float]]) -> float:
+    """鞋带公式计算归一化多边形面积（用于剔除退化多边形）。"""
+    area2 = 0.0
+    for index, point in enumerate(points):
+        nxt = points[(index + 1) % len(points)]
+        area2 += point[0] * nxt[1] - nxt[0] * point[1]
+    return abs(area2) / 2.0
 
 
 def _page_table_cells(cells: list[dict[str, Any]], task: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1421,6 +1442,28 @@ def _page_table_cells(cells: list[dict[str, Any]], task: dict[str, Any]) -> list
             if candidate[2] > candidate[0] and candidate[3] > candidate[1]:
                 bbox = candidate
         record["bbox"] = bbox
+        polygon: list[list[float]] | None = None
+        raw_polygon = cell.get("polygon")
+        if bbox is not None and isinstance(raw_polygon, (list, tuple)) and len(raw_polygon) >= 3:
+            mapped_points: list[list[float]] = []
+            polygon_valid = True
+            for point in raw_polygon:
+                if not isinstance(point, (list, tuple)) or len(point) < 2:
+                    polygon_valid = False
+                    break
+                px, py = float(point[0]), float(point[1])
+                if angle:
+                    px, py = _rotate_crop_point(px, py, crop_width, crop_height, inverse_angle)
+                mapped_points.append(
+                    [
+                        round(min(1.0, max(0.0, (table_x0 + px) / page_width)), 4),
+                        round(min(1.0, max(0.0, (table_y0 + py) / page_height)), 4),
+                    ]
+                )
+            if polygon_valid and len(mapped_points) >= 3 and _polygon_area(mapped_points) > 1e-10:
+                polygon = mapped_points
+        if polygon is not None:
+            record["polygon"] = polygon
         record["text"] = cell_text
         record["html"] = fragment
         for key in _TABLE_CELL_EXTRA_FIELDS:

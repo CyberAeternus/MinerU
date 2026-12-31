@@ -240,8 +240,14 @@ def test_backend_registry_matrix_and_paddle_unavailable(monkeypatch: pytest.Monk
     assert mineru is not None and mineru["available"] is True
     assert [p["id"] for p in mineru["profiles"]] == ["flash", "basic", "standard", "advanced"]
     assert profile_capabilities("mineru", "flash")["cell_bbox"] is False
+    assert profile_capabilities("mineru", "flash")["confidence"] == "none"
     assert profile_capabilities("mineru", "basic")["cell_bbox"] is True
-    assert profile_capabilities("mineru", "basic")["confidence"] == "none"
+    # MinerU 各档块级版面检测分（弱信号）→ layout_only；basic 单元格有多边形；standard 只有 bbox
+    assert profile_capabilities("mineru", "basic")["confidence"] == "layout_only"
+    assert profile_capabilities("mineru", "basic")["polygon"] is True
+    assert profile_capabilities("mineru", "standard")["confidence"] == "layout_only"
+    assert profile_capabilities("mineru", "standard")["polygon"] is False
+    assert profile_capabilities("mineru", "standard")["multi_page_postprocess"] == []
     paddle = get_backend("paddleocr_vl", env={"WORKBENCH_PADDLE_ADAPTER_CMD": ""}, repo_root=ROOT)
     assert paddle is not None
     assert paddle["available"] is False and paddle["configured"] is False
@@ -1245,3 +1251,273 @@ def test_real_paddle_cells_rot_import_and_p2_grid_review_cell_and_block(tmp_path
     assert len(empty) == 16 and {c["status"] for c in empty} == {"neutral"}
     matched = review_mod.match_cell_to_other(non_empty[0], primary, ref, thresholds)
     assert matched["match_type"] == "cell" and matched["verdict"] == "agree" and matched["independent"] is True
+
+
+# ---------------------------------------------------------------------------
+# MinerU 置信度 / 单元格多边形 / 多页后处理（llm_aided）
+# ---------------------------------------------------------------------------
+
+
+def test_mineru_table_cell_polygon_and_confidence_core_export() -> None:
+    """核心：UNet 单元格记录导出 crop 坐标 polygon 与 OCR 识别分；_page_table_cells 归一化并处理旋转。"""
+    import numpy as np
+
+    from mineru.backend.analysis.pdf import tables as pdf_tables
+    from mineru.model.table.rec.unet_table.utils_table_recover import build_table_cell_records
+
+    logi = [[0, 0, 0, 0], [0, 0, 1, 1]]
+    cell_box_map = {0: ["A"], 1: ["B"]}
+    polygons = np.array(
+        [
+            [[10, 10], [90, 12], [92, 50], [8, 48]],
+            [[100, 10], [180, 10], [180, 50], [100, 50]],
+        ],
+        dtype=float,
+    )
+    records = build_table_cell_records(logi, cell_box_map, polygons, {0: 0.9123, 1: 0.8})
+    assert len(records) == 2
+    assert records[0]["polygon"] == [[10.0, 10.0], [90.0, 12.0], [92.0, 50.0], [8.0, 48.0]]
+    assert records[0]["confidence"] == 0.9123 and records[0]["confidence_source"] == "ocr_rec_mean"
+    assert records[1]["confidence"] == 0.8
+    # 无 cell_bboxes / 无 confidence 时不伪造
+    plain = build_table_cell_records(logi, cell_box_map)
+    assert all("polygon" not in r and "confidence" not in r for r in plain)
+
+    # _page_table_cells：裁剪坐标 -> 原页归一化；旋转（angle=270 / inverse=90）逐点映射与 bbox 一致
+    crop = np.zeros((200, 300, 3), dtype=np.uint8)
+    cells = [
+        {
+            "row": 0, "col": 0, "row_span": 1, "col_span": 1, "bbox": [10, 10, 90, 40],
+            "polygon": [[10, 10], [90, 10], [90, 40], [10, 40]], "html": "x", "text": "x",
+            "confidence": 0.95, "confidence_source": "ocr_rec_mean",
+        }
+    ]
+    task0 = {"page_size": (1000, 1000), "table_bbox": (100, 100), "table_img": crop, "angle": 0}
+    out0 = pdf_tables._page_table_cells(cells, task0)
+    assert len(out0) == 1 and out0[0]["bbox"] == [0.11, 0.11, 0.19, 0.14]
+    assert out0[0]["polygon"] == [[0.11, 0.11], [0.19, 0.11], [0.19, 0.14], [0.11, 0.14]]
+    assert out0[0]["confidence"] == 0.95 and out0[0]["confidence_source"] == "ocr_rec_mean"
+    task270 = {"page_size": (1000, 1000), "table_bbox": (100, 100), "table_img": crop, "angle": 270}
+    out270 = pdf_tables._page_table_cells(cells, task270)
+    assert len(out270) == 1
+    assert out270[0]["bbox"] == [0.11, 0.31, 0.14, 0.39]
+    poly = out270[0]["polygon"]
+    xs = sorted({p[0] for p in poly})
+    ys = sorted({p[1] for p in poly})
+    assert xs == [0.11, 0.14] and ys == [0.31, 0.39]
+    assert poly[0] == [0.14, 0.39] or poly[0] == [0.11, 0.39] or set(map(tuple, poly)) == {(0.11, 0.39), (0.11, 0.31), (0.14, 0.31), (0.14, 0.39)}
+
+
+def test_mineru_ir_confidence_polygon_and_postprocess_mapping(tmp_path: Path) -> None:
+    """MinerU 适配器：block layout score、cell polygon/confidence、续表标记与 runner_meta 多页后处理写入 IR。"""
+    middle = _sample_mineru_middle()
+    middle["extensions"]["mineru_block_scores"] = [
+        {"page_idx": 0, "bbox": [0.7, 0.06, 0.92, 0.1], "type": "header", "score": 0.7712, "source": "layout_model"},
+        {"page_idx": 0, "bbox": [0.1, 0.15, 0.5, 0.2], "type": "text", "score": 0.8811, "source": "layout_model"},
+        {"page_idx": 0, "bbox": [0.1, 0.6, 0.9, 0.88], "type": "table", "score": 0.9333, "source": "layout_model"},
+    ]
+    for cell in middle["extensions"]["mineru_table_cells"]:
+        cell["polygon"] = [
+            [cell["bbox"][0], cell["bbox"][1]], [cell["bbox"][2], cell["bbox"][1]],
+            [cell["bbox"][2], cell["bbox"][3]], [cell["bbox"][0], cell["bbox"][3]],
+        ]
+        cell["confidence"] = 0.9 if cell["col"] == 0 else 0.6
+        cell["confidence_source"] = "ocr_rec_mean"
+    # 第 1 页追加跨页续表块（continues_prev + LLM cell_merge）
+    middle["pages"][1]["blocks"].append(
+        {"type": "table", "index": 3, "bbox": [0.1, 0.1, 0.6, 0.4], "continues_prev": True, "cell_merge": [1, 0, 1],
+         "content": [{"type": "table_body", "index": 3, "bbox": [0.1, 0.1, 0.6, 0.4], "content": "<table><tr><td>C</td></tr></table>"}]}
+    )
+    task_id = "20261231-000007-abcdef"
+    task_dir = tmp_path / task_id
+    task = _write_task_shell(task_dir, task_id=task_id, middle=middle)
+    task.update({"tier": "basic", "tier_actual": "basic"})
+    cells_payload, _ = pages_mod.load_task_cells(task_dir, task_dir / "output")
+    runner_meta = {
+        "postprocess": {
+            "requested": ["title_leveling", "cross_page_table_cell_merge"],
+            "applied": True,
+            "error": None,
+            "is_full_document": True,
+            "llm": {"base_url": "http://127.0.0.1:11434/v1", "model": "mock-model", "api_key_set": True},
+            "features": {
+                "title_leveling": {"requested": True, "total": 1, "succeeded": 1, "failed": 0, "pending": 0},
+                "cross_page_table_cell_merge": {"requested": True, "total": 1, "succeeded": 1, "failed": 0, "pending": 0},
+            },
+        }
+    }
+    ir = ir_artifacts.build_mineru_ir(task_dir, task, middle, cells_payload, runner_meta=runner_meta)
+    assert ocr_ir.validate_ir(ir) == []
+    blocks_by_type: dict[str, list[dict[str, Any]]] = {}
+    for block in ir["blocks"]:
+        blocks_by_type.setdefault(block["type"], []).append(block)
+    assert blocks_by_type["header"][0]["confidence"] == 0.7712
+    assert blocks_by_type["header"][0]["confidence_source"] == "layout_model"
+    text_blocks = [b for b in blocks_by_type["text"] if b.get("confidence") is not None]
+    assert text_blocks and text_blocks[0]["confidence"] == 0.8811
+    table_block = next(b for b in blocks_by_type["table"] if b["page"] == 0)
+    assert table_block["confidence"] == 0.9333 and table_block["confidence_source"] == "layout_model"
+    # 单元格 polygon / confidence 映射
+    cells = ir["table_cells"]
+    assert len(cells) == 2 and all(len(c["polygon"]) == 4 for c in cells)
+    assert cells[0]["confidence"] == 0.9 and cells[0]["confidence_source"] == "ocr_rec_mean"
+    assert cells[1]["confidence"] == 0.6
+    # 续表与 LLM 合并标记
+    p1_table = next(t for t in ir["tables"] if t["page"] == 1)
+    assert p1_table["continued_from"] == "p0-t0"
+    assert p1_table["merged_across_pages"] is True and p1_table.get("cell_merge") == [1, 0, 1]
+    p0_table = next(t for t in ir["tables"] if t["page"] == 0)
+    assert p0_table["continued_from"] is None and p0_table["merged_across_pages"] is False
+    # capabilities & doc.postprocess
+    caps = ir["capabilities"]
+    assert caps["confidence"] == "layout_only" and caps["polygon"] is True
+    assert caps["multi_page_postprocess"] == ["title_leveling", "cross_page_table_cell_merge"]
+    pp = ir["doc"]["postprocess"]
+    assert pp["source"] == "mineru.llm_aided" and pp["applied"] is True
+    assert pp["features"]["title_leveling"]["succeeded"] == 1
+    assert '"api_key":' not in json.dumps(pp) and "sk-" not in json.dumps(pp)
+    # 未开启后处理 / 失败时不谎言能力
+    ir_off = ir_artifacts.build_mineru_ir(task_dir, task, middle, cells_payload, runner_meta={"postprocess": {"requested": ["title_leveling"], "applied": False, "error": "llm timeout", "features": {}}})
+    assert ir_off["capabilities"]["multi_page_postprocess"] == []
+    assert ir_off["doc"]["postprocess"]["applied"] is False and "llm timeout" in ir_off["doc"]["postprocess"]["error"]
+    ir_plain = ir_artifacts.build_mineru_ir(task_dir, task, middle, cells_payload)
+    assert ir_plain["capabilities"]["multi_page_postprocess"] == []
+
+
+def test_mineru_block_scores_attach_to_document_blocks(tmp_path: Path) -> None:
+    """blocks.py：mineru_block_scores 扩展按页+bbox 挂到 document_blocks（置信度弱信号）。"""
+    middle = _sample_mineru_middle()
+    middle["extensions"]["mineru_block_scores"] = [
+        {"page_idx": 0, "bbox": [0.7, 0.06, 0.92, 0.1], "score": 0.77, "source": "layout_model"},
+        {"page_idx": 0, "bbox": [0.1, 0.15, 0.5, 0.2], "score": 0.88, "source": "layout_model"},
+    ]
+    payload = blocks_mod.build_document_blocks_payload("tid", middle)
+    by_id = {b["block_id"]: b for b in payload["blocks"]}
+    assert by_id["p0-b0"]["confidence"] == 0.77 and by_id["p0-b0"]["confidence_source"] == "layout_model"
+    assert by_id["p0-b1"]["confidence"] == 0.88
+    assert "confidence" not in by_id["p0-b2"]
+
+
+def test_postprocess_runner_wrapper_and_plan_rejection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from workbench import runner as runner_mod
+    from workbench.core import postprocess as pp_mod
+    from workbench.plan import build_parse_plan
+
+    # 1) run_llm_postprocess：无 LLM 配置 → 明确 error（不静默跳过）
+    dummy = type("DummyMiddle", (), {"is_full_document": True})()
+    meta_no_llm = runner_mod.run_llm_postprocess(dummy, features=["title_leveling"], base_url="", model="")
+    assert meta_no_llm["requested"] == ["title_leveling"] and meta_no_llm["applied"] is False
+    assert "未配置多页后处理所需 LLM" in meta_no_llm["error"]
+
+    # 2) 注入假 apply_llm_aided_postprocess：验证 config 字段、报告、base_url 脱敏、密钥不落 meta
+    import mineru.backend.postprocess.llm_aided as llm_aided_mod
+
+    captured: dict[str, Any] = {}
+
+    def fake_apply(middle_json: Any, config: Any, *, client: Any = None, report: Any = None) -> None:
+        captured["config"] = config
+        assert config.features.title_leveling is True and config.features.cross_page_table_cell_merge is False
+        report.title_leveling.total = 2
+        report.title_leveling.succeeded = 1
+        report.title_leveling.failed = 1
+        report.cross_page_table_cell_merge.total = 0
+
+    monkeypatch.setattr(llm_aided_mod, "apply_llm_aided_postprocess", fake_apply)
+    meta = runner_mod.run_llm_postprocess(
+        dummy, features="title_leveling", base_url="http://127.0.0.1:1234/v1?token=secret", model="mock-model", api_key="sk-secret-key"
+    )
+    assert meta["applied"] is True and meta["error"] is None
+    assert meta["features"]["title_leveling"]["succeeded"] == 1 and meta["features"]["title_leveling"]["failed"] == 1
+    assert "token=secret" not in meta["llm"]["base_url"] and "sk-secret-key" not in json.dumps(meta)
+    assert captured["config"].api_key == "sk-secret-key"
+
+    # 3) 异常时错误信息脱敏
+    def fake_raise(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("auth failed for sk-secret-key")
+
+    monkeypatch.setattr(llm_aided_mod, "apply_llm_aided_postprocess", fake_raise)
+    meta_err = runner_mod.run_llm_postprocess(dummy, features=["title_leveling"], base_url="http://x/v1", model="m", api_key="sk-secret-key")
+    assert meta_err["applied"] is False and "sk-secret-key" not in meta_err["error"] and "***" in meta_err["error"]
+
+    # 4) 执行方案：默认未开启 / 已配置 LLM 时开启；deviations 文案
+    for key in ("WORKBENCH_LLM_BASE_URL", "WORKBENCH_LLM_MODEL", "WORKBENCH_LLM_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    sample_pdf = tmp_path / "in.pdf"
+    plan_off = build_parse_plan(task_id="t", filename="a.pdf", suffix="pdf", source_path=sample_pdf, tier="basic", page_range=None, ocr_mode="auto")
+    assert plan_off["postprocess"]["enabled"] is False and "未开启" in plan_off["postprocess"]["summary"]
+    assert plan_off["postprocess"]["available"] is False
+    assert any("多页后处理" in n for n in plan_off["notes"])
+    monkeypatch.setenv("WORKBENCH_LLM_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("WORKBENCH_LLM_MODEL", "mock-model")
+    plan_on = build_parse_plan(task_id="t", filename="a.pdf", suffix="pdf", source_path=sample_pdf, tier="basic", page_range=None, ocr_mode="auto", postprocess=["title_leveling"])
+    assert plan_on["postprocess"]["enabled"] is True and plan_on["postprocess"]["available"] is True
+    assert "title_leveling" in plan_on["postprocess"]["summary"] and "mock-model" in plan_on["postprocess"]["summary"]
+    assert plan_on["requested"]["postprocess"] == ["title_leveling"]
+    assert pp_mod.normalize_postprocess("title_leveling, cross_page_table_cell_merge") == ["title_leveling", "cross_page_table_cell_merge"]
+    with pytest.raises(ValueError):
+        pp_mod.normalize_postprocess("unknown_feature")
+    devs = pp_mod.postprocess_deviations({"postprocess": meta})
+    assert any("title_leveling" in d and "1/2" in d for d in devs)
+
+
+def test_postprocess_api_validation_and_rejection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from workbench.server import create_app
+
+    for key in ("WORKBENCH_LLM_BASE_URL", "WORKBENCH_LLM_MODEL", "WORKBENCH_LLM_API_KEY", "OPENAI_BASE_URL", "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    data_dir = tmp_path / "data"
+    app = create_app(data_dir=data_dir, repo_root=ROOT)
+    client = TestClient(app)
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"0" * 16
+    # 无 LLM：开启多页后处理被明确拒绝并给原因，不创建任务
+    resp = client.post(
+        "/api/tasks",
+        files={"file": ("a.png", png_bytes, "image/png")},
+        data={"backend": "mineru", "tier": "basic", "auto_start": "false", "postprocess": json.dumps(["title_leveling"])},
+    )
+    assert resp.status_code == 409 and resp.json()["error"]["code"] == "llm_not_configured"
+    assert "多页后处理" in resp.json()["error"]["message"] and "LLM" in resp.json()["error"]["message"]
+    assert not any(p.is_dir() for p in data_dir.iterdir()) if data_dir.is_dir() else True
+    # 非法功能名 / 非 MinerU 后端
+    bad = client.post(
+        "/api/tasks",
+        files={"file": ("a.png", png_bytes, "image/png")},
+        data={"backend": "mineru", "tier": "basic", "auto_start": "false", "postprocess": "nope"},
+    )
+    assert bad.status_code == 400 and bad.json()["error"]["code"] == "invalid_postprocess"
+    monkeypatch.setenv("WORKBENCH_PADDLE_ADAPTER_CMD", "")
+    pd = client.post(
+        "/api/tasks",
+        files={"file": ("a.png", png_bytes, "image/png")},
+        data={"backend": "paddleocr_vl", "tier": "v1.8", "auto_start": "false", "postprocess": "title_leveling"},
+    )
+    assert pd.status_code in (400, 409)
+    # 配置 LLM 后：创建 planned 任务，方案记录 postprocess，未开始解析
+    monkeypatch.setenv("WORKBENCH_LLM_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("WORKBENCH_LLM_MODEL", "mock-model")
+    ok = client.post(
+        "/api/tasks",
+        files={"file": ("a.png", png_bytes, "image/png")},
+        data={"backend": "mineru", "tier": "basic", "auto_start": "false", "postprocess": json.dumps(["title_leveling", "cross_page_table_cell_merge"])},
+    )
+    assert ok.status_code == 200, ok.text
+    res = ok.json()
+    assert res["postprocess"] == ["title_leveling", "cross_page_table_cell_merge"]
+    assert res["plan"]["postprocess"]["enabled"] is True
+    assert res["plan"]["postprocess"]["requested"] == ["title_leveling", "cross_page_table_cell_merge"]
+    assert "mock-model" in res["plan"]["postprocess"]["summary"]
+    task_json = json.loads((data_dir / res["id"] / "task.json").read_text(encoding="utf-8"))
+    assert task_json["postprocess"] == ["title_leveling", "cross_page_table_cell_merge"]
+    assert "api_key" not in json.dumps(task_json.get("plan", {})).lower() or "api_key_set" in json.dumps(task_json.get("plan", {}))
+
+
+def test_postprocess_frontend_wiring() -> None:
+    static_dir = Path(__file__).resolve().parents[1] / "static"
+    js = (static_dir / "app.js").read_text(encoding="utf-8")
+    html = (static_dir / "index.html").read_text(encoding="utf-8")
+    for token in ("renderPostprocessHint", "postprocessPlanHtml", "pp-title-leveling", "pp-cell-merge", "confidenceLabel", "版面检测分", "OCR 识别分均值"):
+        assert token in js, token
+    assert 'id="pp-title-leveling"' in html and 'id="pp-cell-merge"' in html and 'id="pp-hint"' in html
+    assert "fd.append('postprocess'" in js

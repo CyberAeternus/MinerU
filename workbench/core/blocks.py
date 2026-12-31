@@ -275,7 +275,50 @@ def extract_document_blocks(middle_json: dict[str, Any] | None, *, transforms: d
                 origin="middle_json",
                 continues_prev=bool(block.get("continues_prev")),
             )
+    _attach_block_scores(blocks, middle_json)
     return blocks
+
+
+def _attach_block_scores(blocks: list[dict[str, Any]], middle_json: dict[str, Any] | None) -> None:
+    """把 middle_json.extensions.mineru_block_scores（版面检测分，弱信号）按页+bbox 挂到内容块。"""
+    if not isinstance(middle_json, dict):
+        return
+    extensions = middle_json.get("extensions") if isinstance(middle_json.get("extensions"), dict) else {}
+    entries = extensions.get("mineru_block_scores")
+    if not isinstance(entries, list) or not blocks:
+        return
+    by_page: dict[int, list[dict[str, Any]]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            page_idx = int(entry.get("page_idx", -1))
+        except (TypeError, ValueError):
+            continue
+        score = entry.get("score")
+        if not isinstance(score, (int, float)) or isinstance(score, bool):
+            continue
+        ebbox = normalize_bbox(entry.get("bbox"))
+        if ebbox is None:
+            continue
+        by_page.setdefault(page_idx, []).append({"bbox": ebbox, "score": float(score), "source": str(entry.get("source") or "layout_model")})
+    if not by_page:
+        return
+    for block in blocks:
+        candidates = by_page.get(int(block.get("page_idx", 0) or 0))
+        bbox = block.get("bbox")
+        if not candidates or bbox is None:
+            continue
+        best = None
+        best_diff = 1e9
+        for entry in candidates:
+            diff = max(abs(float(a) - float(b)) for a, b in zip(entry["bbox"], bbox))
+            if diff <= 0.02 and diff < best_diff:
+                best_diff = diff
+                best = entry
+        if best is not None:
+            block["confidence"] = round(max(0.0, min(1.0, float(best["score"]))), 4)
+            block["confidence_source"] = best["source"]
 
 
 def summarize_blocks(blocks: list[dict[str, Any]]) -> dict[str, Any]:

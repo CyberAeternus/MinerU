@@ -595,27 +595,32 @@ def _structure_cell_records(
             continue
         fragment = str(cell.get("html") or "")
         count, mean_score = _tokens_in_box(tokens, bbox)
-        records.append(
-            {
-                "row": int(cell["row"]),
-                "col": int(cell["col"]),
-                "row_span": int(cell["row_span"]),
-                "col_span": int(cell["col_span"]),
-                "bbox": bbox,
-                "text": cell_text(fragment),
-                "html": fragment,
-                "localized": True,
-                "bbox_source": "structure_grid",
-                "text_anchored": True,
-                "cell_source": "structure_model",
-                "signals": {
-                    "text_source": "structure_model_ocr",
-                    "vlm_block_score": block_score,
-                    "ocr_match_count": count,
-                    "ocr_match_mean_score": mean_score,
-                },
-            }
-        )
+        record: dict[str, Any] = {
+            "row": int(cell["row"]),
+            "col": int(cell["col"]),
+            "row_span": int(cell["row_span"]),
+            "col_span": int(cell["col_span"]),
+            "bbox": bbox,
+            "text": cell_text(fragment),
+            "html": fragment,
+            "localized": True,
+            "bbox_source": "structure_grid",
+            "text_anchored": True,
+            "cell_source": "structure_model",
+            "signals": {
+                "text_source": "structure_model_ocr",
+                "vlm_block_score": block_score,
+                "ocr_match_count": count,
+                "ocr_match_mean_score": mean_score,
+            },
+        }
+        if cell.get("polygon") is not None:
+            record["polygon"] = cell["polygon"]
+        if cell.get("confidence") is not None:
+            record["confidence"] = cell["confidence"]
+            if cell.get("confidence_source"):
+                record["confidence_source"] = cell["confidence_source"]
+        records.append(record)
     return records
 
 

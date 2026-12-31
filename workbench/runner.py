@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import traceback
@@ -32,6 +33,84 @@ def _now_iso() -> str:
     from datetime import datetime, timezone
 
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def run_llm_postprocess(
+    middle_json: Any,
+    *,
+    features: Any,
+    base_url: str = "",
+    model: str = "",
+    api_key: str = "",
+    client: Any = None,
+) -> dict[str, Any]:
+    """对解析后的 MiddleJson 执行 MinerU llm_aided 多页后处理，返回可序列化元信息（不含密钥）。
+
+    需要 MinerU LLMAidedConfig；无 LLM 配置时返回明确 error（不静默跳过）。client 仅用于测试注入。
+    """
+    from workbench.core.llm import sanitize_base_url
+    from workbench.core.postprocess import normalize_postprocess
+
+    try:
+        requested = normalize_postprocess(features)
+    except ValueError as exc:
+        return {"requested": [], "applied": False, "features": {}, "error": str(exc), "llm": {}}
+    meta: dict[str, Any] = {
+        "requested": requested,
+        "applied": False,
+        "features": {},
+        "error": None,
+        "llm": {
+            "base_url": sanitize_base_url(base_url or ""),
+            "model": model or "",
+            "api_key_set": bool(api_key),
+        },
+        "is_full_document": bool(getattr(middle_json, "is_full_document", True)),
+    }
+    if not requested:
+        return meta
+    if not (base_url and model):
+        meta["error"] = "未配置多页后处理所需 LLM（缺少 base_url 或 model，可通过 WORKBENCH_LLM_BASE_URL/OPENAI_BASE_URL 与 WORKBENCH_LLM_MODEL/OPENAI_MODEL 配置）"
+        return meta
+    try:
+        from mineru.backend.postprocess.llm_aided import apply_llm_aided_postprocess
+        from mineru.backend.postprocess.llm_report import LLMAidedReport
+        from mineru.config import LLMAidedConfig, LLMAidedFeaturesConfig
+
+        config = LLMAidedConfig(
+            api_key=api_key or "",
+            base_url=base_url,
+            model=model,
+            features=LLMAidedFeaturesConfig(
+                title_leveling="title_leveling" in requested,
+                cross_page_table_cell_merge="cross_page_table_cell_merge" in requested,
+            ),
+        )
+        report = LLMAidedReport()
+        apply_llm_aided_postprocess(middle_json, config, client=client, report=report)
+        meta["applied"] = True
+        meta["features"] = {
+            "title_leveling": {
+                "requested": "title_leveling" in requested,
+                "total": report.title_leveling.total,
+                "succeeded": report.title_leveling.succeeded,
+                "failed": report.title_leveling.failed,
+                "pending": report.title_leveling.pending,
+            },
+            "cross_page_table_cell_merge": {
+                "requested": "cross_page_table_cell_merge" in requested,
+                "total": report.cross_page_table_cell_merge.total,
+                "succeeded": report.cross_page_table_cell_merge.succeeded,
+                "failed": report.cross_page_table_cell_merge.failed,
+                "pending": report.cross_page_table_cell_merge.pending,
+            },
+        }
+    except Exception as exc:  # noqa: BLE001 - 后处理失败记录到 meta，不泄露密钥
+        message = f"{type(exc).__name__}: {exc}"
+        if api_key:
+            message = message.replace(api_key, "***")
+        meta["error"] = message
+    return meta
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -71,6 +150,7 @@ def main(argv: list[str] | None = None) -> int:
         "elapsed_ms": None,
         "mineru_file": None,
         "python": sys.executable,
+        "postprocess": {"requested": [], "applied": False, "features": {}, "error": None, "llm": {}},
     }
     try:
         _emit("@@WF_PROGRESS", {"stage": "import", "message": "加载解析管线（mineru.parser）…"})
@@ -92,6 +172,25 @@ def main(argv: list[str] | None = None) -> int:
         )
         parse_ms = int((time.perf_counter() - t) * 1000)
         stages.append({"step": "模型解析（parse）", "ms": parse_ms})
+
+        # 可选多页后处理（MinerU llm_aided）：在写出产物前执行；无 LLM 会明确记录错误，不静默跳过。
+        from workbench.core.postprocess import normalize_postprocess
+
+        requested_postprocess = normalize_postprocess(os.environ.get("WORKBENCH_POSTPROCESS") or "")
+        if requested_postprocess:
+            _emit("@@WF_PROGRESS", {"stage": "postprocess", "message": f"执行多页后处理（{', '.join(requested_postprocess)}）…"})
+            t = time.perf_counter()
+            postprocess_meta = run_llm_postprocess(
+                result.middle_json,
+                features=requested_postprocess,
+                base_url=os.environ.get("WORKBENCH_LLM_BASE_URL") or "",
+                model=os.environ.get("WORKBENCH_LLM_MODEL") or "",
+                api_key=os.environ.get("WORKBENCH_LLM_API_KEY") or "",
+            )
+            stages.append({"step": "多页后处理（llm_aided）", "ms": int((time.perf_counter() - t) * 1000), "error": postprocess_meta.get("error")})
+        else:
+            postprocess_meta = {"requested": [], "applied": False, "features": {}, "error": None, "llm": {}}
+        meta["postprocess"] = postprocess_meta
 
         _emit("@@WF_PROGRESS", {"stage": "save", "message": "写出 Markdown / Middle JSON / Structured Content 与素材…"})
         t = time.perf_counter()
@@ -152,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
                 json.dump(meta, handle, ensure_ascii=False, indent=2)
         except OSError:
             pass
-        _emit("@@WF_RESULT", {k: meta.get(k) for k in ("ok", "tier_actual", "parse_mode", "pages", "tables", "cells", "elapsed_ms", "error")})
+        _emit("@@WF_RESULT", {k: meta.get(k) for k in ("ok", "tier_actual", "parse_mode", "pages", "tables", "cells", "elapsed_ms", "error")} | {"postprocess_applied": bool((meta.get("postprocess") or {}).get("applied"))})
     return 0 if meta["ok"] else 1
 
 

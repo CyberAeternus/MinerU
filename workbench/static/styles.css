@@ -522,3 +522,9 @@ pre.raw { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px
 .poly-tag { font-family: var(--mono); font-size: 0.012px; fill: #0f172a; paint-order: stroke; stroke: #ffffff; stroke-width: 0.002px; opacity: 0; pointer-events: none; }
 .poly-shape:hover + .poly-tag, .poly-shape.selected + .poly-tag { opacity: 1; }
 .box.poly-legend { border: 2px solid #2563eb; background: rgba(37, 99, 235, .08); transform: skewX(-12deg); }
+
+/* 多页后处理（llm_aided） */
+.postprocess-box { margin: 8px 0; padding: 8px 10px; border: 1px dashed var(--slate-300, #cbd5e1); border-radius: 8px; background: #f8fafc; }
+.postprocess-box .checkbox { font-size: 12px; }
+.ok-text { color: var(--green, #16a34a); font-weight: 600; }
+.warn-text { color: var(--red, #dc2626); font-weight: 600; }

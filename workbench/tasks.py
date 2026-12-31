@@ -22,6 +22,12 @@ from .core import blocks as blocks_mod
 from .core import ir_artifacts
 from .core import pages as pages_mod
 from .core.ocr_ir import ir_stats, normalize_capabilities
+from .core.postprocess import (
+    llm_postprocess_status,
+    normalize_postprocess,
+    postprocess_deviations,
+    postprocess_runner_env,
+)
 from .core.util import (
     atomic_write_bytes,
     atomic_write_json,
@@ -35,7 +41,7 @@ from .plan import build_import_plan, build_parse_plan, compute_parse_deviations
 TASK_ID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
 TIERS = ("flash", "basic", "standard", "advanced")
 OCR_MODES = ("auto", "txt", "ocr")
-PROGRESS_PERCENT = {"queued": 2, "import": 8, "parse": 25, "save": 85, "done": 100}
+PROGRESS_PERCENT = {"queued": 2, "import": 8, "parse": 25, "postprocess": 90, "save": 85, "done": 100}
 
 
 class ApiError(Exception):
@@ -217,6 +223,8 @@ class TaskManager:
             "summary": task.get("summary"),
             "artifacts": task.get("artifacts"),
             "has_plan": bool(task.get("plan")),
+            "postprocess": task.get("postprocess") or [],
+            "postprocess_applied": ((task.get("runner_meta") or {}).get("postprocess") or {}).get("applied") if isinstance(task.get("runner_meta"), dict) else None,
         }
 
     # ------------------------------------------------------------------ 创建任务
@@ -230,6 +238,7 @@ class TaskManager:
         ocr_mode: str,
         auto_start: bool = True,
         backend: str = "mineru",
+        postprocess: Any = None,
     ) -> dict[str, Any]:
         """校验上传流并创建任务（planned 或直接入队），返回任务摘要+方案。"""
         backend_id = (backend or "mineru").strip().lower()
@@ -251,6 +260,16 @@ class TaskManager:
                 raise ApiError(409, "backend_unavailable", f"识别后端 {spec['label']} 不可用：{spec.get('unavailable_reason') or '未配置'}", details={"backend": backend_id, "hint": spec.get("configure_hint") or ""})
         if ocr_mode not in OCR_MODES:
             raise ApiError(400, "invalid_ocr_mode", f"不支持的 OCR 模式：{ocr_mode}")
+        try:
+            postprocess_features = normalize_postprocess(postprocess)
+        except ValueError as exc:
+            raise ApiError(400, "invalid_postprocess", str(exc)) from exc
+        if postprocess_features:
+            if backend_id != "mineru":
+                raise ApiError(400, "invalid_postprocess", "多页后处理（title_leveling / cross_page_table_cell_merge）仅支持 MinerU 后端")
+            pp_status = llm_postprocess_status()
+            if not pp_status["available"]:
+                raise ApiError(409, "llm_not_configured", "多页后处理不可用：" + str(pp_status["reason"]), details={"features": postprocess_features, "reason": pp_status["reason"]})
         display_name = safe_filename(filename or "upload.bin")
         suffix = display_name.rsplit(".", 1)[-1].lower() if "." in display_name else ""
         if suffix not in parseable_suffixes():
@@ -297,6 +316,7 @@ class TaskManager:
                 ocr_mode=ocr_mode,
                 size_bytes=size,
                 backend=backend_id,
+                postprocess=postprocess_features,
             )
             created_at = now_iso()
             capabilities = profile_capabilities(backend_id, tier)
@@ -323,6 +343,7 @@ class TaskManager:
                 "tier": tier,
                 "page_range": normalized_pages,
                 "ocr_mode": ocr_mode,
+                "postprocess": postprocess_features,
                 "status": "planned",
                 "auto_start": bool(auto_start),
                 "progress": {"stage": "planned", "message": "已生成执行方案，等待确认开始", "percent": 0},
@@ -484,6 +505,12 @@ class TaskManager:
             env["PYTHONPATH"] = str(self.repo_root) + (os.pathsep + existing_pythonpath if existing_pythonpath else "")
             env["PYTHONIOENCODING"] = "utf-8"
             env["PYTHONUNBUFFERED"] = "1"
+            postprocess_features = [str(name) for name in (task_snapshot.get("postprocess") or []) if str(name)]
+            if postprocess_features:
+                pp_status = llm_postprocess_status()
+                if not pp_status["available"]:
+                    raise RuntimeError("多页后处理不可用：" + str(pp_status["reason"]))
+                env.update(postprocess_runner_env(pp_status["config"], postprocess_features))
             creationflags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
 
             t_start = time.perf_counter()
@@ -622,7 +649,7 @@ class TaskManager:
                 task = self._tasks.get(task_id)
                 if task is not None:
                     task["status"] = "failed"
-                    task["error"] = f"工作台执行异常：{type(exc).__name__}: {exc}"
+                    task["error"] = str(exc) if str(exc).startswith("多页后处理不可用") else f"工作台执行异常：{type(exc).__name__}: {exc}"
                     task["finished_at"] = now_iso()
                     task["elapsed_ms"] = task.get("elapsed_ms") or 0
                     task["progress"] = {"stage": "failed", "message": task["error"], "percent": 100}
@@ -1175,7 +1202,7 @@ class TaskManager:
             ir_payload: dict[str, Any] | None = None
             ir_errors: list[str] = []
             try:
-                ir_payload, ir_errors = ir_artifacts.write_mineru_ir(directory, task, middle_json, cells_payload, blocks_payload=blocks_payload)
+                ir_payload, ir_errors = ir_artifacts.write_mineru_ir(directory, task, middle_json, cells_payload, blocks_payload=blocks_payload, runner_meta=runner_meta)
             except Exception as exc:  # noqa: BLE001 - IR 附加产出失败不影响 MinerU 主产物
                 ir_errors = [f"生成 ocr_ir.json 失败：{type(exc).__name__}: {exc}"]
             summary = {
@@ -1204,19 +1231,26 @@ class TaskManager:
                 "has_ocr_ir": ir_artifacts.ir_path(directory).is_file(),
                 "ir_errors": ir_errors,
                 "ir_capabilities": (ir_payload or {}).get("capabilities"),
+                "postprocess": runner_meta.get("postprocess"),
             }
         except Exception as exc:  # noqa: BLE001 - 统计失败不影响任务成功
             summary = {"error": f"统计产物失败：{type(exc).__name__}: {exc}", "pages": runner_meta.get("pages")}
+        # 任务实际能力以 IR capabilities 为准（confidence / polygon / cell_bbox / multi_page_postprocess 等均按实际产物如实记录）
+        if isinstance(summary, dict) and isinstance(summary.get("ir_capabilities"), dict) and not summary.get("ir_errors"):
+            task["capabilities"] = normalize_capabilities(summary["ir_capabilities"])
+            task["capabilities_source"] = "ir"
         task["summary"] = summary
         task["progress"] = {"stage": "done", "message": "解析完成", "percent": 100}
         task["artifacts"] = self._artifact_index(directory)
         deviations = compute_parse_deviations(plan, runner_meta, cells_payload)
+        deviations.extend(postprocess_deviations(runner_meta))
         if summary.get("error"):
             deviations.append(summary["error"])
         actual = {
             "backend": task.get("backend") or "mineru",
             "backend_label": (task.get("backend_info") or {}).get("label") or backend_label(task.get("backend") or "mineru"),
             "capabilities": (summary or {}).get("ir_capabilities") if isinstance(summary, dict) else None,
+            "postprocess": runner_meta.get("postprocess"),
             "tier_requested": task.get("tier"),
             "tier_actual": runner_meta.get("tier_actual") or task.get("tier_actual"),
             "parse_mode": runner_meta.get("parse_mode") or task.get("parse_mode"),
