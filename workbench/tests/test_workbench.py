@@ -731,3 +731,40 @@ def test_api_smoke(tmp_path: Path) -> None:
     index = client.get("/")
     assert index.status_code == 200 and "MinerU 表格复核工作台" in index.text
     assert client.get("/static/app.js").status_code == 200
+
+def test_sidecar_signals_and_unlocalized_cells(tmp_path: Path) -> None:
+    """VLM 附加文件（mineru.table_cells）：signals 只作弱证据透传，无 bbox 的 localized=false 记录跳过并说明。"""
+    raw = {
+        "type": "table_cell", "page_idx": 0, "table_index": 9, "row": 0, "col": 0, "row_span": 1, "col_span": 1,
+        "bbox": [0.1326, 0.5186, 0.3081, 0.5472], "text": "Marks & Numbers", "html": "Marks &amp; Numbers",
+        "localized": True, "bbox_source": "fitted_grid", "text_anchored": True, "cell_source": "vlm_html",
+        "signals": {"text_source": "vlm_table_html", "vlm_block_score": None, "ocr_match_count": 1, "ocr_match_mean_score": 0.9872},
+    }
+    rec = cells_mod.normalize_cell_record(raw, origin="sidecar:table_cells.json")
+    assert rec is not None
+    assert rec["signals"]["ocr_match_mean_score"] == 0.9872 and rec["bbox_source"] == "fitted_grid" and rec["text_anchored"] is True
+    assert rec["confidence"] is None  # OCR 锚点分不是单元格文本置信度，不当作 confidence
+    out_dir = tmp_path / "output"
+    out_dir.mkdir()
+    payload = {
+        "schema": "mineru.table_cells", "version": 1,
+        "cells": [
+            raw,
+            {**raw, "row": 0, "col": 1, "bbox": None, "localized": False, "bbox_source": "unavailable", "text": "无定位", "signals": {}},
+        ],
+    }
+    (out_dir / "table_cells.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    loaded = cells_mod.load_cells(tmp_path, {"pages": [], "extensions": {}})
+    assert loaded["source"] == "sidecar" and loaded["source_files"] == ["output/table_cells.json"]
+    assert len(loaded["cells"]) == 1 and loaded["stats"]["skipped"] == 1
+    assert any("缺少可用 bbox" in w for w in loaded["warnings"])
+    # 单元格复核把 signals 作为弱证据透传，不影响绿/黄/红判定
+    thresholds = rules.load_rules_config()["thresholds"]
+    table = {"page_idx": 0, "table_index": 9, "bbox": [0.1, 0.5, 0.5, 0.6], "has_cells": True, "rows": 1, "cols": 1, "cells": loaded["cells"], "html_cells": [], "html_rows": 1, "html_cols": 1}
+    table["html_cells"] = [{"row": 0, "col": 0, "row_span": 1, "col_span": 1, "text": "Marks & Numbers", "html": "Marks & Numbers"}]
+    owner = make_corpus(task_id="std", tier="standard", cells=loaded["cells"], tables=[table])
+    solo = review.assess_cells(owner=owner, other=None, role="primary", human_cells={}, thresholds=thresholds)
+    assert solo[0]["status"] == "yellow"  # 有模型信号也不能单独标绿
+    sig = solo[0]["evidence"]["model_signal"]
+    assert sig["available"] is True and sig["confidence"] is None and "弱证据" in sig["note"] and "0.9872" in sig["note"]
+

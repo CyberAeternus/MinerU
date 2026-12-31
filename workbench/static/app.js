@@ -507,6 +507,12 @@ async function loadSucceededData() {
   if (state.view && state.view.pages && state.view.pages.length && !state.view.pages.some((p) => p.page_idx === state.pageIdx)) {
     state.pageIdx = state.view.pages[0].page_idx;
   }
+  // 未手动选择参考任务时，自动选同一源文件的另一档位成功任务，便于直接运行交叉复核
+  if (!state.referenceId) {
+    const candidates = (state.tasks || []).filter((t) => t.id !== id && t.status === 'succeeded' && t.sha256 === state.task.sha256);
+    const prefer = candidates.find((t) => (t.tier_actual || t.tier) !== (state.task.tier_actual || state.task.tier)) || candidates[0];
+    if (prefer) state.referenceId = prefer.id;
+  }
   renderDownloadMenu();
 }
 
@@ -796,6 +802,7 @@ function renderLocate() {
         <dt>叠加坐标</dt><dd class="mono">[${(selected.source_bbox || selected.bbox || []).map((v) => v.toFixed(4)).join(', ')}]${selected.source_bbox && JSON.stringify(selected.source_bbox) !== JSON.stringify(selected.bbox) ? '（已按逆变换投影回原文页）' : ''}</dd>
         <dt>来源</dt><dd>${esc(selected.origin || '')}</dd>
         ${selected.confidence != null ? `<dt>模型置信度</dt><dd>${selected.confidence} <span class="muted small">（弱证据，不单独决定状态）</span></dd>` : ''}
+        ${selected.signals ? `<dt>识别信号</dt><dd>${esc(signalsText(selected))} <span class="muted small">（原始、未校准，仅作弱证据）</span></dd>` : ''}
       </dl>
       ${html ? `<div class="small muted" style="margin-top:8px">HTML 片段：</div><div class="cd-html">${esc(html)}</div>` : ''}
       ${reviewCell ? `<div style="margin-top:8px"><div class="small muted">复核依据（来自最近一次复核）：</div>${reasonsList(reviewCell.reasons)}</div>` : ''}
@@ -896,6 +903,16 @@ function renderLocate() {
         </div>
       </div>
     </div>`;
+}
+
+function signalsText(cell) {
+  const sg = cell.signals || {};
+  const parts = [];
+  if (sg.ocr_match_mean_score != null) parts.push(`OCR 锚点均分 ${sg.ocr_match_mean_score}（${sg.ocr_match_count ?? 0} token）`);
+  if (sg.vlm_block_score != null) parts.push(`VLM 块分数 ${sg.vlm_block_score}`);
+  if (cell.bbox_source) parts.push(`bbox 来源 ${cell.bbox_source}`);
+  if (cell.text_anchored != null) parts.push(cell.text_anchored ? '有文本锚点' : '无文本锚点');
+  return parts.join(' · ') || '（无附加信号）';
 }
 
 function findReviewCell(cellId) {

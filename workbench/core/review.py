@@ -815,11 +815,34 @@ def assess_cells(
             status, basis = "neutral", "empty"
 
         confidence = cell.get("confidence")
-        model_signal = {
-            "available": confidence is not None,
-            "confidence": confidence,
-            "note": "单元格自带的识别置信度（若存在）只作弱证据，不参与绿色判定" if confidence is not None else "本次输出未提供单元格级置信度",
-        }
+        signals = cell.get("signals") if isinstance(cell.get("signals"), dict) else None
+        if confidence is not None:
+            model_signal = {
+                "available": True,
+                "confidence": confidence,
+                "signals": signals,
+                "note": "单元格自带的识别置信度（若存在）只作弱证据，不参与绿色判定",
+            }
+        elif signals:
+            parts: list[str] = []
+            if signals.get("ocr_match_mean_score") is not None:
+                parts.append(f"OCR 定位锚点均分 {signals['ocr_match_mean_score']}（{signals.get('ocr_match_count')} 个 token）")
+            if signals.get("vlm_block_score") is not None:
+                parts.append(f"VLM 块分数 {signals['vlm_block_score']}")
+            if cell.get("bbox_source"):
+                parts.append(f"bbox 来源 {cell['bbox_source']}")
+            if cell.get("text_anchored") is not None:
+                parts.append("有文本锚点" if cell.get("text_anchored") else "无文本锚点")
+            model_signal = {
+                "available": True,
+                "confidence": None,
+                "signals": signals,
+                "bbox_source": cell.get("bbox_source"),
+                "text_anchored": cell.get("text_anchored"),
+                "note": "识别附加信号（原始、未校准，仅作弱证据，不参与绿色判定）：" + "；".join(parts or ["无"]),
+            }
+        else:
+            model_signal = {"available": False, "confidence": None, "signals": None, "note": "本次输出未提供单元格级置信度"}
 
         assessments.append(
             {

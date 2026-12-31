@@ -436,7 +436,7 @@ def render_overlay_png(
             draw.text((tx, ty), label, fill=color, font=font)
 
     # 图例
-    legend_items = [("green", "OK confirmed"), ("yellow", "REVIEW pending"), ("red", "CONFLICT / invalid"), ("neutral", "no review")]
+    legend_items = [("green", "OK confirmed"), ("yellow", "REVIEW pending"), ("red", "CONFLICT / invalid"), ("neutral", "empty / no review")]
     x, y = 12, 12
     pad = 8
     line_h = 20

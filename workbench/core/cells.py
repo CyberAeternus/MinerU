@@ -348,7 +348,11 @@ def normalize_cell_record(
         if confidence > 1.0 and confidence <= 100.0:
             confidence = confidence / 100.0
         confidence = max(0.0, min(1.0, confidence))
-    return {
+    signals_raw = raw.get("signals") if isinstance(raw.get("signals"), dict) else None
+    signals: dict[str, Any] | None = None
+    if signals_raw:
+        signals = {k: signals_raw.get(k) for k in ("text_source", "vlm_block_score", "ocr_match_count", "ocr_match_mean_score") if k in signals_raw}
+    record: dict[str, Any] = {
         "page_idx": page_idx,
         "table_index": table_index,
         "row": row,
@@ -361,6 +365,12 @@ def normalize_cell_record(
         "confidence": confidence,
         "origin": origin,
     }
+    if signals is not None:
+        record["signals"] = signals
+    for extra_key in ("localized", "bbox_source", "text_anchored", "cell_source"):
+        if extra_key in raw:
+            record[extra_key] = raw[extra_key]
+    return record
 
 
 def _looks_like_cell(raw: Any) -> bool:
@@ -558,6 +568,8 @@ def load_cells(task_dir: Path, middle_json: dict[str, Any] | None) -> dict[str, 
             source = "sidecar"
 
     cells = _dedupe_cells(cells)
+    if skipped and source == "sidecar":
+        warnings.append(f"附加单元格文件中有 {skipped} 条记录缺少可用 bbox（localized=false 或字段不完整），已跳过；其余 {len(cells)} 条正常加载。")
 
     # 只保留 bbox 合法的单元格（normalize_cell_record 已过滤），按页表行列排序
     cells.sort(key=lambda c: (c["page_idx"], str(c["table_index"]).zfill(6), c["row"], c["col"]))
