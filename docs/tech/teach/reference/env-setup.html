@@ -23,7 +23,7 @@
 
 <p class="eyebrow">Reference · Environment setup</p>
 <h1>环境准备（conda + uv）</h1>
-<p class="lede">Windows 11 上用 conda 承载解释器、用 uv 安装 editable 项目依赖的完整流程，以及版本同步和排障。本页记录的实操基于 <strong>2026-12-12</strong> 的真实环境（MinerU 4.4.4）；命令与版本会随上游变化，冲突时以 <code>pyproject.toml</code> 与 <code>CLAUDE.md</code> 为准。</p>
+<p class="lede">Windows 11 上用 conda 承载解释器、用 uv 安装 editable 项目依赖的完整流程，以及版本同步和排障。本页记录的实操基于 <strong>2026-12-26</strong> 的真实环境（MinerU 4.5.4，含独立 <code>mineru-webui</code> 包）；命令与版本会随上游变化，冲突时以 <code>pyproject.toml</code>、<code>webui/pyproject.toml</code> 与 <code>AGENTS.md</code> 为准。</p>
 
 <h2 id="status">1. 本机现状（先看这个）</h2>
 <table>
@@ -33,14 +33,17 @@
     <tr><td>环境名</td><td><code>mineru</code></td><td><code>C:\Users\Administrator\miniconda3\envs\mineru</code></td></tr>
     <tr><td>Python</td><td>3.12.16（conda-forge）</td><td>选 3.12 兼容面最稳，见 §2</td></tr>
     <tr><td>uv</td><td>0.13.6</td><td>在 <code>envs\mineru\Library\bin\uv.exe</code>，不在 <code>Scripts\</code></td></tr>
-    <tr><td>mineru（已装）</td><td>4.4.4 editable → <code>C:\pro\src\customMineru</code></td><td>随 master 更新，见 §5</td></tr>
-    <tr><td>docvortex</td><td>0.8.7</td><td>满足 4.4.4 约束 <code>≥0.8.7,&lt;0.9</code></td></tr>
-    <tr><td>mineru-vl-utils</td><td>2.0.9</td><td>满足 <code>≥2.0.9,&lt;3</code></td></tr>
-    <tr><td>本仓库版本</td><td>4.4.4（<code>C:\pro\src\customMineru</code>）</td><td>与环境一致 ✅</td></tr>
+    <tr><td>mineru</td><td>4.5.4 editable → <code>C:\pro\src\customMineru</code></td><td>随 master 更新，见 §5</td></tr>
+    <tr><td>mineru-webui</td><td>4.5.4 editable → <code>C:\pro\src\customMineru\webui</code></td><td>4.5 起独立分发包</td></tr>
+    <tr><td>docvortex</td><td>0.9.5</td><td>满足 4.5.4 约束 <code>≥0.9.5,&lt;0.10</code></td></tr>
+    <tr><td>mineru-vl-utils</td><td>2.1.2</td><td>满足 <code>≥2.1.1,&lt;3</code></td></tr>
+    <tr><td>mineru-llama-cpp</td><td>0.2.4</td><td>满足 <code>≥0.2.4,&lt;1</code></td></tr>
+    <tr><td>onnxruntime-windowsml</td><td>1.30.1.202610302006</td><td>Windows x64 ONNX 运行时；<code>import onnxruntime</code> 报告 1.30.1，可用 provider 为 DML + CPU</td></tr>
+    <tr><td>本仓库版本</td><td>4.5.4（<code>C:\pro\src\customMineru</code>）</td><td>源码与环境一致 ✅</td></tr>
   </tbody>
 </table>
 <div class="callout">
-  <strong>当前状态（2026-12-12）：</strong>editable 指向本仓库，源码与依赖已同步到 master 的 4.4.4：<code>docvortex 0.7.2→0.8.7</code>、<code>mineru 4.3.0→4.4.4</code>、新增 <code>pytest-xdist</code>/<code>execnet</code>，<code>pip check</code> 全部兼容。日常 <code>git pull</code> 后依赖约束变化时按 §5 重跑同步命令即可。</div>
+  <strong>当前状态（2026-12-26）：</strong>已在 conda <code>mineru</code> 环境重跑 <code>uv pip install -e ".[dev,test]" -e ./webui</code> 并完成 4.5.4 同步：<code>docvortex 0.8.13→0.9.5</code>、<code>mineru 4.4.6→4.5.4</code>、<code>mineru-llama-cpp 0.2.3→0.2.4</code>、<code>mineru-vl-utils 2.0.9→2.1.2</code>，新增 <code>mineru-webui 4.5.4</code>（editable）、<code>onnxruntime-windowsml 1.30.1.202610302006</code>、<code>onnxruntime-ep-webgpu 0.6.0</code>、<code>psutil 7.2.2</code>；<code>pip check</code> 全部兼容，离开仓库目录验证 editable 路径正确（<code>mineru</code> → 本仓库、<code>mineru_webui</code> → 本仓库 <code>webui/</code>）。旧 <code>onnxruntime</code>/<code>onnxruntime-directml</code> 的发行包记录仍留在环境里（不是 4.5.4 声明依赖，import 实际加载 windowsml 1.30.1），如需彻底清理请在干净环境中重装。日常 <code>git pull</code> 后依赖约束变化时按 §5 重跑同步命令即可。</div>
 
 <h2 id="why">2. 设计决策</h2>
 <table>
@@ -71,10 +74,10 @@ PY="C:/Users/Administrator/miniconda3/envs/mineru/python.exe"
 
 "$UV" pip install --python "$PY" \
   --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
-  -e ".[dev,test]"</code></pre>
+  -e ".[dev,test]" -e ./webui</code></pre>
 <ul>
   <li><code>--python "$PY"</code> 显式指定解释器，无需先 <code>conda activate</code>。</li>
-  <li><code>-e</code> editable 安装，改源码即时生效；extras 按 <code>CLAUDE.md</code> 取 <code>dev,test</code>。</li>
+  <li><code>-e</code> editable 安装，改源码即时生效；extras 按 <code>AGENTS.md</code> 取 <code>dev,test</code>。4.5 起 WebUI 是独立包，源码开发需同时 <code>-e ./webui</code>（或安装 <code>.[webui]</code> 从索引取同版本 <code>mineru-webui</code>）。</li>
   <li><code>torch</code> 在 Windows 上是可选后端，不在这一步装（需要本地 pipeline 模型时再 <code>-e ".[torch]"</code>）。</li>
 </ul>
 
@@ -90,17 +93,46 @@ PY="C:/Users/Administrator/miniconda3/envs/mineru/python.exe"
 - docvortex==0.7.2           + docvortex==0.8.7
 - mineru==4.3.0              + mineru==4.4.4
                              + pytest-xdist==3.9.0
-                             + execnet==2.1.2</code></pre>
-<p>依赖约束差异（4.3.0 → 4.4.4，供下次同步参照）：</p>
+                             + execnet==2.1.2
+
+# 2026-12-19（4.4.4 → 4.4.6，master 合并后）
+- docvortex==0.8.7           + docvortex==0.8.13
+- mineru==4.4.4              + mineru==4.4.6
+- gradio==6.30.0             + gradio==6.34.0
+- pillow==12.3.0             + pillow==13.0.0
+- safehttpx==0.1.7           + safehttpx==0.1.9
+                             + meteorjson==3.13.0
+
+# 2026-12-26（4.4.6 → 4.5.4，master 合并后；已执行）
+"$UV" pip install --python "$PY" \
+  --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
+  -e ".[dev,test]" -e ./webui
+# 实际变化：docvortex 0.8.13 → 0.9.5；mineru 4.4.6 → 4.5.4；
+# mineru-llama-cpp 0.2.3 → 0.2.4；mineru-vl-utils 2.0.9 → 2.1.2；
+# +mineru-webui 4.5.4（editable ./webui）；+onnxruntime-windowsml 1.30.1.202610302006；
+# +onnxruntime-ep-webgpu 0.6.0；+psutil 7.2.2；pip check 全部兼容。
+# 注：核心包不再声明 gradio/beautifulsoup4/tinycss2（现在由 mineru-webui 声明）。</code></pre>
+<p>依赖约束差异（4.4.6 → 4.5.4，已于 2026-12-26 同步）：</p>
 <table>
-  <thead><tr><th style="width:28%">包</th><th>4.3.0 约束（同步前）</th><th>4.4.4 约束（目标）</th></tr></thead>
+  <thead><tr><th style="width:28%">包</th><th>4.4.6 约束（同步前）</th><th>4.5.4 约束（已同步）</th></tr></thead>
   <tbody>
-    <tr><td>docvortex</td><td><code>≥0.7.2,&lt;0.8</code></td><td><code>≥0.8.7,&lt;0.9</code>（分页模块所在版本线）</td></tr>
-    <tr><td>mineru-vl-utils</td><td><code>≥2.0.9,&lt;3</code></td><td>不变</td></tr>
-    <tr><td>onnx / onnxruntime-directml</td><td><code>≥1.20.1</code> / <code>≥1.24.4</code></td><td>不变</td></tr>
-    <tr><td>test extra</td><td>pytest、coverage 等</td><td>新增 <code>pytest-xdist</code></td></tr>
-    <tr><td>full extra（Linux）</td><td><code>vllm≥0.19.1,&lt;0.31</code></td><td><code>vllm≥0.29.0,&lt;0.31</code></td></tr>
-    <tr><td>torch extra</td><td colspan="2"><code>≥2.7.0,&lt;3</code> + torchvision，两版一致</td></tr>
+    <tr><td>docvortex</td><td><code>≥0.8.8,&lt;0.9</code></td><td><code>≥0.9.5,&lt;0.10</code>（4.5 小模型/版式/渲染接口所在版本线）</td></tr>
+    <tr><td>mineru-vl-utils</td><td><code>≥2.0.9,&lt;3</code></td><td><code>≥2.1.1,&lt;3</code></td></tr>
+    <tr><td>mineru-llama-cpp</td><td><code>≥0.2.1,&lt;1</code></td><td><code>≥0.2.4,&lt;1</code>（n-gram blocking）</td></tr>
+    <tr><td>pillow</td><td><code>≥11.0.0</code>（环境实际 13.0.0）</td><td><code>≥13.0.0</code></td></tr>
+    <tr><td>onnx / onnxruntime</td><td>Windows x64 <code>onnxruntime-directml≥1.24.4,&lt;2</code>；其他平台 <code>onnxruntime≥1.24.4,&lt;2</code>；仅 Linux 装 <code>onnxruntime-ep-webgpu≥0.4.0,&lt;1</code></td><td>Windows x64 <code>onnxruntime-windowsml≥1.30.1,&lt;2</code>；其他平台 <code>onnxruntime≥1.24.4,&lt;2</code>；全平台 <code>onnxruntime-ep-webgpu≥0.6.0,&lt;1</code>；新增 <code>psutil≥5.9.8</code></td></tr>
+    <tr><td>torch extra</td><td><code>torch≥2.7.0,&lt;3</code>（macOS arm64 <code>≥2.14.0</code>）、<code>transformers≥5.10.1,&lt;6</code></td><td>torch 平台条件不变；<code>transformers≥5.25.1,&lt;6</code>（与 vLLM 0.35.0 同装时 <code>≥5.25.1,&lt;5.26.0</code>）</td></tr>
+    <tr><td>full extra（Linux）</td><td><code>vllm≥0.29.0,&lt;0.31.0</code></td><td><code>vllm≥0.35.0,&lt;0.36.0</code>；Docker 基础镜像 vLLM 0.35.0 / Python 3.14 / CUDA 13.2.1</td></tr>
+    <tr><td>webui</td><td>gradio 在核心包（<code>≥6.21,&lt;7</code>）</td><td>独立 <code>mineru-webui==4.5.4</code>（<code>gradio≥6.32,&lt;7</code>、beautifulsoup4、tinycss2）；核心包 <code>full</code> 只加推理引擎，<code>all</code> = full + webui</td></tr>
+  </tbody>
+</table>
+<p>4.4.4 → 4.4.6 的约束变化（历史记录）：</p>
+<table>
+  <thead><tr><th style="width:28%">包</th><th>4.4.4 约束（同步前）</th><th>4.4.6 约束（目标）</th></tr></thead>
+  <tbody>
+    <tr><td>docvortex</td><td><code>≥0.8.7,&lt;0.9</code></td><td><code>≥0.8.8,&lt;0.9</code>（小页自适应放大改由 DocVortex 执行）</td></tr>
+    <tr><td>torch extra</td><td><code>≥2.7.0,&lt;3</code>（全平台）</td><td>macOS arm64：<code>≥2.14.0,&lt;3</code>（MPS 检测优化）；其他平台：<code>≥2.7.0,&lt;3</code></td></tr>
+    <tr><td>mineru-vl-utils / onnx / vllm</td><td colspan="2">不变</td></tr>
   </tbody>
 </table>
 <p>日常 <code>git pull</code> 后若 <code>pyproject.toml</code> 依赖约束变化，同样跑上面这条命令重新同步（editable 的版本号随源码更新，依赖按新约束重解析）。</p>
@@ -147,14 +179,14 @@ uv pip install -i https://pypi.tuna.tsinghua.edu.cn/simple &lt;包名&gt;</code>
 <h2 id="relate">9. 与课程的关系</h2>
 <ul>
   <li>环境是所有课程的<strong>前置条件</strong>：先完成本页 §4–§6 再进入 <a href="study-plan.html">学习路线</a>。</li>
-  <li>课程 <a href="../lessons/0001-trace-a-pdf.html">01 追踪 PDF</a> 与 <a href="../lessons/0009-debugging.html">09 排障</a> 都假设命令在本仓库的 4.4.4 editable 环境下执行；版本不一致时现象会对不上。</li>
+  <li>课程 <a href="../lessons/0001-trace-a-pdf.html">01 追踪 PDF</a> 与 <a href="../lessons/0009-debugging.html">09 排障</a> 都假设命令在本仓库的 4.5.4 源码与依赖环境下执行；当前环境已于 2026-12-26 同步并验证。</li>
   <li>日常命令速查见 <a href="commands.html">命令速查</a>；排障通用方法论见 <a href="faq.html">常见问题</a>。</li>
 </ul>
 <div class="callout">
   <strong>遇到环境问题？</strong>贴出命令、完整输出和你已排除的假设，向教师（agent）提问；环境类证据（命令输出、<code>pip check</code> 结果）也可写入 <a href="../learning-records/index.html">learning-records/</a> 作为操作证据。
 </div>
 
-<p class="footer">MinerU 4.4.4 · 参考文档 · 实操快照 2026-12-12 · 冲突时以 <code>pyproject.toml</code> 与 <code>CLAUDE.md</code> 为准。</p>
+<p class="footer">MinerU 4.5.4 · 参考文档 · 实操快照 2026-12-26 · 冲突时以 <code>pyproject.toml</code>、<code>webui/pyproject.toml</code> 与 <code>AGENTS.md</code> 为准。</p>
 
 </div>
 </body>

@@ -48,10 +48,10 @@
     <tr id="structured-content"><td><strong>Structured Content</strong></td><td>派生的内容字典，没有独立 schema 身份；不是 MiddleJson 协议。</td><td><code>mineru/render/structured_content.py</code></td></tr>
     <tr id="content-list"><td><strong>Content List V1 / V2</strong></td><td>MinerU 专属的扁平/按页内容列表输出；与通用 renderer 分开维护。</td><td><code>mineru/render/content_list*.py</code></td></tr>
     <tr id="parse-record"><td><strong>parse record</strong></td><td>Doclib 持久化的解析批次；状态与缓存语义独立于 HTTP Task。</td><td><code>doclib/types.py</code></td></tr>
-    <tr id="layout"><td><strong>layout</strong></td><td>页面级版面分析：给出标题、正文、表格、图片、公式等块的 label/bbox/score 与阅读顺序。</td><td><code>model/layout/</code></td></tr>
-    <tr id="ocr-det-rec"><td><strong>OCR det / rec</strong></td><td>文字检测（找框）与文字识别（读字）；MinerU 4.x 使用 PP-OCRv6 Tiny Det + Small Rec，Torch/ONNX 共用字符表。</td><td><code>model/ocr/</code></td></tr>
-    <tr id="mfr"><td><strong>MFR</strong></td><td>数学公式识别（Math Formula Recognition）；输出 LaTeX。basic 跑完整 MFR，standard/advanced 主要走 VLM 并对失败切片局部回退。</td><td><code>model/mfr/</code></td></tr>
-    <tr id="table-rec"><td><strong>table rec</strong></td><td>表格结构识别：无线表（SlanetPlus）与有线表（UNet）等；与表格方向/类型分类配合。</td><td><code>model/table/</code></td></tr>
+    <tr id="layout"><td><strong>layout</strong></td><td>页面级版面分析：给出标题、正文、表格、图片、公式等块的 label/bbox/score 与阅读顺序；4.5 起 Torch/ONNX/Flash 回落均使用 PP-DocLayoutV4。</td><td><code>model/layout/</code></td></tr>
+    <tr id="ocr-det-rec"><td><strong>OCR det / rec</strong></td><td>文字检测（找框）与文字识别（读字）；正文检测按设备选 PP-OCRv6 Tiny Det（CPU）/ Small Det（GPU），表格检测始终 Small Det，文字识别统一 Small Rec，Torch/ONNX 共用字符表；印章使用独立 PP-OCRv4 检测器。</td><td><code>model/ocr/</code></td></tr>
+    <tr id="mfr"><td><strong>MFR</strong></td><td>数学公式识别（Math Formula Recognition）；输出 LaTeX。4.5 起默认模型为 PP-FormulaNet Plus-M Lite（R4）；basic 跑完整 MFR，standard/advanced 主要走 VLM 并对失败切片局部回退。</td><td><code>model/mfr/</code></td></tr>
+    <tr id="table-rec"><td><strong>table rec</strong></td><td>表格结构识别：Basic 依据表线与文字布局在 UNet 与 LynxTSR 切分/合并头之间自动选择；结构模型始终走 ONNX Runtime（CUDA EP 优先、关闭 TF32）；与表格方向/类型判断配合。</td><td><code>model/table/</code></td></tr>
     <tr id="seal-ocr"><td><strong>seal OCR</strong></td><td>印章识别：独立检测阈值、多边形后处理与裁剪；语言模式 <code>seal</code>，不是普通 OCR 的隐式降级。</td><td><code>model/ocr/pytorch_paddle.py</code></td></tr>
     <tr id="atom-model"><td><strong>atom model</strong></td><td>本地小模型的原子实例（layout/OCR/MFR/表格等）；由 <code>AtomModelSingleton</code> 按后端、设备、语言与参数缓存。</td><td><code>model/runtime/hybrid.py</code></td></tr>
     <tr id="hybrid-context"><td><strong>Hybrid local context</strong></td><td>窗口准备/收尾持有小模型集合与设备锁的上下文；VLM 推理期间释放锁。</td><td><code>HybridLocalModelContextSingleton</code></td></tr>
@@ -65,7 +65,7 @@
     <tr id="server-tier"><td><strong>server tier</strong></td><td>服务部署的能力上限（<code>--tier</code>），包含较低档位；不是单次请求档位。</td><td><a href="../../../next/cli/mineru-kit-api-server.md">api-server</a></td></tr>
     <tr id="content-list-bbox"><td><strong>Content List bbox</strong></td><td>Content List 输出的 0–1000 整数框；MiddleJson 是 0–1，OCR 原子模型是输入图像像素。</td><td><code>render/_internal/content_list/</code></td></tr>
     <tr id="runtime-device"><td><strong>RuntimeDevice / 进程设备快照</strong></td><td>首次选型后固定的后端、CPU/GPU 模式与具体设备；由 <code>resolve_runtime_device()</code> 提供，配置写回不改变当前进程。</td><td><code>model/runtime/device_state.py</code></td></tr>
-    <tr id="layout-confidence"><td><strong>layout_confidence_threshold</strong></td><td>Flash TXT 的逐页版面回落阈值，默认 0.90；页置信度 &lt; 1 且严格小于阈值时补跑 PP-DocLayoutV2。</td><td><code>mineru/config.py</code></td></tr>
+    <tr id="layout-confidence"><td><strong>layout_confidence_threshold</strong></td><td>Flash TXT 的逐页版面回落阈值，默认 0.90；页置信度 &lt; 1 且严格小于阈值时补跑 PP-DocLayoutV4。</td><td><code>mineru/config.py</code></td></tr>
     <tr id="task-timeout"><td><strong>task timeout</strong></td><td><code>--task-timeout</code> 控制的单文件执行期限，默认 3600 秒；从取得执行名额开始计，超时返回 <code>task_timeout</code>。</td><td><code>parser/execution_limits.py</code></td></tr>
     <tr id="resource-limit"><td><strong>resource_limit</strong></td><td>解压或结构展开超过安全预算的请求错误；缩减输入后重试，批量中保留逐文件错误码。</td><td><code>mineru/errors.py</code></td></tr>
     <tr id="engine-health"><td><strong>engine_dead / engine_unavailable</strong></td><td>引擎健康探测的两种 503：前者锁存为永久失效，后者为可恢复的暂时不可用；都不自动重建或降档。</td><td><code>parser/api_server.py</code></td></tr>
@@ -73,6 +73,18 @@
     <tr id="prepared-paginated-pdf"><td><strong>PreparedPaginatedPdf（4.4）</strong></td><td>输入准备产物：独立 PDF 字节 + 可选冻结计划（<code>plan_json</code>/<code>plan_sha256</code>）+ 源/输出页数；由 <code>prepare_pdf_for_mineru</code> / <code>prepare_image_for_mineru</code> 生成。</td><td><code>parser/pagination.py</code></td></tr>
     <tr id="coordinate-page-count"><td><strong>coordinate_page_count（4.4）</strong></td><td>SDK <code>ParseRequest</code>/<code>ParseResponse</code> 字段：重试同一 PDF 选页时与 <code>page_range</code> 一起回传，让 Doclib 按冻结计划选取拆分后的全部切片；无法恢复映射时报 <code>stale_cache</code>。</td><td><code>sdk/parser.md</code> · <code>doclib</code></td></tr>
     <tr id="stale-cache"><td><strong>stale_cache（4.4）</strong></td><td>缓存与源不再匹配的 404：等待期间源文件变化、分页计划/截图附件失效、缓存协议过期；动作是重新 parse，而不是重试读取。</td><td><code>doclib/core/parse_artifacts.py</code></td></tr>
+    <tr id="tiny-page-upscale"><td><strong>小页自适应放大（4.4.6）</strong></td><td>默认 200 DPI 且自动放大开启时，常规放大后长边仍不足 1600 像素的极小 PDF 页按实际精度等比放大到长边 1600 像素；已达标页保持原分辨率，Flash 路径不变。常规上限 320 DPI，符合条件的极小页可超过；<code>MINERU_PDF_MAX_UPSCALE_DPI</code>/<code>DOCVORTEX_PDF_MAX_UPSCALE_DPI</code> 已移除。</td><td>DocVortex <code>&gt;=0.8.8</code> · <code>backend/analysis/pdf/images.py</code></td></tr>
+    <tr id="mps-det"><td><strong>MPS 检测内核 / det_mps（4.4.6）</strong></td><td>Apple Silicon 上 PP-OCRv6 文字检测的 FP32 MPS 路径：折叠推理 BN、用 Metal 卷积内核与形状无关 pad/pool，避免混合尺寸首轮重复编译；要求 macOS arm64 的 <code>torch&gt;=2.14</code>，否则保留 CPU 检测路径。</td><td><code>model/_internal/pytorchocr/modeling/det_mps.py</code></td></tr>
+    <tr id="mineru-home-permission"><td><strong>Default home 权限收紧（4.4.5）</strong></td><td>启动时仅为默认 <code>~/.mineru</code>（未设 <code>MINERU_HOME</code>/<code>MINERU_CONFIG</code>、绝对路径且非符号链接、属主为当前用户）移除组/其他写权限；显式路径与符号链接不改权限，由凭证保护校验拒绝组/其他用户可写目录。</td><td><code>mineru/config.py</code> · <code>utils/private_file.py</code></td></tr>
+    <tr id="page-rectification"><td><strong>页面矫正 / <code>mineru_source_transforms</code>（4.5）</strong></td><td>OCR 模式默认对页图做整页旋转、剪切、倾斜与透视矫正（<code>model.page_rectification</code>，<code>MINERU_MODEL_PAGE_RECTIFICATION=false</code> 关闭）；后续 bbox 属矫正页。Middle JSON 可选的 <code>extensions.mineru_source_transforms</code> 按原文零基页号保存 3×3 逆矩阵，用于把矫正页坐标映射回原页显示方向；WebUI/Doclib 自动使用。</td><td><code>backend/analysis/pdf/rectify.py</code> · <code>integrations/source_geometry.py</code></td></tr>
+    <tr id="foldout-pagination"><td><strong>宽幅折页分页（4.5）</strong></td><td>自动分页识别宽幅图片中重复竖线/虚线/分色边界，至少三个独立折面时从左到右拆页，计划 <code>axis="x"</code>；仅栏间留白或单条中缝保持整页。受 <code>MINERU_LONG_PAGE_PAGINATION</code> 控制。</td><td><code>parser/pagination.py</code></td></tr>
+    <tr id="inline-image-link"><td><strong>页内小图链接 <code>[IMG-1]</code>（4.5）</strong></td><td>段内小图可定位插入点时生成的 HyperlinkSpan；同页按阅读顺序从 1 编号，链接 <code>url</code> 如 <code>#mineru-inline-p5-img-1</code> 对应同页图注的 <code>anchor</code>；合并页面/批次时按 url/anchor 匹配。</td><td><code>backend/postprocess/inline_images.py</code> · <code>docs/next/middle-json/current-medium.md</code></td></tr>
+    <tr id="webp-crops"><td><strong>WebP 切图（4.5）</strong></td><td>解析生成的图片裁图统一为有损 WebP（<code>quality=90, method=0</code>，4.5.4 起所有档位）；LaTeX 导出包转 PNG 并更新 <code>.tex</code>。消费者应跟随文档中的实际图片路径。</td><td><code>docs/en/reference/output_files.md</code></td></tr>
+    <tr id="fts-v5"><td><strong>FTS v5（4.5）</strong></td><td>Doclib 全文索引迁移：<code>fts_contents</code> 同时索引正文/标题/作者，使用多语种分词（中文按词、其他文字按整词或相连字簇，忽略附加符号、支持前缀 <code>*</code>）；启动自动分批迁移，旧残缺缓存进 <code>fts_rebuild_queue</code>。</td><td><code>doclib/migrations/005_fts_multilingual_tokenizer.sql</code> · <code>doclib/core/fts.py</code></td></tr>
+    <tr id="webui-package"><td><strong>mineru-webui / <code>[webui]</code> extra（4.5）</strong></td><td>从核心包拆出的独立 WebUI 分发包（Python 包 <code>mineru_webui</code>，源码 <code>webui/</code>），含 Gradio、离线 Office/PDF/Markdown 预览与本地渲染资源；<code>mineru[webui]</code> 安装同版本 <code>mineru-webui</code>，<code>all</code> = <code>full</code> + <code>webui</code>，<code>full</code> 只加推理引擎。</td><td><code>webui/pyproject.toml</code> · <code>mineru/kit/commands/webui.py</code></td></tr>
+    <tr id="max-concurrent-windows"><td><strong>MINERU_MAX_CONCURRENT_WINDOWS（4.5）</strong></td><td>Basic PDF OCR 窗口并发：<code>auto</code>（默认，受支持 NVIDIA/AMD GPU 或 Torch MPS 且 MPS ≥16 GiB 时两窗）/ <code>1</code> / <code>2</code>；内存不足自动回退单窗，CPU 单窗；同进程内单文档与多任务共享设备名额。</td><td><code>model/runtime/execution.py</code> · <code>docs/en/usage/cli_tools.md</code></td></tr>
+    <tr id="model-bundles-45"><td><strong>MinerU-4.5 模型包 / Plus-M Lite（4.5）</strong></td><td>小模型资源包改为 <code>MinerU-4.5_models_torch</code> / <code>_onnx</code>（Basic 约 433 MB ONNX / 412 MB Torch），与旧 4.x 目录并存；默认公式模型 PP-FormulaNet Plus-M Lite（R4），ONNX 为 <code>graphs.zip</code>+<code>weights.data</code>，Torch 为 safetensors 四件套；旧 <code>.derived/mfr/</code> 不再使用。</td><td><code>model/registry.py</code> · <code>docs/next/model-assets.md</code></td></tr>
+    <tr id="table-device"><td><strong>MINERU_TABLE_DEVICE（4.5）</strong></td><td>表格结构模型设备：<code>auto</code>（默认，CUDA EP 可用时优先并关闭 TF32）/ <code>cpu</code> / <code>cuda</code>；表格结构固定走 ONNX Runtime，与 Torch 是否安装无关。</td><td><code>model/runtime/onnx.py</code> · <code>docs/next/onnx-device.md</code></td></tr>
   </tbody>
 </table>
 
@@ -80,7 +92,7 @@
   <strong>3.x 术语避坑：</strong>旧 3.x 资料里的 <code>pipeline</code> / <code>vlm-engine</code> / <code>hybrid-engine</code> 是 3.x 的后端名称，不是 4.x 的产品概念。4.x 用 <strong>tier</strong>（flash/basic/standard/advanced）表达质量，用 <strong>small backend</strong>（ONNX/Torch）与 <strong>VLM engine</strong>（llama.cpp/vLLM/LMDeploy/MLX）表达实现。看到旧文章时先做这个映射，不要把旧名当参数传。
 </div>
 
-<p class="footer">MinerU 4.4.4 · 参考文档 · 术语以本表为准；发现冲突请向教师（agent）反馈。</p>
+<p class="footer">MinerU 4.5.4 · 参考文档 · 术语以本表为准；发现冲突请向教师（agent）反馈。</p>
 
 </div>
 </body>

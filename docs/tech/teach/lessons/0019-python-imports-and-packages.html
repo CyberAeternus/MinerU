@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>课程 19：导入系统与包结构 — MinerU 4.x</title>
+<link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+<div class="page">
+
+<nav class="topnav">
+  <a href="0018-python-syntax-essentials.html">← 课程 18</a>
+  <a href="../index.html">课程目录</a>
+  <a href="0020-project-layout-and-pyproject.html">课程 20 →</a>
+  <a href="../reference/project-layout.html">布局速查</a>
+  <a href="../reference/glossary.html">术语表</a>
+</nav>
+
+<p class="eyebrow">Lesson 19 · Python 基础</p>
+<h1>导入系统与包结构：模块从哪里来</h1>
+<p class="lede">这节课只做一件事：给出任意一行 import，你能说出它导入的是哪个文件、为什么这样写、什么时候才会真正执行。全部例子取自本仓库。</p>
+
+<div class="callout">
+  <strong>为什么学这个：</strong>扩展 fork 时的改动落点常是「加一个模块」「换一个导入」。本项目对导入有强硬约束（相对导入、无副作用、重依赖惰性加载），不懂导入系统就会写出能跑但违反约定的代码。
+</div>
+
+<h2 id="module-package">1. 模块、包、子包</h2>
+<ul>
+  <li><strong>模块</strong>：一个 <code>.py</code> 文件。名字就是去掉后缀的文件名。</li>
+  <li><strong>包</strong>：一个目录 + <code>__init__.py</code>。有子模块的模块就是包。</li>
+  <li><strong>子包</strong>：包里的包。本仓库例子：<code>mineru.doclib.services</code>（三级）。</li>
+  <li><code>__init__.py</code> 在包被导入时执行一次；它也是「包对外公开什么」的声明处。</li>
+</ul>
+<pre><code>mineru/                      ← 包（有 __init__.py）
+├── __init__.py              ← 公开 API + 惰性导出（见 §4）
+├── cli/                     ← 子包
+│   ├── __init__.py
+│   └── main.py              ← 模块：mineru.cli.main
+├── doclib/
+│   └── services/
+│       └── parse_execution_svc.py   ← mineru.doclib.services.parse_execution_svc
+...</code></pre>
+
+<h2 id="absolute-relative">2. 绝对导入 vs 相对导入（本项目的硬约束）</h2>
+<p><code>AGENTS.md</code> 的规则原文：<em>mineru 模块内部子模块之间的引用统一使用 relative import，不使用 <code>import mineru.xxx</code> 形式的绝对导入。只引用外部第三方库时使用 absolute import（如 <code>from loguru import logger</code>）。</em></p>
+<pre><code># 正确 — 包内相对导入
+from .base import DocumentParser        # 同一目录的 base.py
+from ..render import RenderMode         # 上一级的 render
+
+# 错误 — 项目内不允许绝对导入引用自身
+from mineru.api.base import DocumentParser
+from mineru.render import RenderMode</code></pre>
+<ul>
+  <li>一个点 = 当前包，两个点 = 上一级包；相对导入只在包内有效，不能写在直接运行的脚本里。</li>
+  <li>真实例子：<code>mineru/cli/main.py</code> 用 <code>from ..utils.i18n import t</code>、<code>from .commands import parse_cmd</code>。</li>
+  <li>为什么：包根名 <code>mineru</code> 是安装名，可被 fork/改名；相对导入让包内部引用与根名解耦，也让「哪些是外部依赖」一眼可辨。</li>
+</ul>
+
+<h2 id="all">3. <code>__all__</code>：声明公开 API</h2>
+<pre><code># 本仓库惯例：__init__ 或公开模块里显式列出导出名
+__all__ = ["DocumentParser", "ParseResult", "parse", "parse_async"]</code></pre>
+<ul>
+  <li><code>__all__</code> 控制 <code>from module import *</code> 的内容，更重要的是给读者和静态工具一个「公开契约」。</li>
+  <li>新增公开符号时同步登记；内部辅助函数不要进 <code>__all__</code>。</li>
+</ul>
+
+<h2 id="lazy">4. PEP 562：<code>mineru/__init__.py</code> 的惰性导出</h2>
+<p>这是本仓库最有代表性的导入技巧。目标：<code>import mineru</code> 很便宜（不牵连 torch/vllm 之类重依赖），但 <code>mineru.parse</code> 又能直接用。</p>
+<pre><code># mineru/__init__.py（节选）
+_LAZY_EXPORTS: dict[str, str] = {
+    "DoclibClient": "doclib",
+    "DocumentParser": "parser",
+    "MinerUApiParser": "parser",
+    "MinerUParser": "parser",
+    "ParseResult": "parser",
+    "parse": "parser",
+    "parse_async": "parser",
+}
+
+def __getattr__(name: str) -&gt; _Any:
+    module = _LAZY_EXPORTS.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import importlib
+    return getattr(importlib.import_module(f".{module}", package=__name__), name)
+
+def __dir__() -&gt; list[str]:
+    return sorted({*globals(), *_LAZY_EXPORTS})</code></pre>
+<ul>
+  <li>PEP 562 允许模块定义 <code>__getattr__</code>：访问<strong>不存在的属性</strong>时才调用。这里用它把「首次访问」变成「按需 import 子包」。</li>
+  <li>类型检查与 IDE 靠 <code>if TYPE_CHECKING:</code> 下的导入 + <code>__all__</code> 获得完整信息，运行时零成本。</li>
+  <li>注释里的约定：<strong>不写回 <code>globals()</code></strong>（运行时改模块命名空间违反确定性优先），重复访问由 <code>sys.modules</code> 缓存兜底。</li>
+</ul>
+
+<h2 id="side-effects">5. 无导入副作用（项目不变量）</h2>
+<pre><code># 差 — import 时执行
+CONFIG = load_config()        # 读了环境变量/文件
+os.makedirs(CACHE_DIR)        # 建目录
+register_handler(...)         # 注册全局状态
+
+# 好 — import 只定义符号；副作用放进显式函数或入口
+def ensure_cache_dir() -&gt; Path: ...</code></pre>
+<p>为什么重要：Doclib、API server、CLI 共享这些模块；任何 import 副作用都会在测试、串行/并行加载、以及「只想用类型定义」的场景里意外执行。AGENTS.md 把它列为不变量。</p>
+
+<h2 id="resolution">6. 一个 import 的完整解析路径</h2>
+<pre><code>import mineru.doclib.services.parse_queue_svc
+  1. 在 sys.modules 里找「mineru」→ 没有则按 sys.path 依次查找
+  2. sys.path[0] 常见是：入口脚本目录 / python -m 时的当前目录（仓库根）
+     → 仓库根下找到 mineru/__init__.py，执行它（只执行一次）
+  3. 继续向下：doclib/__init__.py → services/__init__.py ← parse_queue_svc.py 执行
+  4. 之后任何 import 命中 sys.modules 缓存，不再执行</code></pre>
+<ul>
+  <li>editable 安装（<code>-e</code>）把仓库路径登记进解释器，所以<strong>不在仓库目录里也能 <code>import mineru</code></strong>；在仓库根直接运行 <code>python -m mineru.cli.main</code> 则靠当前目录命中。</li>
+  <li>验证方法：<code>python -c "import mineru, mineru.cli.main; print(mineru.__file__)"</code>（离开仓库目录运行，见 <a href="../reference/env-setup.html">环境准备</a> 的 cwd 遮蔽提醒）。</li>
+  <li>入口点调用的是函数：<code>mineru = "mineru.cli.main:main"</code>，即模块路径 + 冒号 + 函数名。</li>
+</ul>
+
+<h2 id="quiz">7. 检索练习</h2>
+
+<div class="quiz" data-explanation="包是带 __init__.py 的目录，可以包含子模块与子包；单个 .py 文件只是模块。">
+  <h3>Q1. 包与普通模块的本质区别是？</h3>
+  <button class="quiz-option" data-correct="true">有子模块</button>
+  <button class="quiz-option">只有一个</button>
+  <button class="quiz-option">需先安装</button>
+  <button class="quiz-option">必须大写</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
+<div class="quiz" data-explanation="AGENTS.md 规定包内部统一相对导入；绝对导入只用于第三方库。">
+  <h3>Q2. 本项目内部模块互相引用应使用？</h3>
+  <button class="quiz-option" data-correct="true">相对导入</button>
+  <button class="quiz-option">绝对导入</button>
+  <button class="quiz-option">动态导入</button>
+  <button class="quiz-option">通配导入</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
+<div class="quiz" data-explanation="mineru/__init__.py 用 PEP 562 的模块级 __getattr__ 实现惰性导出，首次访问才导入重子包。">
+  <h3>Q3. <code>import mineru</code> 不加载重依赖靠？</h3>
+  <button class="quiz-option" data-correct="true">PEP 562</button>
+  <button class="quiz-option">PEP 484</button>
+  <button class="quiz-option">PEP 517</button>
+  <button class="quiz-option">PEP 621</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
+<div class="quiz" data-explanation="项目不变量：模块级不得有隐式副作用；import 只应定义符号，读配置/建目录/注册放到显式函数或入口。">
+  <h3>Q4. 模块顶部 import 时不应发生？</h3>
+  <button class="quiz-option">定义符号</button>
+  <button class="quiz-option" data-correct="true">产生副作用</button>
+  <button class="quiz-option">导入标准库</button>
+  <button class="quiz-option">声明常量</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
+<h2 id="practice">8. 源码练习</h2>
+<ol>
+  <li>在 <code>mineru/cli/main.py</code> 找出三种导入：包内相对、上层相对、第三方绝对，各举一行。</li>
+  <li>打开 <code>mineru/__init__.py</code>，说出访问 <code>mineru.parse</code> 时 <code>__getattr__</code> 实际 import 了哪个子包。</li>
+  <li>离开仓库目录运行 <code>"C:\Users\Administrator\miniconda3\envs\mineru\python.exe" -c "import mineru; print(mineru.__file__)"</code>，解释输出为什么指向本仓库（editable 安装）。</li>
+  <li>用 <code>-X importtime</code> 对比 <code>import mineru</code> 与 <code>import mineru; mineru.parse</code> 的耗时，解释差值来源。</li>
+</ol>
+
+<h2 id="source">9. 主源</h2>
+<ul>
+  <li><strong>首选：</strong><a href="https://docs.python.org/3/reference/import.html">The import system</a> — 包、查找器、相对导入的完整语义。</li>
+  <li>配合阅读：<a href="https://peps.python.org/pep-0562/">PEP 562</a>；<a href="../../../../AGENTS.md">AGENTS.md</a> 的导入与副作用约定。</li>
+  <li>速查：<a href="../reference/project-layout.html">项目布局速查</a>。</li>
+</ul>
+
+<div class="callout">
+  <strong>下一步：</strong>进入 <a href="0020-project-layout-and-pyproject.html">课程 20 · 解决方案的模块组织：pyproject 与目录布局</a>。导入行为有疑问，贴出文件与 import 行，教师（agent）带你追到 <code>sys.modules</code>。
+</div>
+
+<nav class="lesson-nav">
+  <a class="prev" href="0018-python-syntax-essentials.html">← 课程 18 · Python 语法速览</a>
+  <a class="up" href="../index.html">↑ 课程目录</a>
+  <a class="next" href="0020-project-layout-and-pyproject.html">课程 20 · 模块组织与 pyproject →</a>
+</nav>
+
+<p class="footer">MinerU 4.5.4 · 课程 19 · 参考：<a href="../reference/project-layout.html">布局速查</a> · <a href="../reference/env-setup.html">环境准备</a></p>
+
+</div>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

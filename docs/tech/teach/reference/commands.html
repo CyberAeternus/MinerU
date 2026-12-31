@@ -21,21 +21,27 @@
 
 <p class="eyebrow">Reference · Commands</p>
 <h1>命令速查</h1>
-<p class="lede">安装、解析、文档库、服务、配置与诊断的常用命令。所有示例基于 MinerU 4.4.4。</p>
+<p class="lede">安装、解析、文档库、服务、配置与诊断的常用命令。所有示例基于 MinerU 4.5.4。</p>
 
 <h2 id="install">1. 安装与版本</h2>
-<pre><code># 基础：ONNX + llama.cpp，CPU 可运行
+<pre><code># 基础：ONNX + llama.cpp，CPU 可运行（不含 WebUI）
 pip install -U "mineru>=4.0,<5"
 
 # 需要 Torch 小模型（GPU/MPS）
 pip install -U "mineru[torch]>=4.0,<5"
 
-# 需要 vLLM / LMDeploy / MLX
+# 需要 vLLM / LMDeploy / MLX（只加推理引擎）
 pip install -U "mineru[full]>=4.0,<5"
+
+# 需要 WebUI（匹配版本的 mineru-webui + Gradio + 本地预览资源）
+pip install -U "mineru[webui]>=4.0,<5"
+
+# 全部：full + webui
+pip install -U "mineru[all]>=4.0,<5"
 
 mineru --version
 mineru-kit --version</code></pre>
-<p class="small">（4.4）<code>mineru[full]</code> 在 Linux 上要求 <code>vllm&gt;=0.29.0,&lt;0.31.0</code>（官方 Docker 基础镜像 v0.30.0）；Windows 仍走 LMDeploy。</p>
+<p class="small">（4.5.4）基础依赖：<code>docvortex&gt;=0.9.5,&lt;0.10</code>、<code>mineru-vl-utils&gt;=2.1.1,&lt;3</code>、<code>mineru-llama-cpp&gt;=0.2.4,&lt;1</code>、<code>pillow&gt;=13.0.0</code>；Windows x64 基础包安装 <code>onnxruntime-windowsml&gt;=1.30.1,&lt;2</code>，其他平台 <code>onnxruntime&gt;=1.24.4,&lt;2</code>，全平台安装 <code>onnxruntime-ep-webgpu&gt;=0.6.0,&lt;1</code>。<code>mineru[torch]</code> 要求 <code>transformers&gt;=5.25.1,&lt;6</code>；macOS arm64 的 <code>torch&gt;=2.14.0,&lt;3</code>，其他平台 <code>torch&gt;=2.7.0,&lt;3</code>。Linux <code>mineru[full]</code> 要求 <code>vllm&gt;=0.35.0,&lt;0.36.0</code>（与 vLLM 0.35.0 同装时 <code>transformers&gt;=5.25.1,&lt;5.26.0</code>），Windows 走 LMDeploy <code>&gt;=0.17.0,&lt;0.19</code>；<code>mineru[webui]</code> 要求 <code>mineru-webui==4.5.4</code> 与 Gradio <code>&gt;=6.32,&lt;7</code>。官方 Docker 基础镜像为 vLLM 0.35.0 / Python 3.14 / CUDA 13.2.1，安装 <code>mineru[torch,webui]</code>；CUDA 12.9 遗留部署需用 4.4.6 Dockerfile 并固定 <code>mineru[torch]==4.4.6</code>。源码开发 WebUI：<code>uv pip install -e ".[webui]" -e ./webui</code>。</p>
 
 <h2 id="stateless">2. 无状态解析（mineru-kit）</h2>
 <pre><code># 单文件 → Markdown（默认全部页）
@@ -80,9 +86,11 @@ mineru read "doc:ab12cd3/tier:standard/page:11"
 mineru read "doc:ab12cd3/tier:standard/page:4/block:7" --context 2
 mineru read "doc:ab12cd3/tier:standard/page:4" --format image
 
-# 搜索
+# 搜索（4.5 FTS v5：正文+标题+作者，多语种；前缀加 *）
 mineru search "revenue recognition"
 mineru find "annual report" --ext pdf
+mineru search "cafe"            # 忽略附加符号，可命中 café
+mineru search "Nguyen"          # 外语按整词；韩文/假名/泰文按相连字簇
 
 # 续读与图片
 mineru read "doc:ab12cd3/tier:standard/page:4" --after doc:ab12cd3/tier:standard/page:4/block:2
@@ -130,9 +138,11 @@ mineru-kit router --admin-api-key $ROUTER_ADMIN_KEY
 # 单文件同步包装
 mineru-kit file-parse-server
 
-# Web UI（托管 worker 默认 auto）
+# Web UI（托管 worker 默认 auto；需先安装 mineru[webui]）
+uv pip install -U "mineru[webui]>=4.0,<5"
 mineru-kit webui
 mineru-kit webui --worker-tier auto --task-timeout 600 --local-gpus none
+mineru-kit webui --api-url http://127.0.0.1:8000   # 独立 UI 环境连接推理服务
 
 # Doclib 服务
 mineru server start
@@ -230,22 +240,36 @@ mineru config exclude-rules add "*/node_modules/*"
     <tr><td><code>MINERU_UPDATE_CHECK_ENABLED</code></td><td>CLI 更新检查：<code>auto</code> / <code>true</code> / <code>false</code></td></tr>
     <tr><td><code>MINERU_LOG_LEVEL</code></td><td>全局日志级别</td></tr>
     <tr><td><code>MINERU_PROCESSING_WINDOW_SIZE</code></td><td>PDF 处理窗口大小，默认 64</td></tr>
+    <tr><td><code>MINERU_PDF_RENDER_DPI</code></td><td>PDF 页图基础 DPI（默认 200）；<code>DOCVORTEX_PDF_RENDER_DPI</code> 为引擎侧同名配置</td></tr>
+    <tr><td><code>MINERU_PDF_AUTO_UPSCALE</code></td><td>小页自动放大开关；4.4.6 起长边不足 1600 px 的极小页交由 DocVortex 按实际精度放大（常规上限 320 DPI）</td></tr>
+    <tr><td><code>MINERU_MAX_CONCURRENT_WINDOWS</code></td><td>（4.5）Basic PDF OCR 窗口并发：<code>auto</code> / <code>1</code> / <code>2</code>；受支持 GPU 默认两窗，MPS 需 ≥16 GiB，CPU 单窗</td></tr>
+    <tr><td><code>MINERU_TABLE_DEVICE</code></td><td>（4.5）表格结构模型设备：<code>auto</code> / <code>cpu</code> / <code>cuda</code>；CUDA 会禁用 TF32</td></tr>
+    <tr><td><code>MINERU_MODEL_PAGE_RECTIFICATION</code></td><td>（4.5）OCR 整页矫正开关，默认 <code>true</code>；对应 <code>model.page_rectification</code></td></tr>
+    <tr><td><code>MINERU_LONG_PAGE_PAGINATION</code></td><td>（4.4/4.5）长页、长图、宽幅折页分页开关，<code>off</code> 关闭</td></tr>
+    <tr><td><code>MINERU_LONG_PAGE_MAX_HEIGHT_PX</code></td><td>长页分页最大高度（像素），默认 <code>3400</code></td></tr>
+    <tr><td><code>MINERU_INTRA_OP_NUM_THREADS</code> / <code>MINERU_INTER_OP_NUM_THREADS</code></td><td>ONNX 会话算子内/间线程数（默认 4/1；Apple Silicon ≥12 核的表内 OCR MPS 有专门默认）</td></tr>
   </tbody>
 </table>
+<p class="small">（4.4.6）已移除 <code>MINERU_PDF_MAX_UPSCALE_DPI</code> 与 <code>DOCVORTEX_PDF_MAX_UPSCALE_DPI</code>；需要沿用旧上限时，底层 Python 调用可显式传 <code>max_upscale_dpi=320</code>，不要依赖已退休的环境变量。</p>
 
 <h2 id="diagnostics">9. 诊断与模型</h2>
 <pre><code>mineru-kit hardware info       # 只读硬件诊断
 mineru-kit hardware detect     # 推荐档位
 mineru-kit models list
-mineru-kit models show         # 有效后端、VLM 引擎、仓库状态
+mineru-kit models show         # 有效后端、VLM 引擎、仓库状态（4.5 只查文件类型与大小）
 mineru-kit models download --tier standard
-mineru-kit models download &lt;repo&gt;   # 重建缺失/损坏的文件清单
-mineru-kit models verify
+mineru-kit models download --tier basic      # 4.5 小模型包：ONNX 约 433 MB / Torch 约 412 MB
+mineru-kit models download MinerU-4.5_models_torch
+mineru-kit models verify       # 4.5 小模型按随包清单校验 SHA-256（不查派生缓存）
+mineru-kit models verify --tier standard
+mineru-kit models download &lt;repo&gt;   # 修复缺失/损坏文件（原子发布、可续传）
 
 # 日志
 # ~/.mineru/logs/doclib.log
 # ~/.mineru/logs/doclib.parse-server.stdout.log
 # ~/.mineru/logs/doclib.parse-server.stderr.log</code></pre>
+<p class="small">（4.5）模型仓库名改为 <code>MinerU-4.5_models_torch</code> / <code>MinerU-4.5_models_onnx</code>；沿用同一 <code>model.base_dir</code> 时旧 4.x 目录保持原样，4.5 独立下载。已有早期 4.5 公式资源时补齐 <code>MFR/pp_formulanet_plus_m_lite/</code>（ONNX 保留 <code>graphs.zip</code> + <code>weights.data</code>）；旧 <code>.derived/mfr/</code> 缓存不再读取或生成。默认公式模型为 PP-FormulaNet Plus-M Lite（R4）。</p>
+<p class="small">（4.5.2）CLI 列表/状态表改为无边框布局：终端中长路径左截断，管道/重定向保留完整路径并去掉行尾空格；<code>--json</code> 不变。</p>
 
 <h2 id="sources">来源</h2>
 <ul class="small">
@@ -255,7 +279,7 @@ mineru-kit models verify
   <li><a href="../../../next/api/README.md">docs/next/api/README.md</a> — V1 API 端点</li>
 </ul>
 
-<p class="footer">MinerU 4.4.4 · 参考文档 · 命令行为以当前源码为准，有疑问随时向教师（agent）提问。</p>
+<p class="footer">MinerU 4.5.4 · 参考文档 · 命令行为以当前源码为准，有疑问随时向教师（agent）提问。</p>
 
 </div>
 </body>

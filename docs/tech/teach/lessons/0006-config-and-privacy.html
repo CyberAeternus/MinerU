@@ -81,14 +81,21 @@ if remote and tier == "flash":
 
 <h2 id="other">5. 其他要点</h2>
 <ul>
-  <li><strong>Doclib 凭证</strong>：<code>doclib.auth.token</code> 首启动时用配置锁写入文件；<code>MINERU_DOCLIB_AUTH_TOKEN</code> 覆盖文件值且不回写秒；以 <code>SecretStr</code> 保存，repr/JSON 脱敏，不进运行时 <code>/configs</code>。</li>
+  <li><strong>Doclib 凭证</strong>：<code>doclib.auth.token</code> 首启动时用配置锁写入文件；<code>MINERU_DOCLIB_AUTH_TOKEN</code> 覆盖文件值且不回写；以 <code>SecretStr</code> 保存，repr/JSON 脱敏，不进运行时 <code>/configs</code>。</li>
+  <li><strong>（4.4.5）默认 home 权限收紧</strong>：日志或锁可能先在宽松 umask 下创建 <code>~/.mineru</code>。启动时仅在<strong>默认</strong> home（未设置 <code>MINERU_HOME</code>/<code>MINERU_CONFIG</code>、绝对路径且非符号链接、属于当前用户）移除组/其他用户的写权限（<code>0o022</code>），并记一条 warning；显式指定的 home/config 目录和符号链接<strong>不改权限</strong>，仍由凭证保护逻辑校验，组/其他用户可写时直接报 <code>PermissionError</code>。已有配置文件或需要新建凭证时才执行这一步，纯环境变量提供 token 时不动目录权限。</li>
   <li><strong>远程 VLM</strong>：<code>model.vlm.server_url</code> 非空即远程；远程模式不自动回退本地 VLM。</li>
   <li><strong>LLM 增强</strong>：两个功能默认关；任一启用时连接三项必须非空。默认模型为 <code>qwen3.8-flash</code>；<code>allow_partial_title_leveling</code> 默认 <code>false</code>，设为 <code>true</code> 后抽页结果也能按本次选中的标题建立局部层级（页码仍对应原文件）。</li>
-  <li><strong>Flash 版面回落</strong>：<code>flash.layout_confidence_threshold</code> 默认 <code>0.90</code>，环境变量 <code>MINERU_FLASH_LAYOUT_CONFIDENCE_THRESHOLD</code> 优先。</li>
+  <li><strong>Flash 版面回落</strong>：<code>flash.layout_confidence_threshold</code> 默认 <code>0.90</code>，环境变量 <code>MINERU_FLASH_LAYOUT_CONFIDENCE_THRESHOLD</code> 优先；4.5 起补跑模型为 PP-DocLayoutV4。</li>
+  <li><strong>（4.5）页面矫正</strong>：<code>model.page_rectification</code> 默认 <code>true</code>，环境变量 <code>MINERU_MODEL_PAGE_RECTIFICATION=false</code> 关闭 OCR 整页旋转/倾斜/透视矫正；关闭后坐标直接是原页坐标。</li>
+  <li><strong>（4.5）并发窗口与表格设备</strong>：<code>MINERU_MAX_CONCURRENT_WINDOWS</code> 默认 <code>auto</code>（受支持 GPU 上 Basic OCR 允许两窗；<code>1</code> 关闭、<code>2</code> 显式允许，CPU 始终单窗，MPS 双窗需 ≥16 GiB 统一内存）；<code>MINERU_TABLE_DEVICE</code> 默认 <code>auto</code>，<code>cpu</code> 跳过表格 CUDA，<code>cuda</code> 在缺 EP 时告警。</li>
+  <li><strong>（4.5）长页与折页分页</strong>：<code>MINERU_LONG_PAGE_PAGINATION</code> 默认开启（<code>off</code> 关闭，覆盖长页、长图与宽幅折页），<code>MINERU_LONG_PAGE_MAX_HEIGHT_PX</code> 默认 <code>3400</code>。</li>
   <li><strong>设备与进程</strong>：<code>model.onnx_device</code> 是选型输入和持久化偏好，运行设备由进程快照固定；修改默认设备要重启进程，配置写回不改变当前模型缓存。</li>
   <li><strong>更新检查</strong>：<code>update_check.enabled</code> 默认 <code>auto</code>（仅交互式、非 CI 启用），<code>update_check.source</code> 默认 <code>auto</code>（PyPI + 清华镜像）。</li>
   <li><strong>日志</strong>：<code>log.level</code> 管 Loguru 默认 sink；<code>doclib.log.level</code> 是 Doclib 进程局部覆盖；api-server <code>--log-level</code> 只覆盖服务侧 stdlib 日志。</li>
 </ul>
+<div class="callout">
+  <strong>（4.5）WebUI 离线预览与隐私：</strong>Office 类文件（DOC/DOCX、PPT/PPTX、XLS/XLSX、RTF、ODT/ODS/ODP）上传后，浏览器直接从当前 WebUI 读取原文件，由随 <code>mineru-webui</code> 分发的 exav 做只读预览，不再把文件链接交给第三方在线预览服务；公式、字体、Prism 与 Mermaid 也由站点本地 <code>/_mineru/render/</code> 路由提供。结果页保留独立沙箱；但上传的 HTML/MHTML 原文本身仍可能引用外部资源，下载 HTML 也保留 DocVortex 的原有外链。
+</div>
 
 <h2 id="quiz">6. 检索练习</h2>
 
@@ -161,7 +168,7 @@ if remote and tier == "flash":
   <a class="next" href="0007-http-and-router.html">课程 07 · HTTP 服务与 Router →</a>
 </nav>
 
-<p class="footer">MinerU 4.4.4 · 课程 06 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.4 · 课程 06 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

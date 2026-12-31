@@ -1,6 +1,6 @@
 # MinerU Teaching Resources
 
-> Version baseline: MinerU 4.4.4 (repository `master`). Prefer the repository's own docs and source over external summaries.
+> Version baseline: MinerU 4.5.4 (repository `master`). Prefer the repository's own docs and source over external summaries.
 
 ## Knowledge
 
@@ -24,6 +24,10 @@
   Current 4.x traps: per-entry default tiers, backend vs tier, compatibility boundary, error/cancel semantics. Use for: avoiding 3.x habits.
 - [Internal doc: `docs/next/model-assets.md`](../../next/model-assets.md)
   Model repos, required files, GGUF main/mmproj, backend selection, offline runs. Use for: engine/weights/deployment questions.
+- [Internal doc: `docs/next/onnx-device.md`](../../next/onnx-device.md)
+  4.5 ONNX device selection: Windows ML/DirectML, WebGPU, Intel architecture policy, table structure models, Plus-M Lite device rules. Use for: GPU/runtime and model-provider questions.
+- [Internal doc: `webui/README.md`](../../../webui/README.md)
+  The standalone `mineru-webui` package: install, local preview assets, embedding and `preview_assets_route`. Use for: UI/preview integration questions.
 - [Internal docs: `docs/next/cli/`](../../next/cli/)
   `mineru-kit api-server`, `vlm-server`, `router`, `models`, `mineru server`, `mineru parse/read`. Use for: exact options and lifecycle.
 - [Internal docs: `docs/next/api/`](../../next/api/)
@@ -43,7 +47,9 @@
 - [Source: `mineru/doclib/`](../../../mineru/doclib/)
   Stateful library: SQLite, ingest, queue, execution, content read, locators, background workers. Use for: caching, reading, and library services.
 - [Source: `mineru/tasks/`](../../../mineru/tasks/) and [`mineru/kit/`](../../../mineru/kit/)
-  HTTP task protocol, Router, file-parse wrapper, Gradio UI. Use for: service integration.
+  HTTP task protocol, Router, file-parse wrapper. Use for: service integration.
+- [Source: `webui/mineru_webui/`](../../../webui/mineru_webui/) (4.5)
+  Standalone WebUI/Gradio package, offline document previews, `document_io` host protocol. Use for: UI changes and embedding.
 - [Project constraints: `AGENTS.md`](../../../AGENTS.md)
   Import rules, lazy loading, determinism, DocVortex boundary, lint/format policy. Use for: making changes that fit the codebase.
 - [User-facing README (Chinese)](../../../README_zh-CN.md)
@@ -60,6 +66,21 @@
   `convert_hf_to_gguf.py` and `llama-quantize` for GGUF main/mmproj. Use for: local llama.cpp deployment.
 - [MinerU GitHub repository](https://github.com/opendatalab/MinerU)
   Issues, discussions, release notes. Use for: known bugs, migrations, and design context.
+
+## Python language (for lessons 18–20)
+
+- [Official: Python Language Reference](https://docs.python.org/3/reference/)
+  Authoritative grammar and semantics. Use for: syntax questions.
+- [Official: The import system](https://docs.python.org/3/reference/import.html)
+  Packages, finders, relative imports, `__path__`. Use for: "where does this import resolve?"
+- [Official: PEP 562 — module `__getattr__`/`__dir__`](https://peps.python.org/pep-0562/)
+  The mechanism behind `mineru/__init__.py` lazy exports. Use for: import-cost and public-API questions.
+- [Official: Packaging Python Projects](https://packaging.python.org/en/latest/tutorials/packaging-projects/) and [Entry points spec](https://packaging.python.org/en/latest/specifications/entry-points/)
+  Modern `pyproject.toml` workflow and `[project.scripts]` semantics. Use for: layout, entry points, metadata.
+- [Official: Data classes](https://docs.python.org/3/library/dataclasses.html) and [Coroutines and Tasks](https://docs.python.org/3/library/asyncio-task.html)
+  Dataclass and async semantics used throughout the repo. Use for: language-level questions.
+- [pytest documentation](https://docs.pytest.org/en/stable/) and [Ruff documentation](https://docs.astral.sh/ruff/)
+  The project's configured test runner and linter. Use for: test and style questions.
 
 ## Wisdom (Communities)
 

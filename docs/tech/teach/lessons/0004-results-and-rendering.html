@@ -51,6 +51,7 @@
   <li><strong>schema / schema_version</strong>：协议身份（JSON 键为 <code>schema</code>，Python 属性为 <code>schema_id</code>）。</li>
   <li><strong>metadata</strong>：文件类型、生产者（<code>producer.name = "mineru"</code>、版本）、源文档属性。</li>
   <li><strong>extensions["mineru"]</strong>：实际执行的 <code>tier</code> 与 <code>parse_mode</code>，严格校验（<code>extra="forbid"</code>），不记录 effort 或请求值。</li>
+  <li><strong>extensions.mineru_source_transforms（4.5）</strong>：可选的原文定位映射，仅记录 OCR 整页矫正过的页；键为原文零基页号的十进制字符串（如 <code>"4"</code>），值为 3×3 逆变换矩阵。选页解析时键随 <code>PageInfo.page_idx</code> 同步映射；缺少映射时沿用原坐标。</li>
   <li><strong>pages</strong>：每页 <code>page_idx</code>（内部 0 起）+ blocks；自然语言 InlineSpan 不携带字体或几何信息。</li>
 </ul>
 <pre><code># integrations/docvortex.py —— 记录“实际执行”，不是“请求值”
@@ -95,6 +96,13 @@ def save(self, writer: DataWriter) -> None:
 <div class="callout">
   <strong>规则：</strong>渲染与保存<strong>不得修改原语义树</strong>；不依赖已关闭的 PDFium 对象或源文件；单独的 <code>middle_json.json</code> 不能替代带素材的结果包。
 </div>
+<h3 id="inline-images">4.1 4.5 的素材与页内引用变化</h3>
+<ul>
+  <li><strong>切图格式</strong>：解析生成的图片裁图统一使用有损 WebP（<code>quality=90</code>、<code>method=0</code>），例如 <code>images/page_0_image_1.webp</code>；文档引用与文件名一起更新。不要按旧扩展名或 <code>*_body_*</code> 构造路径，应跟随 Markdown/JSON 中的实际路径。4.5.4 起该策略覆盖所有档位；压缩可能改变细线与颜色边界处的像素。</li>
+  <li><strong>LaTeX 包</strong>：Tasks 与 WebUI 导出 LaTeX 压缩包时会把引用的 WebP 转为 PNG 并更新 <code>.tex</code> 路径；同时请求 default 与 LaTeX 时，压缩包内可能同时保留 WebP 与 PNG，Markdown/Middle JSON 仍引用 WebP。</li>
+  <li><strong>段内小图链接</strong>：能根据文字位置确认段内小图插入点时，可复制正文中出现 <code>[IMG-1]</code> 形式的 HyperlinkSpan，同页按阅读顺序从 1 编号；小图仍是独立 <code>image</code> 块，编号同时写进 <code>image_caption</code>。链接 <code>url</code> 形如 <code>#mineru-inline-p5-img-1</code>（<code>page_idx=4</code> 首图），与目标 <code>anchor</code> 对应；合并页面或批次时按 url/anchor 匹配，不能只凭显示编号或跨页匹配。</li>
+  <li><strong>Structured Content</strong> 保留 metadata 与 extensions，但不含 schema 身份；不要擅自添加 <code>schema</code>/<code>schema_version</code>。</li>
+</ul>
 
 <h2 id="quiz">5. 检索练习</h2>
 
@@ -139,6 +147,7 @@ def save(self, writer: DataWriter) -> None:
   <li>在 <code>mineru/parser/base.py</code> 找到 <code>to_dict</code> 对 PDF 的特殊处理：哪个字段不进入独立结构 JSON，为什么？</li>
   <li>在 <code>mineru/parser/task_outputs.py</code> 说出四种 Tasks 输出格式，以及“单一 docx/html”时的返回差异。</li>
   <li>在 <code>mineru/render/api.py</code> 数一数 render() 的分支数，并确认每个分支对 options 类型的校验。</li>
+  <li>（4.5）在 <code>mineru/integrations/source_geometry.py</code> 找到 <code>remap_source_transforms</code>，说明按 <code>page_range</code> 解析时键如何随页号映射；再对照 <a href="../../../next/middle-json/envelope.md">middle-json/envelope.md</a> 的逆矩阵公式。</li>
 </ol>
 <p class="small muted">核对：任务 2 的答案在 <code>mineru/task_types.py</code>（<code>default/docx/html/latex</code>）。</p>
 
@@ -158,7 +167,7 @@ def save(self, writer: DataWriter) -> None:
   <a class="next" href="0005-doclib-state-line.html">课程 05 · Doclib 状态线：缓存、排队与读取 →</a>
 </nav>
 
-<p class="footer">MinerU 4.4.4 · 课程 04 · 参考：<a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
+<p class="footer">MinerU 4.5.4 · 课程 04 · 参考：<a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

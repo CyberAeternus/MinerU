@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>课程 18：Python 语法速览 — MinerU 4.x</title>
+<link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+<div class="page">
+
+<nav class="topnav">
+  <a href="0017-deployment-and-operations.html">← 课程 17</a>
+  <a href="../index.html">课程目录</a>
+  <a href="0019-python-imports-and-packages.html">课程 19 →</a>
+  <a href="../reference/python-syntax.html">语法速查</a>
+  <a href="../reference/glossary.html">术语表</a>
+  <a href="../reference/commands.html">命令速查</a>
+</nav>
+
+<p class="eyebrow">Lesson 18 · Python 基础</p>
+<h1>Python 语法速览：读懂本仓库的真实代码</h1>
+<p class="lede">这节课只做一件事：让你打开 <code>mineru/</code> 下任何文件时，不再因为语法停下。所有例子都来自本仓库当前源码，不是玩具片段。</p>
+
+<div class="callout">
+  <strong>为什么学这个：</strong>前面 17 课讲的是架构，但读源码时真正的摩擦往往在语言层：<code>from __future__ import annotations</code> 是什么、<code>@dataclass(frozen=True)</code> 的字段为什么改不了、<code>async def</code> 返回的到底是什么。把这些一次扫清，后续所有课程都只谈设计。
+</div>
+
+<h2 id="annotations">1. 类型注解与 <code>from __future__ import annotations</code></h2>
+<p>本仓库几乎所有模块的第一行可执行语句都是它：</p>
+<pre><code># mineru/cli/main.py 开头
+"""mineru CLI — personal document center, built for agents."""
+
+from __future__ import annotations   # 注解不在定义时求值，而是保留为字符串
+
+import typer
+from click.core import Context</code></pre>
+<ul>
+  <li><strong>作用</strong>：所有类型注解<strong>延迟求值</strong>。这样可以在注解里引用尚未导入、甚至只在 <code>TYPE_CHECKING</code> 下可见的类型，而不产生运行时导入开销。</li>
+  <li><strong>语法</strong>：<code>name: str</code>（变量）、<code>def f(x: int) -&gt; list[str]</code>（函数）、<code>tuple[int, ...]</code>（任意长元组）、<code>Literal["image", "pdf"]</code>（枚举字面量）。</li>
+  <li>本项目约定<strong>公开函数必须有完整注解</strong>（AGENTS.md：类型优先；禁止 <code>**kwargs: Any</code> 透传内部配置）。</li>
+</ul>
+<pre><code># mineru/parser/pagination.py —— 注解即文档
+source_pages: tuple[int, ...]          # 每页一个一基源页号
+scope: str                             # selection / document / unknown
+kind: Literal["image", "pdf"]          # 只允许这两个值</code></pre>
+
+<h2 id="dataclass">2. dataclass：结构体式写法</h2>
+<p>本仓库大量用 dataclass 表达「纯数据」：</p>
+<pre><code># mineru/parser/pagination.py（节选）
+@dataclass(frozen=True)
+class PaginationPlan:
+    """校验附件身份和页映射，供远程结果及持久化缓存共用。"""
+
+    source_sha256: str
+    source_count: int
+    output_count: int
+    source_pages: tuple[int, ...]
+    scope: str
+    kind: Literal["image", "pdf"]
+
+    @classmethod
+    def from_json(cls, raw: str) -&gt; PaginationPlan: ...</code></pre>
+<ul>
+  <li><code>@dataclass</code> 自动生成 <code>__init__</code> / <code>__repr__</code> / <code>__eq__</code>，你只写字段。</li>
+  <li><code>frozen=True</code>：实例创建后<strong>禁止给字段赋值</strong>（不可变）；哈希也随之可用，可放进 set 当 key。</li>
+  <li><code>@classmethod</code>：第一个参数是类本身（<code>cls</code>），常用于工厂方法（<code>from_json</code>）。</li>
+  <li>区分：普通 <code>class</code> 适合有行为与状态的资源（如引擎、服务）；dataclass 适合在层间传递的数据。</li>
+</ul>
+
+<h2 id="async">3. async / await：协程不是线程</h2>
+<pre><code># mineru/doclib/services/parse_execution_svc.py（简化）
+async def process_doc(self, task):
+    if current["status"] != PARSE_STATUS_PARSING:
+        return False
+    result = await self._parse_via_local(...)   # 等待 I/O，不阻塞其他协程</code></pre>
+<ul>
+  <li><code>async def</code> 定义的是<strong>协程函数</strong>；调用它不会执行函数体，而是返回一个协程对象，必须 <code>await</code> 或交给事件循环（<code>asyncio.run</code> / Task）才会运行。</li>
+  <li><code>await</code> 只暂停当前协程，事件循环在等待期间调度其它任务——所以 Doclib 服务能用一条事件循环处理多个文档的排队与等待。</li>
+  <li>CPU 密集或阻塞调用不能直接写在协程里；本仓库的写法是放到线程里（如 <code>asyncio.to_thread</code>）再 await。</li>
+</ul>
+
+<h2 id="context">4. 上下文管理器与推导式</h2>
+<pre><code># mineru/parser/pagination.py
+with PDFDocument(data) as document:      # 进入时打开资源，退出时保证关闭
+    if document.page_count != self.output_count:
+        raise ValueError("Pagination PDF page count differs from plan")
+
+# 生成器表达式作为函数参数
+return format_page_range(
+    index for index, source in enumerate(self.source_pages, 1) if source in selected
+)</code></pre>
+<ul>
+  <li><code>with</code> 保证清理（文件、连接、锁）；对象实现 <code>__enter__</code>/<code>__exit__</code> 即可。</li>
+  <li>推导式/生成器表达式：<code>[x for x in xs if cond]</code> 建列表；去掉方括号是生成器，<strong>惰性</strong>求值，适合给逐个消费的函数。</li>
+  <li>常见内建：<code>enumerate(iterable, start)</code> 同时给下标和元素；<code>zip(a, b)</code> 并行走两个序列。</li>
+</ul>
+
+<h2 id="errors">5. 异常：本项目用「错误码」表达语义</h2>
+<pre><code># 典型用法（doclib / parser 各层一致）
+raise MineruError("stale_cache", "Source file changed while waiting for parsing.", "path")
+raise MineruError("stale_cache", t("Cached parse is outdated; reparse the source."), "page_range")</code></pre>
+<ul>
+  <li><code>MineruError(code, message, param)</code>：第一个参数是<strong>稳定的错误码</strong>（客户端按它分支），message 给人看，param 指向出错的字段。</li>
+  <li>项目原则：错误码 → 类型 → HTTP 状态由 <code>mineru/errors.py</code> 统一映射；不要在调用处解析 message。</li>
+  <li>语法层面只是 <code>raise SomeException(args...)</code>；语义层面它是跨进程的协议（课程 09）。</li>
+</ul>
+
+<h2 id="quiz">6. 检索练习</h2>
+
+<div class="quiz" data-explanation="frozen=True 禁止在实例创建后赋值；字段因此可作为哈希 key，但不能再改。">
+  <h3>Q1. <code>@dataclass(frozen=True)</code> 的效果是？</h3>
+  <button class="quiz-option" data-correct="true">禁止赋值</button>
+  <button class="quiz-option">禁止继承</button>
+  <button class="quiz-option">禁止比较</button>
+  <button class="quiz-option">禁止哈希</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
+<div class="quiz" data-explanation="async def 调用后返回协程对象；只有 await 或交给事件循环才会真正执行函数体。">
+  <h3>Q2. 调用一个 <code>async def</code> 函数，返回的是？</h3>
+  <button class="quiz-option" data-correct="true">协程对象</button>
+  <button class="quiz-option">线程句柄</button>
+  <button class="quiz-option">生成器值</button>
+  <button class="quiz-option">结果列表</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
+<div class="quiz" data-explanation="from __future__ import annotations 让注解延迟求值，避免运行时导入与循环引用问题。">
+  <h3>Q3. <code>from __future__ import annotations</code> 的作用？</h3>
+  <button class="quiz-option" data-correct="true">延迟求值</button>
+  <button class="quiz-option">立即求值</button>
+  <button class="quiz-option">强制校验</button>
+  <button class="quiz-option">复制文本</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
+<div class="quiz" data-explanation="MineruError 的第一个参数是稳定错误码，客户端按 code 分支；message 只给人读。">
+  <h3>Q4. <code>MineruError("stale_cache", ...)</code> 的首参含义？</h3>
+  <button class="quiz-option" data-correct="true">错误码值</button>
+  <button class="quiz-option">人类消息</button>
+  <button class="quiz-option">参数字段</button>
+  <button class="quiz-option">异常类名</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
+<h2 id="practice">7. 源码练习</h2>
+<ol>
+  <li>打开 <code>mineru/parser/pagination.py</code>，指出 <code>PaginationPlan</code> 的 <code>@classmethod</code> 工厂做了什么，返回类型写在哪。</li>
+  <li>打开 <code>mineru/doclib/services/parse_execution_svc.py</code>，找到 <code>async def</code>，说出哪一行是真正的 I/O 等待点。</li>
+  <li>在全仓库搜索 <code>raise MineruError(</code>，任选三条，把「错误码 → 触发条件 → 客户端动作」连成一句话。</li>
+  <li>用环境里的解释器验证协程语义：<code>C:\Users\Administrator\miniconda3\envs\mineru\python.exe -c "import asyncio; print(type(asyncio.sleep(0)))"</code>。</li>
+</ol>
+
+<h2 id="source">8. 主源</h2>
+<ul>
+  <li><strong>首选：</strong><a href="https://docs.python.org/3/reference/">Python Language Reference</a> — 语法与语义的权威来源。</li>
+  <li>配合阅读：<a href="https://docs.python.org/3/library/dataclasses.html">Data classes</a>、<a href="https://docs.python.org/3/library/asyncio-task.html">Coroutines and Tasks</a>。</li>
+  <li>速查：<a href="../reference/python-syntax.html">Python 语法速查</a>（本工作区参考页）。</li>
+</ul>
+
+<div class="callout">
+  <strong>下一步：</strong>进入 <a href="0019-python-imports-and-packages.html">课程 19 · 导入系统与包结构</a>。任何语法点不清楚，直接问教师（agent），贴出文件路径和行号即可。
+</div>
+
+<nav class="lesson-nav">
+  <a class="prev" href="0017-deployment-and-operations.html">← 课程 17 · 部署与运维</a>
+  <a class="up" href="../index.html">↑ 课程目录</a>
+  <a class="next" href="0019-python-imports-and-packages.html">课程 19 · 导入系统与包结构 →</a>
+</nav>
+
+<p class="footer">MinerU 4.5.4 · 课程 18 · 参考：<a href="../reference/python-syntax.html">语法速查</a> · <a href="../reference/glossary.html">术语表</a></p>
+
+</div>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>课程 20：解决方案的模块组织 — MinerU 4.x</title>
+<link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+<div class="page">
+
+<nav class="topnav">
+  <a href="0019-python-imports-and-packages.html">← 课程 19</a>
+  <a href="../index.html">课程目录</a>
+  <a href="../reference/project-layout.html">布局速查</a>
+  <a href="../reference/architecture-map.html">架构地图</a>
+  <a href="../reference/commands.html">命令速查</a>
+</nav>
+
+<p class="eyebrow">Lesson 20 · Python 基础</p>
+<h1>解决方案的模块组织：pyproject 与目录布局</h1>
+<p class="lede">这节课只做一件事：一个 Python 解决方案由哪些部分组成、<code>pyproject.toml</code> 的每一块在管什么、以及在这个仓库里「新增一个模块 + 一个命令」需要动哪里。全部事实来自本仓库的 <code>pyproject.toml</code> 与目录树。</p>
+
+<div class="callout">
+  <strong>为什么学这个：</strong>「语法」决定一行代码怎么读，「模块组织」决定一百个文件怎么放。本仓库是典型的可发布 Python 解决方案：包、入口点、依赖分组、测试与工具配置全在一个 <code>pyproject.toml</code> 里。读懂它，就掌握了这个解决方案的骨架。
+</div>
+
+<h2 id="layout">1. 布局选择：扁平布局（flat layout）</h2>
+<pre><code>C:\pro\src\customMineru\
+├── mineru/               ← 核心包本体，直接放仓库根（分发包 mineru）
+├── webui/                ← （4.5）独立 WebUI 包 mineru_webui（分发包 mineru-webui，自带 pyproject.toml）
+├── tests/                ← 测试（unittest / e2e / benchmarks / fixtures / conftest.py）
+├── docs/                 ← 文档（含 docs/next 与 docs/tech/teach）
+├── docker/               ← 容器化配置
+├── scripts/              ← 构建/发布/CI 辅助脚本
+├── skills/               ← 仓库内置的 Agent 技能
+├── pyproject.toml        ← 核心包的打包与工具配置
+├── mkdocs.yml            ← 文档站配置
+└── AGENTS.md             ← 编码规范</code></pre>
+<ul>
+  <li><strong>扁平布局</strong>：包和 <code>pyproject.toml</code> 在同一层。另一种是 <strong>src 布局</strong>（<code>src/mineru/</code>），好处是强制「安装后才能 import」，避免误用工作目录同名包。</li>
+  <li>本仓库选扁平布局，并通过 <code>[tool.setuptools.packages.find] include = ["mineru", "mineru.*"]</code> + <code>namespaces = false</code> 精确圈定核心包打包范围，同时设 <code>include-package-data = false</code>，只在 <code>[tool.setuptools.package-data]</code> 列出运行时文件——不会把 <code>tests/</code>、<code>docs/</code> 或工作区 WebUI 资源带进核心包。</li>
+  <li><strong>（4.5）两个分发包</strong>：核心包 <code>mineru</code> 与 <code>webui/</code> 下的 <code>mineru-webui</code>（Python 包名 <code>mineru_webui</code>）同仓库维护、版本对齐（<code>mineru-webui==4.5.4</code>）。核心包只保留 <code>mineru-webui</code> 命令入口并惰性导入 <code>mineru_webui</code>；Gradio、beautifulsoup4、tinycss2 等只在 WebUI 包的依赖里。</li>
+  <li>代价：在仓库根运行解释器时，当前目录会被加入 <code>sys.path</code>，可能遮蔽安装版本（环境课程里的「cwd 遮蔽」就是它）。</li>
+</ul>
+
+<h2 id="pyproject">2. pyproject.toml 解剖</h2>
+<p>一个文件，四类职责：<strong>构建</strong>、<strong>元数据</strong>、<strong>依赖</strong>、<strong>工具配置</strong>。逐段对照本仓库：</p>
+<table>
+  <thead><tr><th style="width:34%">区块</th><th>本仓库的值 / 作用</th></tr></thead>
+  <tbody>
+    <tr><td><code>[build-system]</code></td><td><code>setuptools&gt;=77.0.3</code> + <code>wheel</code>，后端 <code>setuptools.build_meta</code>——决定「pip/uv 构建 wheel 时用什么」。</td></tr>
+    <tr><td><code>[project]</code></td><td>名称 <code>mineru</code>、<code>requires-python = "&gt;=3.11,&lt;3.15"</code>、license、readme、classifiers——分发包的元数据。</td></tr>
+    <tr><td><code>dynamic = ["version"]</code></td><td>版本号不写死；由 <code>[tool.setuptools.dynamic] version = { attr = "mineru.version.__version__" }</code> 从源码读取——单一事实来源。</td></tr>
+    <tr><td><code>dependencies</code></td><td>运行时必需依赖（docvortex、fastapi、onnx、onnxruntime-windowsml / onnxruntime、onnxruntime-ep-webgpu、pillow、psutil 等），带平台条件标记。</td></tr>
+    <tr><td><code>[project.optional-dependencies]</code></td><td>可选分组：<code>dev</code>（lxml-stubs）、<code>test</code>（pytest、pytest-xdist、reportlab、psutil 等）、<code>torch</code>（torch/transformers/accelerate）、<code>full</code>（只加推理引擎：vLLM/LMDeploy）、<code>webui</code>（<code>mineru-webui==4.5.4</code>）、<code>all</code>（= full + webui）。安装时写 <code>mineru[webui]</code> / <code>mineru[all]</code>。</td></tr>
+    <tr><td><code>[project.scripts]</code></td><td>命令行入口表（见 §3）——把「命令名」映射到「模块:函数」。</td></tr>
+    <tr><td><code>[tool.*]</code></td><td>ruff（line-length 128、规则集）、pytest（testpaths、addopts、markers）、setuptools 包发现与 <code>package-data</code> 等工具配置。</td></tr>
+  </tbody>
+</table>
+<p class="small">（4.5.4）看一个真实的平台条件改动：<code>dependencies</code> 的 <code>docvortex</code> 底线为 <code>&gt;=0.9.5,&lt;0.10</code>；Windows x64 用 <code>onnxruntime-windowsml&gt;=1.30.1,&lt;2</code>，其他平台用 <code>onnxruntime</code>，且所有平台都装 <code>onnxruntime-ep-webgpu&gt;=0.6.0,&lt;1</code>；<code>torch</code> extra 按平台分两条（macOS arm64 要 <code>&gt;=2.14.0,&lt;3</code>，其他平台 <code>&gt;=2.7.0,&lt;3</code>），并升级到 <code>transformers&gt;=5.25.1,&lt;6</code>。<code>full</code> 的 <code>vllm&gt;=0.35.0,&lt;0.36.0</code> 也带 <code>sys_platform == 'linux'</code> marker；<code>webui</code> 用精确版本 <code>mineru-webui==4.5.4</code> 与核心包对齐。</p>
+
+<h2 id="scripts">3. 入口点：命令是怎么来的</h2>
+<pre><code># pyproject.toml — 本仓库全部 7 个命令
+[project.scripts]
+mineru               = "mineru.cli.main:main"
+mineru-kit           = "mineru.kit.main:main"
+mineru-router        = "mineru.kit.router.cli:main"
+mineru-webui         = "mineru.kit.commands.webui:main"
+mineru-openai-server = "mineru.kit.commands.vlm_server:main"
+mineru-models-download = "mineru.kit.commands.models:download_main"
+mineru-api           = "mineru.kit.commands.api_server:main"</code></pre>
+<ul>
+  <li>格式固定为 <code>模块路径:函数名</code>。安装（包括 editable）时，打包工具生成同名可执行脚本，调用 <code>import mineru.cli.main; main()</code>。</li>
+  <li>所以「新增一个 CLI 命令」= 写函数 + 在 <code>[project.scripts]</code> 登记 + 重新安装（<code>uv pip install -e</code>）。</li>
+  <li>这也是 <code>mineru --version</code> 能找到 <code>mineru/cli/main.py</code> 的机制——不是魔法，是一条表项。</li>
+  <li>（4.5）<code>mineru-webui</code> 入口仍登记在核心包，但函数内部延迟导入 <code>mineru_webui.app</code>；未安装 <code>mineru[webui]</code> 时会给出安装同版本包的提示。源码开发同时安装两个包：<code>uv pip install -e ".[webui]" -e ./webui</code>。</li>
+</ul>
+
+<h2 id="test-layout">4. 测试与工具配置怎么放</h2>
+<pre><code>[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-s --cov=mineru --cov-report html"
+markers = [
+  "torch: 需要可选 Torch/Transformers 依赖",
+  "e2e: MinerU CLI 端到端用例",
+  "slow: 单用例预计超过 60s",
+  ...
+]</code></pre>
+<ul>
+  <li>测试目录按用途分层：<code>tests/unittest/</code> 单元、<code>tests/e2e/</code> 端到端、<code>tests/benchmarks/</code> 基准、<code>tests/fixtures/</code> 数据；<code>tests/conftest.py</code> 放共享 fixture。</li>
+  <li>marker 把「需要 GPU / 网络 / 慢」的用例打标签，CI 按 marker 选择子集——组织测试也是模块组织的一部分。</li>
+  <li><code>[tool.ruff] line-length = 128</code> + 规则集 <code>C,E,F,W,ANN</code>：风格约定写在配置里，而不是靠口口相传。</li>
+</ul>
+
+<h2 id="add-module">5. 在 mineru/ 里新增模块的检查清单</h2>
+<ol>
+  <li><strong>放对包</strong>：先在 <a href="../reference/architecture-map.html">架构地图</a> 找职责归属（parser / backend / doclib / kit / model / render…），不要新建平级包；UI 与 Gradio 改动放进独立的 <code>webui/mineru_webui</code> 包，不把重依赖带回核心包。</li>
+  <li><strong>相对导入</strong>：包内引用一律 <code>from .base import X</code> / <code>from ..render import Y</code>；第三方才用绝对导入（课程 19）。</li>
+  <li><strong>无副作用</strong>：模块级只定义符号；读配置、建目录、注册放到显式函数或入口。</li>
+  <li><strong>类型注解</strong>：公开函数完整注解；数据结构优先 dataclass。</li>
+  <li><strong>公开符号登记</strong>：进 <code>__all__</code>；跨子包的重导出考虑 <code>mineru/__init__.py</code> 的 <code>_LAZY_EXPORTS</code> 惰性表。</li>
+  <li><strong>测试落点</strong>：<code>tests/unittest/</code> 对应模块名建文件；需要外部资源的打上 marker。</li>
+  <li><strong>命令（如需要）</strong>：<code>[project.scripts]</code> 加表项，重跑 editable 安装。</li>
+</ol>
+
+<h2 id="quiz">6. 检索练习</h2>
+
+<div class="quiz" data-explanation="核心包 mineru/ 直接放在仓库根并用 packages.find include=[mineru, mineru.*] 圈定范围，是扁平布局；4.5 起 webui/ 是独立的 mineru-webui 分发包。">
+  <h3>Q1. 核心包采用哪种布局？</h3>
+  <button class="quiz-option" data-correct="true">扁平布局</button>
+  <button class="quiz-option">src 布局</button>
+  <button class="quiz-option">命名空间</button>
+  <button class="quiz-option">单文件包</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
+<div class="quiz" data-explanation="CLI 命令由 [project.scripts] 注册，值是“模块路径:函数名”，安装时生成同名可执行脚本。">
+  <h3>Q2. CLI 命令在 pyproject 里由哪张表注册？</h3>
+  <button class="quiz-option" data-correct="true">脚本表项</button>
+  <button class="quiz-option">构建后端</button>
+  <button class="quiz-option">依赖分组</button>
+  <button class="quiz-option">包发现表</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
+<div class="quiz" data-explanation="表项格式是 模块路径:函数名，例如 mineru.cli.main:main；冒号前是模块，冒号后是函数。">
+  <h3>Q3. <code>[project.scripts]</code> 的值的格式是？</h3>
+  <button class="quiz-option" data-correct="true">模块与函数</button>
+  <button class="quiz-option">路径与命令</button>
+  <button class="quiz-option">包名与类名</button>
+  <button class="quiz-option">文件与入口</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
+<div class="quiz" data-explanation="dev/test/torch/full 都是 optional-dependencies 分组，按需安装；必需依赖在 dependencies 里。">
+  <h3>Q4. <code>test</code>、<code>torch</code> 这类分组属于？</h3>
+  <button class="quiz-option" data-correct="true">可选依赖</button>
+  <button class="quiz-option">必需依赖</button>
+  <button class="quiz-option">构建依赖</button>
+  <button class="quiz-option">系统依赖</button>
+  <p class="quiz-feedback" aria-live="polite"></p>
+</div>
+
+<h2 id="practice">7. 源码练习</h2>
+<ol>
+  <li>打开 <code>pyproject.toml</code>，把 <code>[project.scripts]</code> 的 7 个表项逐一映射到源文件与函数，验证 <code>mineru</code> 指向 <code>mineru/cli/main.py</code> 的 <code>main</code>；再打开 <code>webui/pyproject.toml</code>，比较两个分发包的 <code>dependencies</code> 与包发现配置。</li>
+  <li>找出 <code>dynamic = ["version"]</code> 与 <code>tool.setuptools.dynamic</code> 的对应关系，说出为什么改 <code>mineru/version.py</code> 就能让 <code>mineru --version</code> 变化。</li>
+  <li>假设要新增命令 <code>mineru-stats</code>（实现在 <code>mineru/cli/commands/stats.py:main</code>），写出两处改动：脚本表项 + 重装命令。</li>
+  <li>列出 <code>tests/</code> 的五个子目录，说明各自放什么、哪些 marker 决定它们是否进入默认 CI。</li>
+</ol>
+
+<h2 id="source">8. 主源</h2>
+<ul>
+  <li><strong>首选：</strong><a href="https://packaging.python.org/en/latest/tutorials/packaging-projects/">Packaging Python Projects</a> 与 <a href="https://packaging.python.org/en/latest/specifications/entry-points/">Entry points spec</a>。</li>
+  <li>配合阅读：本仓库 <a href="../../../../pyproject.toml">pyproject.toml</a>、<a href="../../../../AGENTS.md">AGENTS.md</a>、<a href="../../../next/code-map.md">docs/next/code-map.md</a>。</li>
+  <li>速查：<a href="../reference/project-layout.html">项目布局速查</a>。</li>
+</ul>
+
+<div class="callout">
+  <strong>完成后：</strong>你已经读完语言层主线（18 语法 → 19 导入 → 20 组织）。回到 <a href="../index.html#lessons">课程目录</a> 继续 MinerU 架构课，或把这次的理解写进 <a href="../learning-records/index.html">learning-records</a>（证据标准见 <a href="../reference/study-plan.html">学习路线</a>）。有疑问随时问教师（agent）。
+</div>
+
+<nav class="lesson-nav">
+  <a class="prev" href="0019-python-imports-and-packages.html">← 课程 19 · 导入系统与包结构</a>
+  <a class="up" href="../index.html">↑ 课程目录</a>
+  <a class="next" href="../index.html#reference">参考文档 →</a>
+</nav>
+
+<p class="footer">MinerU 4.5.4 · 课程 20 · 参考：<a href="../reference/project-layout.html">布局速查</a> · <a href="../reference/architecture-map.html">架构地图</a></p>
+
+</div>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

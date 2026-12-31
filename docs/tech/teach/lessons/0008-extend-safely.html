@@ -91,6 +91,7 @@
 # commit message 避免自动关 issue 关键词（fixes/closes/resolves #N）
 # 测试标记：torch / accelerator / e2e / smoke / slow / remote / full_stack
 #                                                        / isolated_home / lifecycle</code></pre>
+<p class="small">（4.5）仓库现在发布两个分发包：核心 <code>mineru</code> 与独立 <code>mineru-webui</code>（源码在 <code>webui/mineru_webui/</code>，自带 <code>webui/pyproject.toml</code>）。UI、Gradio、离线预览相关改动放 WebUI 包，不要重新把 gradio/beautifulsoup4/tinycss2 引进核心包；核心包通过 <code>mineru.kit.commands.webui</code> 这一入口惰性导入 <code>mineru_webui</code>。新增模型/Basic 阶段能力时，同时检查 <code>model/runtime/execution.py</code>（窗口并发与设备名额）、<code>backend/analysis/pdf/rectify.py</code>（矫正页几何）与 <code>integrations/source_geometry.py</code>（原文坐标映射）是否需要在你的改动中保持不变量。</p>
 
 <h2 id="quiz">8. 检索练习</h2>
 
@@ -154,7 +155,7 @@
   <a class="next" href="0009-debugging.html">课程 09 · 排障手册：错误码 → 根因 → 动作 →</a>
 </nav>
 
-<p class="footer">MinerU 4.4.4 · 课程 08 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/tier-matrix.html">档位矩阵</a></p>
+<p class="footer">MinerU 4.5.4 · 课程 08 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/tier-matrix.html">档位矩阵</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

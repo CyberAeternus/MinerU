@@ -40,10 +40,11 @@
   <tbody>
     <tr><td>PDF 文本层</td><td>✅</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td></tr>
     <tr><td>小模型 layout</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+    <tr><td>页面矫正（OCR）</td><td>❌</td><td>✅</td><td>✅（ocr 模式）</td><td>✅（ocr 模式）</td><td>✅（ocr 模式，复用 V4）</td></tr>
     <tr><td>OCR det</td><td>❌</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
     <tr><td>OCR rec</td><td>❌</td><td>✅</td><td>✅（ocr 模式）</td><td>VLM</td><td>VLM</td></tr>
-    <tr><td>MFR 公式</td><td>❌</td><td>❌</td><td>✅</td><td>局部回退</td><td>局部回退</td></tr>
-    <tr><td>表格模型</td><td>原生</td><td>✅</td><td>✅</td><td>✅（原生优先）</td><td>✅（原生优先）</td></tr>
+    <tr><td>MFR 公式</td><td>❌</td><td>❌</td><td>✅ Plus-M Lite</td><td>局部回退</td><td>局部回退</td></tr>
+    <tr><td>表格模型</td><td>原生</td><td>✅</td><td>✅ UNet/LynxTSR 自动选择</td><td>✅（原生优先）</td><td>✅（原生优先）</td></tr>
     <tr><td>VLM 抽取</td><td>❌</td><td>❌</td><td>❌</td><td>✅ 单步</td><td>✅ 两步</td></tr>
     <tr><td>图片分析</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>✅</td></tr>
     <tr><td>印章 OCR</td><td>❌</td><td>❌</td><td>✅</td><td>✅</td><td>❌（VLM 补容器）</td></tr>
@@ -69,26 +70,30 @@
 <table>
   <thead><tr><th>Extra</th><th>模型引擎</th><th>安装</th></tr></thead>
   <tbody>
-    <tr><td>（基础）</td><td>ONNX + llama.cpp</td><td><code>pip install mineru</code></td></tr>
-    <tr><td><code>torch</code></td><td>ONNX + PyTorch + llama.cpp</td><td><code>pip install "mineru[torch]"</code>（Apple Silicon 基础包已包含）</td></tr>
-    <tr><td><code>full</code></td><td>ONNX + PyTorch + llama.cpp + vLLM / LMDeploy / MLX</td><td><code>pip install "mineru[full]"</code></td></tr>
+    <tr><td>（基础）</td><td>ONNX + llama.cpp（不含 WebUI）</td><td><code>pip install mineru</code></td></tr>
+    <tr><td><code>torch</code></td><td>基础 + PyTorch / Transformers（Apple Silicon 基础包已包含）</td><td><code>pip install "mineru[torch]"</code></td></tr>
+    <tr><td><code>full</code></td><td><code>mineru[torch]</code> + vLLM / LMDeploy（只加推理引擎）</td><td><code>pip install "mineru[full]"</code></td></tr>
+    <tr><td><code>webui</code></td><td>基础 + 匹配版本 <code>mineru-webui</code>（Gradio、离线预览资源）</td><td><code>pip install "mineru[webui]"</code></td></tr>
+    <tr><td><code>all</code></td><td><code>full</code> + <code>webui</code></td><td><code>pip install "mineru[all]"</code></td></tr>
   </tbody>
 </table>
 
 <table>
   <thead><tr><th>tier</th><th>模型引擎</th><th>模型下载</th><th>最低内存</th><th>加速</th></tr></thead>
   <tbody>
-    <tr><td>basic</td><td>ONNX</td><td>~0.8 GB</td><td>2 GB</td><td>CPU 可用</td></tr>
-    <tr><td>basic</td><td>PyTorch</td><td>~0.8 GB</td><td>8 GB</td><td>建议 GPU/MPS</td></tr>
-    <tr><td>standard / advanced</td><td>ONNX + llama.cpp</td><td>~2 GB</td><td>8 GB</td><td>CPU 可用；建议 Vulkan</td></tr>
-    <tr><td>standard / advanced</td><td>PyTorch + llama.cpp</td><td>~2 GB</td><td>16 GB</td><td>需要 GPU/MPS，8 GB+ 显存</td></tr>
-    <tr><td>standard / advanced</td><td>PyTorch + vLLM/LMDeploy/MLX</td><td>~3 GB</td><td>16 GB</td><td>需要 GPU/MPS，8 GB+ 显存</td></tr>
+    <tr><td>basic</td><td>ONNX</td><td>4.5 小模型包约 433 MB</td><td>2 GB</td><td>CPU 可用；GPU 走 DirectML/WebGPU</td></tr>
+    <tr><td>basic</td><td>PyTorch</td><td>4.5 小模型包约 412 MB</td><td>8 GB</td><td>建议 GPU/MPS</td></tr>
+    <tr><td>standard / advanced</td><td>ONNX + llama.cpp</td><td>小模型包 + VLM 权重（~2 GB 量级）</td><td>8 GB</td><td>CPU 可用；建议 Vulkan</td></tr>
+    <tr><td>standard / advanced</td><td>PyTorch + llama.cpp</td><td>小模型包 + VLM 权重（~2 GB 量级）</td><td>16 GB</td><td>需要 GPU/MPS，8 GB+ 显存</td></tr>
+    <tr><td>standard / advanced</td><td>PyTorch + vLLM/LMDeploy/MLX</td><td>小模型包 + VLM 权重（~3 GB 量级）</td><td>16 GB</td><td>需要 GPU/MPS，8 GB+ 显存</td></tr>
   </tbody>
 </table>
 <div class="callout">
   <strong>4.3 的 ONNX 自动选型：</strong><code>model.onnx_device=auto</code> 只在确认独显的总显存按 <code>1024**3</code> 字节四舍五入后 ≥ <strong>6 GB</strong> 时才直接使用 GPU；不足或读取失败直接 CPU，不下载校准模型、不再尝试集显。5.49 GB 判为 CPU，5.50 GB 判为 GPU；同型号多卡取最小总容量。显式或已保存的 <code>cpu/gpu</code> 不受此门槛影响。
 </div>
-<p class="small">设备决策在进程内固定：自动 tier、llama.cpp 自动模式与默认小模型加载共享 <code>resolve_runtime_device()</code> 的不可变快照；修改默认设备或配置写回不会改变当前进程，需重启。依赖口径：Windows x64 使用 <code>onnxruntime-directml&gt;=1.24.4,&lt;2</code>，其他平台 <code>onnxruntime&gt;=1.24.4,&lt;2</code>；Linux x86_64/aarch64 另装 <code>onnxruntime-ep-webgpu</code>。</p>
+<p class="small">设备决策在进程内固定：自动 tier、llama.cpp 自动模式与默认小模型加载共享 <code>resolve_runtime_device()</code> 的不可变快照；修改默认设备或配置写回不会改变当前进程，需重启。<strong>（4.5 依赖口径）</strong>Windows x64 基础包使用 <code>onnxruntime-windowsml&gt;=1.30.1,&lt;2</code>，其他平台 <code>onnxruntime&gt;=1.24.4,&lt;2</code>；所有平台安装 <code>onnxruntime-ep-webgpu&gt;=0.6.0,&lt;1</code>。Windows 仍由 DirectML 选卡，正文/表格/印章检测优先同卡 WebGPU→DirectML→CPU；Linux 用 Vulkan WebGPU 并保留 Intel 架构白名单。表格结构模型（UNet/LynxTSR/合并头）始终走 ONNX Runtime，优先 CUDA EP 且关闭 TF32（<code>MINERU_TABLE_DEVICE=cpu</code> 跳过）。</p>
+<p class="small">（4.4.6）Apple Silicon MPS：PP-OCRv6 文字检测走形状无关的 Metal 卷积内核（BN 折叠、避免逐尺寸 pad/pool 计算图），减少不同裁剪尺寸首轮重复编译；该路径要求 macOS arm64 的 <code>torch&gt;=2.14.0</code>，旧版 torch 自动保留 CPU 检测路径。其他平台 torch 下限仍是 <code>2.7.0</code>。</p>
+<p class="small">（4.5）Basic PDF OCR 默认在受支持 GPU（Windows/Linux NVIDIA 或 AMD、macOS Torch MPS 且 ≥16 GiB 统一内存）上允许两个并发窗口，内存不足自动退回单窗，CPU 保持单窗；<code>MINERU_MAX_CONCURRENT_WINDOWS=1</code> 关闭，<code>2</code> 显式允许。小模型仓库改为 <code>MinerU-4.5_models_torch</code>/<code>_onnx</code>，默认公式模型为 PP-FormulaNet Plus-M Lite（R4）。</p>
 
 <h2 id="service-tier">5. 服务档位上限</h2>
 <p><code>api-server --tier</code> 与 WebUI 的 <code>--tier</code> 控制<strong>最高开放档位</strong>，并包含较低档位：</p>
@@ -120,7 +125,7 @@
   <li><a href="../../../../mineru/backend/analysis/pdf/ocr.py">mineru/backend/analysis/pdf/ocr.py</a> — OCR/MFR 启用规则</li>
 </ul>
 
-<p class="footer">MinerU 4.4.4 · 参考文档 · 有疑问随时向教师（agent）提问。</p>
+<p class="footer">MinerU 4.5.4 · 参考文档 · 有疑问随时向教师（agent）提问。</p>
 
 </div>
 </body>

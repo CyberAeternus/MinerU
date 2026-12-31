@@ -60,12 +60,17 @@ print(len(result.pages), result.structured_content())
   <div class="node"><strong>后续阶段无事可做</strong>没有块 → 没有 OCR → 空结果</div>
 </div>
 
-<pre><code># model/layout/pp_doclayout_v2_base.py —— 小框会被显式过滤
-x1, y1, x2, y2 = box["bbox"]
-width = float(x2) - float(x1)
-height = float(y2) - float(y1)
-if (width < 6.0 or height < 6.0) and (drop_inline_formula or not cls._is_inline_formula_box(box)):
-    dropped_indexes.add(i)</code></pre>
+<pre><code># model/layout/pp_doclayout_v4_base.py —— 小框过滤（4.5 的 PP-DocLayoutV4 保留 6px 规则，行内公式保护）
+processed_boxes = [
+    box
+    for box in processed_boxes
+    if not cls._is_reference_box(box)
+    and (
+        id(box) in original_inline_ids
+        or cls._is_inline_formula_box(box)
+        or (box["bbox"][2] - box["bbox"][0] >= 6 and box["bbox"][3] - box["bbox"][1] >= 6)
+    )
+]</code></pre>
 <ul>
   <li>Layout 是<strong>页面级</strong>模型：它先看整页，再给出块。极小页面/极小区域在缩放后只剩几个像素，检测不到是设计取舍，不是“识别模型坏了”。</li>
   <li>过滤规则会再丢掉宽或高小于 6 的框；对本身就只有十几像素高的裁剪图，余量非常小。</li>
@@ -130,7 +135,7 @@ def ocr_image_bytes(data: bytes, lang: str = "ch") -> list[dict]:
   <thead><tr><th>配置</th><th>效果</th></tr></thead>
   <tbody>
     <tr><td><code>lang="ch"</code></td><td>普通文字；字符表 PP-OCRv6</td></tr>
-    <tr><td><code>lang="seal"</code></td><td>印章模式；多边形检测、专用裁剪与阈值</td></tr>
+    <tr><td><code>lang="seal"</code></td><td>印章模式；多边形检测、专用裁剪与阈值（4.5 起检测器为独立 PP-OCRv4 模型，共享 Small Rec）</td></tr>
     <tr><td><code>small_backend="onnx"</code></td><td>CPU、DirectML/WebGPU 等 ONNX 路径</td></tr>
     <tr><td><code>small_backend="torch"</code></td><td>CUDA/MPS/XPU 等 Torch 路径</td></tr>
     <tr><td><code>enable_merge_det_boxes</code></td><td>合并相邻检测框；小图可先保持默认，再按样本调整</td></tr>
@@ -250,6 +255,16 @@ curl -X POST http://127.0.0.1:8010/v1/image-ocr \
 <div class="callout">
   <strong>（4.4）长图与分页的边界：</strong>与「小图 Layout 看不见」相反的另一端是<strong>超长图片</strong>。4.4 起长图会按高度切点拆成多页 PDF 再解析（<code>parser/pagination.py</code>，见 <a href="0005-doclib-state-line.html#pagination">课程 05 §5</a>）：WebUI 会为拆分后的图片显示页码滑块，<code>--max-pages</code> 对拆页图片同样生效。判断顺序应是：小图先查 Layout 漏检（本课旁路）；长图优先用主流水线的分页能力，而不是把整张长图塞给 OCR 原子模型——那会丢失页级结构与 locator 语义。
 </div>
+<div class="callout">
+  <strong>（4.4.6）极小页会先被自适应放大：</strong>默认 200 DPI 且自动放大开启时，常规放大后长边仍不足 <strong>1600 像素</strong>的 PDF 小页（含整页扫描图）会按矢量内容或实际精度等比放大到长边 1600 像素，由 DocVortex <code>&gt;=0.8.8</code> 执行；已达标页保持原分辨率，Flash 的分类与识别路径不变。复现「小图返回空」前先确认环境满足 <code>docvortex&gt;=0.8.8</code> 并重跑主流水线；放大后 Layout 仍看不见，再走本课的 OCR 旁路。4.4.6 同时移除了 <code>MINERU_PDF_MAX_UPSCALE_DPI</code> / <code>DOCVORTEX_PDF_MAX_UPSCALE_DPI</code>（常规放大上限 320 DPI、符合条件的极小页可超过；底层 Python 调用可显式传 <code>max_upscale_dpi=320</code> 沿用旧上限，<code>MINERU_PDF_AUTO_UPSCALE</code> 开关保留）。
+</div>
+<div class="callout">
+  <strong>（4.5）看到的是宽图还是被矫正的页？</strong>先排除两个新因素再判断 Layout 漏检：
+  <ul>
+    <li><strong>宽幅折页</strong>：宽幅图片出现重复竖线、虚线或分色边界且识别出至少三个独立折面时，自动分页会按从左到右拆页（<code>axis="x"</code>），此时每页是折面而不是原整图；只有栏间留白或一条中缝时保持整页。Standard OCR 对明显缩小的宽幅单图还会优先从验证过的整页原图裁取小正文框，保留版面与页码。<code>MINERU_LONG_PAGE_PAGINATION=off</code> 可关闭分页。</li>
+    <li><strong>页面矫正</strong>：OCR 模式默认对页图做整页旋转/倾斜/透视矫正（<code>MINERU_MODEL_PAGE_RECTIFICATION=false</code> 可关），块坐标属于矫正页；若你把整页结果叠回原图，请用 <code>extensions.mineru_source_transforms</code> 的 3×3 逆矩阵映射，而不是改任意阈值。</li>
+  </ul>
+</div>
 
 <h2 id="quiz">8. 检索练习</h2>
 
@@ -312,7 +327,8 @@ curl -X POST http://127.0.0.1:8010/v1/image-ocr \
 <ul>
   <li><strong>首选：</strong><a href="../../../../mineru/model/runtime/hybrid.py">model/runtime/hybrid.py</a> — <code>AtomModelSingleton</code> 与 OCR 初始化。</li>
   <li>配合阅读：<a href="../../../../mineru/model/ocr/pp_ocr_v6_onnx.py">pp_ocr_v6_onnx.py</a>、<a href="../../../../mineru/model/ocr/pytorch_paddle.py">pytorch_paddle.py</a>（统一 <code>ocr()</code> 契约）。</li>
-  <li>失败证据：<a href="../../../../mineru/model/layout/pp_doclayout_v2_base.py">pp_doclayout_v2_base.py</a> 的 <code>_apply_paddlex_filter_boxes</code>。</li>
+  <li>失败证据：<a href="../../../../mineru/model/layout/pp_doclayout_v4_base.py">pp_doclayout_v4_base.py</a> 的后处理过滤与 <a href="../../../../mineru/model/layout/pp_doclayout_v4.py">pp_doclayout_v4.py</a>（Torch）/ <a href="../../../../mineru/model/layout/pp_doclayout_v4_onnx.py">pp_doclayout_v4_onnx.py</a>（ONNX）。</li>
+  <li>（4.5）扩展边界：<a href="../../../../mineru/parser/pagination.py">parser/pagination.py</a>（折页分页）、<a href="../../../../mineru/backend/analysis/pdf/rectify.py">backend/analysis/pdf/rectify.py</a>（页面矫正）。</li>
   <li>服务落点：<a href="../../../../mineru/kit/file_parse/app.py">kit/file_parse/app.py</a>、<a href="../../../next/cli/mineru-kit-api-server.md">api-server 文档</a>。</li>
 </ul>
 
@@ -326,7 +342,7 @@ curl -X POST http://127.0.0.1:8010/v1/image-ocr \
   <a class="next" href="0016-finetune-evaluation-and-quantization.html">课程 16 · 微调验收：A/B 评测与量化部署 →</a>
 </nav>
 
-<p class="footer">MinerU 4.4.4 · 课程 15 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
+<p class="footer">MinerU 4.5.4 · 课程 15 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

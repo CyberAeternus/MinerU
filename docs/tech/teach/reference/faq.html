@@ -38,6 +38,16 @@
     <tr><td>为什么页数对不上？</td><td>坏页会以空块占位保留页序；也可能是页范围重写。检查 PageInfo 与日志。</td><td><a href="../lessons/0009-debugging.html">09</a></td></tr>
     <tr><td>（4.4）长页/长图为什么输出页变多了？</td><td>超长页或长图会在解析前按高度拆成多页；派生页通过冻结分页计划映射回源页，locator 与缓存语义不变。WebUI 对拆页图片显示页码滑块，<code>--max-pages</code> 同样生效。</td><td><a href="../lessons/0005-doclib-state-line.html">05</a> / <a href="../lessons/0015-small-image-ocr-extension.html">15</a></td></tr>
     <tr><td>（4.4）读取报 <code>stale_cache</code> 怎么办？</td><td>缓存与源不再匹配（等待期间源变化、分页计划/截图附件失效、缓存协议过期）。重新 <code>parse</code>；重试选页时回传上次回执的 <code>page_range</code> 与 <code>coordinate_page_count</code>。</td><td><a href="../lessons/0009-debugging.html">09</a></td></tr>
+    <tr><td>（4.4.6）极小 PDF 页为什么会被放大？</td><td>默认 200 DPI 且自动放大开启时，常规放大后长边仍不足 1600 像素的小页会按矢量内容或整页扫描图精度等比放大到长边 1600 像素（DocVortex <code>&gt;=0.8.8</code>）；已达标页保持原分辨率，Flash 路径不变。旧的 <code>*_PDF_MAX_UPSCALE_DPI</code> 环境变量已移除。</td><td><a href="../lessons/0015-small-image-ocr-extension.html">15</a> / <a href="commands.html">命令速查</a></td></tr>
+    <tr><td>（4.4.5）启动报凭证目录「writable by other users」？</td><td>默认 <code>~/.mineru</code> 会在启动时自动移除组/其他写权限；显式 <code>MINERU_HOME</code>/<code>MINERU_CONFIG</code> 目录和符号链接不改权限，需自行 <code>chmod</code> 收紧（如 <code>750</code>/<code>700</code>）后再启动。</td><td><a href="../lessons/0006-config-and-privacy.html">06</a></td></tr>
+    <tr><td>（4.5）为什么 OCR 页的 bbox 叠回原图会偏移？</td><td>OCR 默认开启整页矫正，块坐标属于矫正页；用 <code>extensions.mineru_source_transforms</code> 的 3×3 逆矩阵映射回原页（WebUI/Doclib 已自动处理），或设 <code>MINERU_MODEL_PAGE_RECTIFICATION=false</code> 关闭矫正。</td><td><a href="../lessons/0003-pdf-pipeline-stages.html">03</a> / <a href="../lessons/0004-results-and-rendering.html">04</a></td></tr>
+    <tr><td>（4.5）输出图片变成 <code>.webp</code> / LaTeX 包里公式图片名变了？</td><td>解析切图统一有损 WebP（<code>quality=90, method=0</code>），LaTeX 导出包自动转 PNG 并更新 <code>.tex</code>。跟文档实际路径读取，不要按旧扩展名拼接。</td><td><a href="../lessons/0004-results-and-rendering.html">04</a> / <a href="commands.html">命令速查</a></td></tr>
+    <tr><td>（4.5）正文里出现 <code>[IMG-1]</code> 是什么？</td><td>段内小图的页内链接（HyperlinkSpan），同页从 1 编号；<code>url</code> 形如 <code>#mineru-inline-p5-img-1</code>，与同页图注 <code>anchor</code> 对应；小图仍是独立 image 块。</td><td><a href="../lessons/0004-results-and-rendering.html">04</a></td></tr>
+    <tr><td>（4.5）宽幅图片为什么被拆成多页？</td><td>自动分页检出至少三个独立折面时从左到右拆页（<code>axis="x"</code>）；仅栏间留白或单条中缝保持整页。<code>MINERU_LONG_PAGE_PAGINATION=off</code> 可关闭；Standard OCR 对明显缩小的宽幅单图会从原图裁取小正文。</td><td><a href="../lessons/0005-doclib-state-line.html">05</a> / <a href="../lessons/0015-small-image-ocr-extension.html">15</a></td></tr>
+    <tr><td>（4.5）搜索为什么能命中标题/作者，或忽略重音？</td><td>FTS v5 同时索引正文/标题/作者，<code>remove_diacritics 2</code> 使 <code>cafe</code> 命中 <code>café</code>；中文按词、外语按整词、韩文/假名/泰文按相连字簇，词尾 <code>*</code> 做前缀。升级启动自动迁移，残缺缓存进 <code>fts_rebuild_queue</code>。</td><td><a href="../lessons/0005-doclib-state-line.html">05</a> / <a href="commands.html">命令速查</a></td></tr>
+    <tr><td>（4.5）<code>mineru-kit webui</code> 报未安装 WebUI？</td><td>基础包不再包含 Gradio/界面；安装同版本 <code>mineru[webui]</code>（或 <code>mineru[all]</code>），源码开发用 <code>uv pip install -e ".[webui]" -e ./webui</code>。Office 预览已改为本地 exav，不再依赖第三方在线预览。</td><td><a href="../lessons/0017-deployment-and-operations.html">17</a></td></tr>
+    <tr><td>（4.5）Basic OCR 变慢或显存变高？</td><td>默认在受支持 GPU 上启用双窗口（<code>MINERU_MAX_CONCURRENT_WINDOWS=auto</code>）；内存不足自动退回单窗，CPU 始终单窗。需要固定单窗时设 <code>1</code>，MPS 双窗需 ≥16 GiB 统一内存。</td><td><a href="../lessons/0017-deployment-and-operations.html">17</a></td></tr>
+    <tr><td>（4.5）升级后公式模型/旧模型目录怎么办？</td><td>4.5 小模型独立下载到 <code>MinerU-4.5_models_torch</code>/<code>_onnx</code>，旧 4.x 目录保留不读取；运行 <code>mineru-kit models download --tier basic</code>（Standard/Advanced 用 <code>standard</code>）。启动/<code>models show</code> 只查大小，<code>models verify</code> 查 SHA-256，<code>models download</code> 修复；已有早期 4.5 资源补齐 <code>MFR/pp_formulanet_plus_m_lite/</code>。</td><td><a href="../lessons/0013-model-runtime-and-vlm-engine.html">13</a> / <a href="commands.html">命令速查</a></td></tr>
     <tr><td>公式为空 / 表格乱？</td><td>公式先看 <code>pdf.inline_vlm</code> 切片告警与回退；表格先确认 txt/ocr 模式与原生表格优先，扫描件应走 OCR 档位。</td><td><a href="../lessons/0003-pdf-pipeline-stages.html">03</a></td></tr>
   </tbody>
 </table>
@@ -65,10 +75,13 @@
     <tr><td>GPU 为什么没用上？</td><td>先看小模型后端（Torch 依赖/设备）与 VLM 引擎选择；Torch 不可用会回落 ONNX/CPU，日志会给出实际 provider。ONNX <code>auto</code> 还要求确认独显总显存四舍五入后 ≥ 6 GB，否则直接 CPU。</td><td><a href="../lessons/0013-model-runtime-and-vlm-engine.html">13</a></td></tr>
     <tr><td>为什么 CPU 上用 llama.cpp？</td><td>auto 固定规则：非 Linux/Windows、CPU、无 vLLM/LMDeploy 时选 llama.cpp；CPU 上不求高吞吐。</td><td><a href="../lessons/0002-choose-the-right-tier.html">02</a></td></tr>
     <tr><td>远程 VLM 断了会自动回退吗？</td><td>不会。远程优先且无回退；失败直接报错，避免结果漂移。</td><td><a href="../lessons/0013-model-runtime-and-vlm-engine.html">13</a></td></tr>
-    <tr><td>模型下载/离线怎么弄？</td><td><code>mineru-kit models download --tier standard</code>；离线设 <code>MINERU_MODEL_SOURCE=local</code> 并准备本地目录；<code>models verify</code> 校验。</td><td><a href="commands.html">命令速查</a></td></tr>
+    <tr><td>模型下载/离线怎么弄？</td><td><code>mineru-kit models download --tier standard</code>（4.5 使用独立的 <code>MinerU-4.5_models_torch</code>/<code>_onnx</code> 仓库）；离线设 <code>MINERU_MODEL_SOURCE=local</code> 并准备本地目录；<code>models show</code> 检查类型与大小，<code>models verify</code> 校验 SHA-256，<code>models download</code> 修复缺失/损坏文件。</td><td><a href="commands.html">命令速查</a></td></tr>
     <tr><td>GGUF 为什么需要两个文件？</td><td>llama.cpp 需要主模型 + <code>mmproj</code> 多模态投影；两者必须配对，不匹配会乱码或静默错误。</td><td><a href="../lessons/0013-model-runtime-and-vlm-engine.html">13</a></td></tr>
     <tr><td>vlm-server 和 api-server 能互相替代吗？</td><td>不能。vlm-server 只做 OpenAI 兼容推理；api-server 才是完整解析 Tasks。Router 只能接 api-server。</td><td><a href="../lessons/0013-model-runtime-and-vlm-engine.html">13</a></td></tr>
     <tr><td>显存不够怎么办？</td><td>降低 <code>max_concurrency</code>、用小批量、换 llama.cpp/更小模型、减窗口大小；不要盲目加 worker。</td><td><a href="../lessons/0017-deployment-and-operations.html">17</a></td></tr>
+    <tr><td>（4.4.6）Apple Silicon 上 OCR 文字检测首轮很慢？</td><td>升级到 <code>torch&gt;=2.14.0</code>（仅 macOS arm64）启用 PP-OCRv6 的 MPS Metal 内核，复用跨裁剪尺寸的卷积内核；低于 2.14 时保留 CPU 检测路径。</td><td><a href="../lessons/0013-model-runtime-and-vlm-engine.html">13</a></td></tr>
+    <tr><td>（4.5）Windows 上 ONNX 用的是 DirectML 还是 WebGPU？</td><td>Windows x64 基础包安装 <code>onnxruntime-windowsml</code>，选卡仍由 DirectML 完成；正文/表格/印章检测优先同卡 WebGPU，失败回退 DirectML 再回 CPU；Linux 用 Vulkan WebGPU。表格结构模型始终走 ONNX Runtime，CUDA EP 可用时优先并禁用 TF32（<code>MINERU_TABLE_DEVICE=cpu</code> 跳过）。</td><td><a href="../lessons/0013-model-runtime-and-vlm-engine.html">13</a> / <a href="../reference/tier-matrix.html">档位矩阵</a></td></tr>
+    <tr><td>（4.5）表格结构没走 CUDA、Plus-M 解码很慢？</td><td>表格结构固定 ONNX Runtime，仅在 <code>MINERU_TABLE_DEVICE</code> 允许且 CUDA EP 可加载时用 CUDA；Plus-M 在 GPU 编码，但只有 NVIDIA 在 GPU 解码，Intel/AMD 在 CPU 解码，属预期行为。</td><td><a href="../lessons/0013-model-runtime-and-vlm-engine.html">13</a></td></tr>
   </tbody>
 </table>
 
@@ -91,6 +104,7 @@
   <tbody>
     <tr><td>新增格式解析写在哪？</td><td>原生格式只在 DocVortex 实现；MinerU 只登记扩展名与路由。复制第二份实现会破坏唯一归属。</td><td><a href="../lessons/0008-extend-safely.html">08</a></td></tr>
     <tr><td>新增渲染格式写在哪？</td><td>通用格式在 DocVortex；Content List V1/V2 与专用选项在 MinerU。加 <code>RenderFormat</code>、<code>render()</code> 分支与 <code>__all__</code>。</td><td><a href="../lessons/0008-extend-safely.html">08</a></td></tr>
+    <tr><td>（4.5）改 WebUI 或预览逻辑放哪？</td><td>独立包 <code>webui/mineru_webui/</code>（分发包 <code>mineru-webui</code>，自带 <code>pyproject.toml</code>）；核心包只保留 <code>mineru-webui</code> 命令入口并惰性导入。不要把 Gradio 等依赖加回核心包。</td><td><a href="../lessons/0020-project-layout-and-pyproject.html">20</a> / <a href="project-layout.html">项目布局速查</a></td></tr>
     <tr><td>新增 VLM 引擎改哪？</td><td><code>selector.py</code> 的显式映射与 auto 规则、<code>runtime.py</code> 的构造/关闭分支、必要的 <code>ModelRepo</code> 与 optional extra。</td><td><a href="../lessons/0008-extend-safely.html">08</a> / <a href="../lessons/0013-model-runtime-and-vlm-engine.html">13</a></td></tr>
     <tr><td>能用运行时注册/猴子补丁吗？</td><td>不行。项目原则是确定性优先：显式映射、显式导出、无 import 副作用、重依赖惰性加载。</td><td><a href="../../../../AGENTS.md">AGENTS.md</a></td></tr>
     <tr><td>旧 3.x 结果还能直接读吗？</td><td>通用读取不兼容；历史兼容仅在 Doclib 缓存读取边界，由 <code>read_cached_middle_json</code> 处理。</td><td><a href="../../../next/middle-json/doclib-compatibility.md">middle-json</a></td></tr>
@@ -105,7 +119,7 @@
   <strong>提问模板：</strong>“我在 <code>文件:行</code> 看到 <code>行为</code>，预期是 <code>X</code>，实际是 <code>Y</code>；已排除 <code>Z</code>。” 贴命令、输出、错误码；不要只说“解析不对”。教师（agent）会据此定位到课程或源码。
 </div>
 
-<p class="footer">MinerU 4.4.4 · 参考文档 · 冲突时以源码与 <a href="../../../next/README.md">docs/next</a> 为准。</p>
+<p class="footer">MinerU 4.5.4 · 参考文档 · 冲突时以源码与 <a href="../../../next/README.md">docs/next</a> 为准。</p>
 
 </div>
 </body>

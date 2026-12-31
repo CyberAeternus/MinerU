@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>参考：Python 语法速查 — MinerU 4.x</title>
+<link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+<div class="page">
+
+<nav class="topnav">
+  <a href="../index.html">课程目录</a>
+  <a href="project-layout.html">布局速查</a>
+  <a href="architecture-map.html">架构地图</a>
+  <a href="glossary.html">术语表</a>
+  <a href="commands.html">命令速查</a>
+</nav>
+
+<p class="eyebrow">Reference · Python syntax</p>
+<h1>Python 语法速查</h1>
+<p class="lede">读本仓库代码最常用到的语法单元，按「出现频率 × 理解成本」排列。每个单元配一行真实源码位置；完整语义以 <a href="https://docs.python.org/3/reference/">Python Language Reference</a> 为准。</p>
+
+<h2 id="annotations">1. 类型注解</h2>
+<pre><code>from __future__ import annotations   # 注解延迟求值（几乎所有模块首行）
+
+name: str                            # 变量注解
+def f(x: int) -&gt; list[str]: ...      # 参数 / 返回值
+tuple[int, ...]                      # 任意长元组
+dict[str, str]                       # 泛型容器
+Literal["image", "pdf"]              # 字面量枚举
+int | None                           # 可空（PEP 604）
+Callable[[Path], ParseResult]        # 函数类型
+TYPE_CHECKING                        # 仅类型检查时导入，运行时零成本</code></pre>
+<p class="small">仓库约定：公开函数必须有完整注解；禁止 <code>**kwargs: Any</code> 透传内部配置（AGENTS.md）。真实样例：<code>mineru/parser/pagination.py</code>、<code>mineru/__init__.py</code>。</p>
+
+<h2 id="dataclass">2. dataclass</h2>
+<pre><code>@dataclass                      # 自动生成 __init__ / __repr__ / __eq__
+class Point:
+    x: int
+    y: int = 0                  # 默认值字段必须在无默认值字段之后
+
+@dataclass(frozen=True)         # 不可变 + 可哈希（PaginationPlan 用它）
+class Plan:
+    source: str
+    pages: tuple[int, ...]
+
+    @classmethod                # 工厂：cls 是类本身
+    def from_json(cls, raw: str) -&gt; Plan: ...</code></pre>
+<p class="small">真实样例：<code>PaginationPlan</code>、<code>PreparedPaginatedPdf</code>（<code>mineru/parser/pagination.py</code>）。</p>
+
+<h2 id="async">3. async / await</h2>
+<pre><code>async def work(self, task):          # 协程函数：调用返回协程对象
+    result = await self.fetch(task)  # 暂停当前协程，让出事件循环
+    return result
+
+asyncio.run(main())                  # 入口：创建并运行事件循环
+await asyncio.to_thread(blocking_fn) # 把阻塞调用挪到线程
+async with resource() as r: ...      # 异步上下文管理器
+async for item in stream(): ...      # 异步迭代</code></pre>
+<p class="small">真实样例：<code>doclib/services/parse_execution_svc.py</code> 的 <code>process_doc</code>。要点：<code>async def</code> 不执行函数体；阻塞代码不要直接写进协程。</p>
+
+<h2 id="context">4. 上下文管理器与推导式</h2>
+<pre><code>with PDFDocument(data) as doc:       # __enter__ / __exit__ 保证清理
+    ...
+
+[x * 2 for x in xs if x &gt; 0]          # 列表推导
+{x.name for x in xs}                 # 集合推导
+{k: v for k, v in pairs}             # 字典推导
+sum(x for x in xs)                   # 生成器表达式（惰性）
+enumerate(xs, 1)                     # 下标 + 元素
+zip(a, b)                            # 并行遍历</code></pre>
+<p class="small">真实样例：<code>PaginationPlan.validate_pdf</code> 的 <code>with</code>、<code>translate</code> 的生成器表达式。</p>
+
+<h2 id="errors">5. 异常</h2>
+<pre><code>raise MineruError("stale_cache", "message", "param")   # 本项目统一错误构造
+try:
+    ...
+except MineruError as exc:
+    ...
+except (OSError, ValueError):
+    ...
+finally:
+    release()</code></pre>
+<p class="small">错误码是协议：客户端按 <code>code</code> 分支，不解析 message；映射在 <code>mineru/errors.py</code>。真实样例见课程 09。</p>
+
+<h2 id="idioms">6. 常见惯用法</h2>
+<table>
+  <thead><tr><th style="width:32%">写法</th><th>含义</th></tr></thead>
+  <tbody>
+    <tr><td><code>if TYPE_CHECKING:</code></td><td>只在类型检查器里执行的导入块，避免运行时重依赖。</td></tr>
+    <tr><td><code>__all__ = [...]</code></td><td>声明公开符号；影响 <code>import *</code> 与工具提示。</td></tr>
+    <tr><td><code>def __getattr__</code>（模块级）</td><td>PEP 562 惰性导出；本仓库 <code>mineru/__init__.py</code>。</td></tr>
+    <tr><td><code>@property</code></td><td>把方法伪装成属性；访问时求值。</td></tr>
+    <tr><td><code>if __name__ == "__main__":</code></td><td>只在直接运行文件时执行（<code>python -m</code> 也满足）。</td></tr>
+    <tr><td><code>f"{value!r}"</code></td><td>f-string 转换：<code>!r</code> repr、<code>!s</code> str。</td></tr>
+    <tr><td><code>Path.cwd() / "out"</code></td><td>pathlib 用 <code>/</code> 拼路径。</td></tr>
+  </tbody>
+</table>
+
+<h2 id="read">7. 怎么读陌生模块（30 秒流程）</h2>
+<ol>
+  <li>首行：<code>from __future__ import annotations</code> → 注解是字符串，放心引用未导入类型。</li>
+  <li>导入区：相对导入 → 本包依赖；绝对导入 → 外部库。据此判断模块在包里的位置。</li>
+  <li>顶层定义：dataclass / class / <code>async def</code> / 常量；模块级不应有副作用。</li>
+  <li><code>__all__</code> 与公开函数 → 对外契约；其余是内部实现。</li>
+  <li>测试：<code>tests/unittest/test_&lt;模块名&gt;*.py</code> 里有行为样例。</li>
+</ol>
+
+<p class="footer">MinerU 4.5.4 · 参考文档 · 冲突时以 <a href="https://docs.python.org/3/reference/">Python 官方文档</a> 与源码为准。</p>
+
+</div>
+</body>
+</html>

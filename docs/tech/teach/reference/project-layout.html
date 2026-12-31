@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>参考：项目布局与打包 — MinerU 4.x</title>
+<link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body>
+<div class="page">
+
+<nav class="topnav">
+  <a href="../index.html">课程目录</a>
+  <a href="python-syntax.html">语法速查</a>
+  <a href="architecture-map.html">架构地图</a>
+  <a href="env-setup.html">环境准备</a>
+  <a href="commands.html">命令速查</a>
+</nav>
+
+<p class="eyebrow">Reference · Project layout &amp; packaging</p>
+<h1>项目布局与打包速查</h1>
+<p class="lede">本仓库作为「Python 解决方案」的骨架：目录怎么分、<code>pyproject.toml</code> 各区块管什么、命令从哪来、依赖怎么分组、约定写在哪。事实来源：仓库当前 <code>pyproject.toml</code>、<code>webui/pyproject.toml</code> 与目录树。</p>
+
+<h2 id="tree">1. 目录职责</h2>
+<table>
+  <thead><tr><th style="width:24%">路径</th><th>职责</th></tr></thead>
+  <tbody>
+    <tr><td><code>mineru/</code></td><td>核心分发包 <code>mineru</code>。扁平布局：包直接位于仓库根；<code>packages.find include = ["mineru", "mineru.*"]</code>。</td></tr>
+    <tr><td><code>webui/</code>（4.5）</td><td>独立分发包 <code>mineru-webui</code>（Python 包 <code>mineru_webui</code>）：Gradio UI、离线 Office/PDF/Markdown 预览、本地渲染资源；自带 <code>webui/pyproject.toml</code>。</td></tr>
+    <tr><td><code>mineru/backend/</code></td><td>分析门面与后处理边界；4.5 的 <code>analysis/pdf/rectify.py</code>、<code>wide_text.py</code>、<code>seals.py</code>、<code>postprocess/inline_images.py</code>。</td></tr>
+    <tr><td><code>mineru/parser/</code></td><td>输入准备、tier 映射、页范围、分页（<code>pagination.py</code>）、本地/远程门面。</td></tr>
+    <tr><td><code>mineru/doclib/</code></td><td>文档库：SQLite、FTS v5、排队、执行、读取、迁移（含 <code>005_fts_multilingual_tokenizer.sql</code>）。</td></tr>
+    <tr><td><code>mineru/model/</code></td><td>模型推理与运行时（PP-DocLayoutV4、OCR、Plus-M Lite、UNet/LynxTSR、VLM）；<code>model/data/</code> 为 4.5 小模型清单。</td></tr>
+    <tr><td><code>mineru/render/</code></td><td>输出格式门面。</td></tr>
+    <tr><td><code>mineru/tasks/</code></td><td>Tasks 协议与 HTTP。</td></tr>
+    <tr><td><code>mineru/kit/</code></td><td>mineru-kit 命令、API server、Router、file-parse、WebUI 命令入口（惰性导入 <code>mineru_webui</code>）。</td></tr>
+    <tr><td><code>mineru/cli/</code></td><td>mineru 文档库 CLI。</td></tr>
+    <tr><td><code>mineru/utils/</code>、<code>config.py</code>、<code>errors.py</code>、<code>filetypes.py</code>、<code>types.py</code>、<code>version.py</code></td><td>横切工具与公共定义；<code>version.py</code> 是版本单一事实来源（4.5.4）。</td></tr>
+    <tr><td><code>tests/</code></td><td><code>unittest/</code> 单元、<code>e2e/</code> 端到端、<code>benchmarks/</code> 基准、<code>fixtures/</code> 数据、<code>conftest.py</code> 共享 fixture、<code>ci/</code> CI 专用。</td></tr>
+    <tr><td><code>docs/</code></td><td><code>next/</code> 现行文档（mkdocs）、<code>tech/</code> 工程与教学文档。</td></tr>
+    <tr><td><code>docker/</code>、<code>scripts/</code>、<code>skills/</code></td><td>容器、构建/CI 辅助脚本、仓库内置 Agent 技能。</td></tr>
+    <tr><td><code>pyproject.toml</code></td><td>核心包打包 + 工具配置的唯一入口；WebUI 另有 <code>webui/pyproject.toml</code>。</td></tr>
+    <tr><td><code>AGENTS.md</code></td><td>编码规范：导入、类型、无副作用、格式化与 lint。</td></tr>
+  </tbody>
+</table>
+
+<h2 id="pyproject-map">2. pyproject.toml 区块地图</h2>
+<table>
+  <thead><tr><th style="width:32%">区块</th><th>作用</th></tr></thead>
+  <tbody>
+    <tr><td><code>[build-system]</code></td><td>setuptools&gt;=77.0.3 + wheel；后端 <code>setuptools.build_meta</code>。</td></tr>
+    <tr><td><code>[project]</code></td><td>名称、描述、readme、license、classifiers、<code>requires-python = "&gt;=3.11,&lt;3.15"</code>。</td></tr>
+    <tr><td><code>dynamic = ["version"]</code></td><td>配合 <code>[tool.setuptools.dynamic] version = { attr = "mineru.version.__version__" }</code>。</td></tr>
+    <tr><td><code>dependencies</code></td><td>必需运行时依赖，含平台条件（如 Windows x64 用 <code>onnxruntime-windowsml</code>，其他平台 <code>onnxruntime</code>；全平台 <code>onnxruntime-ep-webgpu&gt;=0.6.0</code>；<code>docvortex&gt;=0.9.5,&lt;0.10</code>、<code>psutil</code>、<code>pillow&gt;=13</code>）。</td></tr>
+    <tr><td><code>[project.optional-dependencies]</code></td><td><code>dev</code> / <code>test</code> / <code>torch</code> / <code>full</code>（只加推理引擎）/ <code>webui</code>（<code>mineru-webui==4.5.4</code>）/ <code>all</code>（= full + webui）。</td></tr>
+    <tr><td><code>[project.scripts]</code></td><td>CLI 入口表（见 §3）。</td></tr>
+    <tr><td><code>[tool.setuptools.packages.find]</code></td><td><code>include = ["mineru", "mineru.*"]</code>，<code>namespaces = false</code>；<code>include-package-data = false</code>，运行时文件由 <code>[tool.setuptools.package-data]</code> 显式列出。</td></tr>
+    <tr><td><code>[tool.ruff]</code> / <code>[tool.ruff.lint]</code></td><td>line-length 128；规则 <code>C,E,F,W,ANN</code>。</td></tr>
+    <tr><td><code>[tool.pytest.ini_options]</code></td><td>testpaths、addopts（<code>-s --cov</code>）、markers 列表。</td></tr>
+  </tbody>
+</table>
+
+<h2 id="scripts">3. 命令 ↔ 入口点一览</h2>
+<table>
+  <thead><tr><th style="width:30%">命令</th><th>模块:函数</th></tr></thead>
+  <tbody>
+    <tr><td><code>mineru</code></td><td><code>mineru.cli.main:main</code></td></tr>
+    <tr><td><code>mineru-kit</code></td><td><code>mineru.kit.main:main</code></td></tr>
+    <tr><td><code>mineru-router</code></td><td><code>mineru.kit.router.cli:main</code></td></tr>
+    <tr><td><code>mineru-webui</code></td><td><code>mineru.kit.commands.webui:main</code></td></tr>
+    <tr><td><code>mineru-openai-server</code></td><td><code>mineru.kit.commands.vlm_server:main</code></td></tr>
+    <tr><td><code>mineru-models-download</code></td><td><code>mineru.kit.commands.models:download_main</code></td></tr>
+    <tr><td><code>mineru-api</code></td><td><code>mineru.kit.commands.api_server:main</code></td></tr>
+  </tbody>
+</table>
+<p class="small">新增命令：写函数 → <code>[project.scripts]</code> 加 <code>命令 = "模块:函数"</code> → 重跑 editable 安装（<code>uv pip install -e ".[dev,test]"</code>）。</p>
+
+<h2 id="deps">4. 依赖分组</h2>
+<pre><code>pip install -U "mineru"            # 基础：ONNX + llama.cpp（不含 WebUI）
+pip install -U "mineru[torch]"     # Torch 小模型
+pip install -U "mineru[full]"      # + vLLM / LMDeploy（只加推理引擎）
+pip install -U "mineru[webui]"     # + 匹配版本 mineru-webui（Gradio、离线预览）
+pip install -U "mineru[all]"       # full + webui
+pip install -e ".[dev,test]" -e ./webui   # 开发与测试（含源码 WebUI）</code></pre>
+<table>
+  <thead><tr><th style="width:22%">分组</th><th>内容</th></tr></thead>
+  <tbody>
+    <tr><td><code>dev</code></td><td>类型存根（lxml-stubs）。</td></tr>
+    <tr><td><code>test</code></td><td>pytest、pytest-cov、pytest-xdist、pypdf、reportlab、lxml、coverage、fuzzywuzzy、psutil。</td></tr>
+    <tr><td><code>torch</code></td><td>torch（macOS arm64 ≥2.14.0；其他平台 ≥2.7.0）、torchvision、<code>transformers&gt;=5.25.1,&lt;6</code>、accelerate、safetensors。</td></tr>
+    <tr><td><code>full</code></td><td><code>mineru[torch]</code> + vllm（Linux <code>&gt;=0.35.0,&lt;0.36.0</code>）/ lmdeploy + qwen-vl-utils（Windows <code>&gt;=0.17.0,&lt;0.19</code>）。</td></tr>
+    <tr><td><code>webui</code></td><td><code>mineru-webui==4.5.4</code>（独立包：Gradio <code>&gt;=6.32,&lt;7</code>、beautifulsoup4、tinycss2、本地预览资源）。</td></tr>
+    <tr><td><code>all</code></td><td><code>mineru[full,webui]</code>。</td></tr>
+  </tbody>
+</table>
+<p class="small">（4.5.4）平台条件标记的最新例子：<code>dependencies</code> 中 <code>docvortex&gt;=0.9.5,&lt;0.10</code>；Windows x64 使用 <code>onnxruntime-windowsml&gt;=1.30.1,&lt;2</code>，其他平台使用 <code>onnxruntime&gt;=1.24.4,&lt;2</code>；全平台 <code>onnxruntime-ep-webgpu&gt;=0.6.0,&lt;1</code>；<code>torch</code> extra 拆成两条——macOS arm64 用 <code>torch&gt;=2.14.0,&lt;3 ; sys_platform == 'darwin' and platform_machine == 'arm64'</code>，其他平台用 <code>torch&gt;=2.7.0,&lt;3 ; sys_platform != 'darwin' or platform_machine != 'arm64'</code>；<code>webui</code> extra 固定 <code>mineru-webui==4.5.4</code> 以与核心包版本对齐。<code>webui/pyproject.toml</code> 自己声明 <code>mineru==4.5.4</code>、<code>gradio&gt;=6.32,&lt;7</code> 等依赖，并只打包 <code>mineru_webui*</code>。</p>
+
+<h2 id="conventions">5. 组织约定（来自 AGENTS.md）</h2>
+<ul>
+  <li><strong>包内相对导入</strong>：<code>from .base import X</code>；禁止 <code>from mineru.xxx import</code> 引用自身。</li>
+  <li><strong>无导入副作用</strong>：模块级只定义符号；读配置/建目录/注册进显式函数。</li>
+  <li><strong>类型优先</strong>：公开函数完整注解；避免 <code>**kwargs: Any</code>。</li>
+  <li><strong>惰性加载</strong>：重依赖（torch、vllm、doclib）不在顶层 import；<code>mineru/__init__.py</code> 是范式。</li>
+  <li><strong>确定性</strong>：不做运行时注册/猴子补丁；显式映射、显式导出。</li>
+  <li><strong>两个分发包</strong>：UI/预览/Gradio 改动放 <code>webui/mineru_webui/</code>，不要把 gradio/beautifulsoup4/tinycss2 加回核心包；核心包仅通过 <code>mineru.kit.commands.webui</code> 惰性导入。</li>
+  <li><strong>格式与 lint</strong>：ruff，行宽 128，保存时格式化与 organize imports（编辑器里以 pyproject 的 ruff 配置为准）。</li>
+</ul>
+
+<p class="footer">MinerU 4.5.4 · 参考文档 · 冲突时以 <code>pyproject.toml</code> 与 <a href="../../../../AGENTS.md">AGENTS.md</a> 为准。</p>
+
+</div>
+</body>
+</html>

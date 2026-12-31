@@ -132,6 +132,7 @@ if effort in {"high", "xhigh"}:
 
 with local_model_stage(hybrid_model.device):
     return _finish_pdf_window(state, result, ...)</code></pre>
+<p class="small">（4.5）OCR 模式的“准备”阶段还会在布局预测后执行整页矫正（旋转、倾斜、透视），后续 OCR 与块 bbox 都基于矫正页；原文定位所需的页号→3×3 逆变换保存在 <code>extensions.mineru_source_transforms</code>。<code>model.page_rectification=false</code>（或环境变量 <code>MINERU_MODEL_PAGE_RECTIFICATION=false</code>）可关闭。</p>
 
 <h3 id="d5">决策点 5：结果如何变成公开协议？</h3>
 <pre><code># 1) 分析结果先包装为 ModelJson（内部对象）
@@ -210,7 +211,7 @@ return ParseResult(middle_json=middle_json)</code></pre>
   <a class="next" href="0002-choose-the-right-tier.html">课程 02 · 选对档位：tier、effort 与引擎 →</a>
 </nav>
 
-<p class="footer">MinerU 4.4.4 · 课程 01 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.4 · 课程 01 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

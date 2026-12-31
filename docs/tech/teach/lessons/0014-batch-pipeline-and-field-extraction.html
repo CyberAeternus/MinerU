@@ -205,7 +205,7 @@ if __name__ == "__main__":
     main()</code></pre>
 
 <div class="callout">
-  <strong>结果包不是单个 JSON：</strong><code>result.save()</code> 在副本上物化素材并校验，写出 <code>markdown.md</code>、<code>middle_json.json</code>、<code>structured_content.json</code> 与图片。只保存 <code>middle_json.json</code> 会丢素材，后续无法离线重渲染。
+  <strong>结果包不是单个 JSON：</strong><code>result.save()</code> 在副本上物化素材并校验，写出 <code>markdown.md</code>、<code>middle_json.json</code>、<code>structured_content.json</code> 与图片。只保存 <code>middle_json.json</code> 会丢素材，后续无法离线重渲染。4.5 起解析切图统一为有损 WebP（<code>quality=90, method=0</code>，如 <code>images/page_0_image_1.webp</code>）；按文档引用读取素材，不要假设扩展名一定是 png/jpg。
 </div>
 
 <h2 id="views">4. 三种读取视图</h2>
@@ -284,7 +284,7 @@ def extract_invoice(items: list[dict]) -> dict:
 <table>
   <thead><tr><th>问题</th><th>建议</th><th>原因</th></tr></thead>
   <tbody>
-    <tr><td>本地小模型并发</td><td>顺序处理；不要盲目开线程池</td><td>共享原子模型与推理锁，并行通常只是争锁</td></tr>
+    <tr><td>本地小模型并发</td><td>顺序处理；不要盲目开线程池</td><td>共享原子模型与推理锁，并行通常只是争锁；4.5 的 Basic OCR 双窗口由运行时按设备与内存自动调度（<code>MINERU_MAX_CONCURRENT_WINDOWS</code>），不需要调用方额外并发</td></tr>
     <tr><td>远程 VLM 并发</td><td><code>parse_batch_async</code> 或自有异步池</td><td><code>max_concurrency</code> 控制上游请求并发</td></tr>
     <tr><td>重试</td><td>只重试 <code>remote_timeout</code> / <code>remote_unreachable</code> / 引擎暂时不可用</td><td><code>invalid_request_error</code> 重试不会变好</td></tr>
     <tr><td>幂等</td><td>用内容 sha256 + 档位 + 页范围命名输出</td><td>重复运行不产生半成品或覆盖不同来源</td></tr>
@@ -309,7 +309,7 @@ ls pipeline_output/results/*/markdown.md | wc -l
 
 # 核对结果包完整性：每份都应同时有 md + middle_json + structured_content + images
 find pipeline_output/results -maxdepth 2 -type f | head -20</code></pre>
-<p class="small">如果首次运行下载模型，先 <code>mineru-kit models download --tier standard</code>；离线环境把 <code>MINERU_MODEL_SOURCE=local</code> 并准备好本地模型目录。</p>
+<p class="small">如果首次运行下载模型，先 <code>mineru-kit models download --tier standard</code>（4.5 会下载独立的 <code>MinerU-4.5_models_torch</code>/<code>_onnx</code> 包，Basic 约 433 MB ONNX / 412 MB Torch；旧 4.x 目录保留不受影响）；离线环境把 <code>MINERU_MODEL_SOURCE=local</code> 并准备好本地模型目录，用 <code>mineru-kit models verify</code> 复核 SHA-256。</p>
 
 <h2 id="quiz">9. 检索练习</h2>
 
@@ -385,7 +385,7 @@ find pipeline_output/results -maxdepth 2 -type f | head -20</code></pre>
 <ul>
   <li><strong>首选：</strong><a href="../../../next/sdk/parser.md">docs/next/sdk/parser.md</a> 与 <a href="../../../next/sdk/parse-result.md">parse-result.md</a> — 公开 SDK 契约。</li>
   <li>配合阅读：<a href="../../../../mineru/render/_internal/content_list/v1.py">render/_internal/content_list/v1.py</a>（字段与 bbox）、<a href="../../../../mineru/parser/base.py">parser/base.py</a>（save/to_dict）。</li>
-  <li>数据格式：<a href="../../../next/page-naming.md">page-naming.md</a>、<a href="../../../next/page-ranges.md">page-ranges.md</a>。</li>
+  <li>数据格式：<a href="../../../next/page-naming.md">page-naming.md</a>、<a href="../../../next/page-ranges.md">page-ranges.md</a>、<a href="../../../en/reference/output_files.md">output_files.md</a>（WebP 切图与 LaTeX 转 PNG 规则）。</li>
 </ul>
 
 <div class="callout">
@@ -398,7 +398,7 @@ find pipeline_output/results -maxdepth 2 -type f | head -20</code></pre>
   <a class="next" href="0015-small-image-ocr-extension.html">课程 15 · 小图 OCR：从 Layout 盲区到专用 API →</a>
 </nav>
 
-<p class="footer">MinerU 4.4.4 · 课程 14 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.4 · 课程 14 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

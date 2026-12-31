@@ -108,6 +108,7 @@ return "llama-cpp"
 <div class="callout">
   <strong>设备决策只做一次：</strong><code>model.onnx_device=auto</code> 下，确认独显的总显存四舍五入后至少 6 GB 才直接用 GPU；不足或无法读取直接 CPU（不下载校准模型、不再试集显）。自动 tier、llama.cpp 自动模式与默认小模型加载共享 <code>resolve_runtime_device()</code> 的进程快照；配置改写不影响当前进程，改默认设备要重启。
 </div>
+<p class="small">（4.5）ONNX 运行时在 Windows x64 改为 <code>onnxruntime-windowsml</code>，所有平台都安装 <code>onnxruntime-ep-webgpu&gt;=0.6.0</code>；Windows 仍用 DirectML 选卡，正文/表格/印章检测优先同卡 WebGPU，Linux 走 Vulkan WebGPU。表格结构模型（UNet / LynxTSR / 合并头）始终走 ONNX Runtime 并优先 CUDA EP（<code>MINERU_TABLE_DEVICE=cpu</code> 可跳过）；正文检测按设备选 PP-OCRv6 Tiny Det（CPU）或 Small Det（GPU），表格检测始终 Small Det。WebUI 已拆为独立 <code>mineru-webui</code> 包，基础包不再包含 Gradio。</p>
 
 <h2 id="defaults">4. 默认选择规则</h2>
 <table>
@@ -189,7 +190,7 @@ return "llama-cpp"
   <a class="next" href="0003-pdf-pipeline-stages.html">课程 03 · PDF 流水线：窗口内的阶段与回退 →</a>
 </nav>
 
-<p class="footer">MinerU 4.4.4 · 课程 02 · 参考：<a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.4 · 课程 02 · 参考：<a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

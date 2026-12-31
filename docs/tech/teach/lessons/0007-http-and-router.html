@@ -76,6 +76,7 @@ docx    → document.docx（单格式时直接返回该文件）
 html    → document.html（图片内嵌）
 latex   → document.tex
 多格式  → result.zip（default/latex 附 images/ 目录）</code></pre>
+<p class="small">（4.5）解析生成的切图统一为有损 WebP（<code>quality=90, method=0</code>）；Tasks/WebUI 的 LaTeX 包会把引用的 WebP 转成 PNG 并同步更新 <code>.tex</code>，同时请求 default 与 LaTeX 时压缩包内可能保留两种素材，Markdown/Middle JSON 仍引用 WebP。文件命名使用源文档零基页号与父块 <code>type/index</code>（如 <code>page_1_image_3.webp</code>），裁页不会重新编号；消费者应跟随文档中的实际路径，不要按旧扩展名拼接。</p>
 
 <h2 id="runtime">5. 运行边界（4.3）</h2>
 <ul>
@@ -94,6 +95,7 @@ latex   → document.tex
     <tr><td>Router</td><td><code>mineru-kit router</code></td><td>worker 发现/认证/调度、公共 ID 映射、源缓存与结果租约；对外仍是 Tasks 协议</td></tr>
   </tbody>
 </table>
+<p class="small">（4.5）WebUI 实现与 Gradio 依赖从核心包拆出到独立分发包 <code>mineru-webui</code>（源码在 <code>webui/mineru_webui/</code>）：基础包仍保留 <code>mineru-webui</code> 命令入口，但启动界面需安装与核心同版本的 <code>mineru[webui]</code>（或 <code>mineru[all]</code>）；自定义宿主改为从 <code>mineru_webui</code> 导入 <code>build_gradio_app</code> / <code>preview_assets_route</code>，挂载时把 <code>preview_assets_route()</code> 传入 <code>app_kwargs={"routes": [...]}</code>。WebUI 新增离线 Office 预览，并继续只通过 V1 Tasks 与 <code>/v1/files</code> 工作，不直接读 <code>/file_parse</code> 或 <code>/tasks</code>。</p>
 <p class="small">file-parse 先持久化源文件与 <code>request_id</code>，再创建/上传/等待上游 Tasks；等待超时可继续查询；客户端断连不自动取消。</p>
 <p class="small">（4.4）Router 韧性修复：任务租约刷新现在带<strong>读期限</strong>（慢响应不再无限挂住）；刷新路径避免 <strong>httpx 连接池耗尽</strong>，健康探测与租约刷新<strong>相互隔离</strong>，单个 worker 的探测故障不会拖垮全局调度。排障见课程 17 的故障速查。</p>
 
@@ -159,7 +161,7 @@ latex   → document.tex
   <a class="next" href="0008-extend-safely.html">课程 08 · 安全扩展清单 →</a>
 </nav>
 
-<p class="footer">MinerU 4.4.4 · 课程 07 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.4 · 课程 07 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

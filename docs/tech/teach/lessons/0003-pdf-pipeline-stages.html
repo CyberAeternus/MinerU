@@ -37,23 +37,26 @@
 <h2 id="stages">2. 阶段顺序</h2>
 
 <div class="flow">
-  <div class="node dark"><strong>窗口准备</strong>渲染页面图 → 小模型 layout → 表格方向检测 → 原生表格优先</div>
+  <div class="node dark"><strong>窗口准备</strong>渲染页面图 → 小模型 layout（PP-DocLayoutV4）→ OCR 页自动矫正 → 表格方向检测 → 原生表格优先</div>
   <div class="arrow-v"></div>
   <div class="node accent"><strong>推理（按档位分叉）</strong>flash：OCR；medium：MFR/表格/OCR；high/xhigh：VLM 抽取 + 行内切片识别</div>
   <div class="arrow-v"></div>
   <div class="node"><strong>正文回填</strong>PDF 文本层优先 → OCR 补齐 → 行级元数据 → 公式编号合并</div>
   <div class="arrow-v"></div>
-  <div class="node"><strong>收尾</strong>印章 OCR（medium/high）→ 视觉块裁图 → 释放窗口资源</div>
+  <div class="node"><strong>收尾</strong>印章 OCR（medium/high）→ 视觉块裁图（WebP）→ 释放窗口资源</div>
 </div>
 
-<h2 id="layout">3. 布局分析</h2>
+<h2 id="layout">3. 布局分析与页面矫正</h2>
 <ul>
-  <li>模型：PP-DocLayoutV2（Torch 或 ONNX），一次处理整窗。</li>
-  <li>输出每块的 <code>label</code>、<code>bbox</code>、<code>score</code>；label 与内部块类型的映射是<strong>显式表</strong>（<code>VLM_LAYOUT_LABEL_MAP</code>）。</li>
+  <li>模型：<strong>PP-DocLayoutV4</strong>（Torch 或 ONNX），一次处理整窗；按四角外接矩形与双头阅读顺序解码（<code>model/layout/reading_order.py</code>）。</li>
+  <li>输出每块的 <code>label</code>、<code>bbox</code>、<code>score</code>；label 与内部块类型的映射是<strong>显式表</strong>，V4 新增/细分了 footnote、seal、vision_footnote 等标签。</li>
   <li>layout 结果还要经过标题拆分、表格方向检测、原生表格优先，才会成为最终块。</li>
 </ul>
 <div class="callout">
-  <strong>Flash TXT 的逐页版面回落（4.3）：</strong>Flash 文本模式默认使用 DocVortex 原生 PDF 模型；DocVortex 会给每页一个版面伪置信度。MinerU 只在分数 <strong>小于 1 且严格小于阈值</strong>时对该页额外运行 PP-DocLayoutV2，满分页始终保留原生版面。阈值来自 <code>flash.layout_confidence_threshold</code>（默认 <code>0.90</code>，范围 0–1），环境变量 <code>MINERU_FLASH_LAYOUT_CONFIDENCE_THRESHOLD</code> 优先；调高会纳入更多结构冲突页。
+  <strong>Flash TXT 的逐页版面回落（4.3，4.5 模型换代）：</strong>Flash 文本模式默认使用 DocVortex 原生 PDF 模型；DocVortex 会给每页一个版面伪置信度。MinerU 只在分数 <strong>小于 1 且严格小于阈值</strong>时对该页额外运行 <strong>PP-DocLayoutV4</strong>，满分页始终保留原生版面。阈值来自 <code>flash.layout_confidence_threshold</code>（默认 <code>0.90</code>，范围 0–1），环境变量 <code>MINERU_FLASH_LAYOUT_CONFIDENCE_THRESHOLD</code> 优先；调高会纳入更多结构冲突页。
+</div>
+<div class="callout">
+  <strong>（4.5）OCR 页自动矫正：</strong>OCR 模式默认在布局预测后对整页执行旋转、倾斜、剪切与透视矫正（<code>backend/analysis/pdf/rectify.py</code>）；无法安全使用联合变换时保留无损直角旋转。后续 OCR、版面框和正文坐标都以矫正页为准，因此<strong>不能再拿原文像素坐标直接套块 bbox</strong>。回到原文标框时读取 Middle JSON 的 <code>extensions.mineru_source_transforms</code>：键为原文零基页号字符串，值为 3×3 逆变换矩阵，将矫正页归一化点左乘矩阵再除以第三分量即可映射回原页显示方向（矩形投影四角后取外接框）。WebUI 与 Doclib 截图自动完成映射。默认开启，可用 <code>model.page_rectification=false</code> 或环境变量 <code>MINERU_MODEL_PAGE_RECTIFICATION=false</code> 关闭；Advanced 在联合矫正页复用 V4 版面，但仍保留 <code>tier="advanced"</code> 与实际图片分析设置。
 </div>
 
 <h2 id="native-text">4. 原生文本 vs OCR</h2>
@@ -87,11 +90,12 @@ def _build_ocr_det_type_and_mfr_enable(parse_mode, effort):
 <table>
   <thead><tr><th>档位</th><th>OCR det</th><th>OCR rec</th><th>MFR</th><th>表格</th><th>VLM</th></tr></thead>
   <tbody>
-    <tr><td>basic (medium)</td><td>✅ 正文块</td><td>✅（ocr 模式）</td><td>✅</td><td>✅ 分类 + 批量</td><td>❌</td></tr>
+    <tr><td>basic (medium)</td><td>✅ 正文块</td><td>✅（ocr 模式）</td><td>✅ Plus-M Lite</td><td>✅ 表线/文字证据选择 UNet 或 LynxTSR</td><td>❌</td></tr>
     <tr><td>standard (high)</td><td>✅</td><td>VLM</td><td>局部回退</td><td>✅（原生优先）</td><td>✅ 单步</td></tr>
     <tr><td>advanced (xhigh)</td><td>✅</td><td>VLM</td><td>局部回退</td><td>✅（原生优先）</td><td>✅ 两步 + 图片分析</td></tr>
   </tbody>
 </table>
+<p class="small">（4.5）MFR 默认改为 <strong>PP-FormulaNet Plus-M Lite（R4）</strong>，ONNX 每批最多 8 张公式图、GPU 编码并按厂商选择 GPU/CPU 解码。表格结构模型（UNet、LynxTSR 切分与合并头）始终走 ONNX Runtime，优先 CUDA EP 并关闭 TF32；<code>MINERU_TABLE_DEVICE=cpu</code> 可跳过表格 CUDA。查询与解析前的页图准备还受两个（4.5）开关影响：<code>MINERU_MAX_CONCURRENT_WINDOWS</code>（Basic OCR 默认在受支持 GPU 上允许两窗，设为 <code>1</code> 关闭）与 <code>MINERU_LONG_PAGE_PAGINATION</code>（长页/长图/宽幅折页分页，<code>off</code> 关闭）。</p>
 
 <h2 id="inline">6. 行内公式的 VLM 切片与回退</h2>
 <p>Standard/Advanced 的文本模式中，表外行内公式切片交给 VLM 文本识别（<code>batch_recognize_text</code>）；失败处理有严格分级：</p>
@@ -115,10 +119,11 @@ def raise_unrecoverable_text_error(error: Exception) -> None:
 
 <h2 id="rest">7. 其余阶段</h2>
 <ul>
-  <li><strong>印章</strong>：medium/high 用独立印章 OCR 模型；xhigh 由 VLM 结果补图片容器。</li>
-  <li><strong>视觉素材</strong>：<code>_attach_visual_block_images</code> 按块 bbox 裁剪页面图挂到 image/table/chart/equation 块。</li>
-  <li><strong>公式编号</strong>：编号块合并进相邻公式块（<code>optimize_hybrid_formula_number_blocks</code>），保证裁图包含编号区域。</li>
-  <li><strong>表格</strong>：basic 走“分类 → 无线批量 → 有线单表”；standard/advanced 文本模式先尝试 PDF 原生表格，复杂表回退模型。</li>
+  <li><strong>印章（4.5.3）</strong>：medium/high 用独立 PP-OCRv4 印章 OCR 模型；xhigh 由 VLM 结果补图片容器。检测到位于表格内或跨越表边的印章时，MinerU 单独输出印章原裁图与印章文字，并在可区分红墨时淡化红墨，避免印章文字混入单元格或遮住表格线。</li>
+  <li><strong>视觉素材（4.5）</strong>：<code>_attach_visual_block_images</code> 按块 bbox 裁剪页面图挂到 image/table/chart/equation 块；所有解析切图统一输出有损 WebP（<code>quality=90, method=0</code>），Tasks/WebUI 的 LaTeX 导出再把引用的 WebP 转成 PNG 并同步更新 <code>.tex</code>。段内小图能够可靠定位插入点时，后处理在正文中生成 <code>[IMG-1]</code> 页内链接（<code>backend/postprocess/inline_images.py</code>），每页从 1 重新编号。</li>
+  <li><strong>公式编号</strong>：编号块合并进相邻公式块（<code>optimize_hybrid_formula_number_blocks</code>），保证裁图包含编号区域；4.5.1–4.5.3 还修复了 LaTeX 环境截断补全、嵌套顺序与 <code>align</code>/<code>align*</code> 区分。</li>
+  <li><strong>表格（4.5）</strong>：basic 用表线与文字布局在 <strong>UNet</strong> 和 <strong>LynxTSR</strong> 之间自动选结构模型，跨页表格可在页窗内并行 OCR 与结构识别，印章不再阻断跨页合并；standard/advanced 文本模式先尝试 PDF 原生表格，复杂表回退模型。4.5.1 还在 Advanced 文本层/OCR 中加入标题可见性位置校验、正文下半区脚注恢复，并保留 VLM 表格结构。</li>
+  <li><strong>宽幅图片（4.5）</strong>：自动分页检出至少三个独立折面时按从左到右拆分（<code>axis="x"</code>，仅栏间留白或单条中缝时保持整页）；Standard OCR 对明显缩小的宽幅单图优先从验证过的整页原图裁取小正文框，保留版面与页码，已纠偏、无法确认原图坐标或超过像素预算时仍用渲染图。</li>
 </ul>
 
 <h2 id="quiz">8. 检索练习</h2>
@@ -183,7 +188,7 @@ def raise_unrecoverable_text_error(error: Exception) -> None:
   <a class="next" href="0004-results-and-rendering.html">课程 04 · 结果协议与九种渲染 →</a>
 </nav>
 
-<p class="footer">MinerU 4.4.4 · 课程 03 · 参考：<a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.4 · 课程 03 · 参考：<a href="../reference/tier-matrix.html">档位矩阵</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

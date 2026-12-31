@@ -62,6 +62,13 @@
     <tr><td>服务 503 但进程还在</td><td>引擎健康探测</td><td><code>engine_dead</code> 锁存或 <code>engine_unavailable</code> 暂时不可用</td></tr>
     <tr><td>Doclib 读取报错</td><td>缓存状态</td><td><code>list parses</code> 查批次状态与档位</td></tr>
     <tr><td>搜索搜不到</td><td>FTS 更新门槛</td><td>内容只在质量档位后建索引；flash 片段不足以回答</td></tr>
+    <tr><td>（4.5）OCR 页标框偏移 / WebUI 叠层与原文对不上</td><td>是否开启了页面矫正、是否按 <code>extensions.mineru_source_transforms</code> 回算</td><td>块坐标是矫正页坐标；用逆矩阵投影四角再映射回原页（WebUI/Doclib 已自动处理）。需要原坐标时设 <code>MINERU_MODEL_PAGE_RECTIFICATION=false</code> 复测</td></tr>
+    <tr><td>（4.5）读到 <code>.webp</code> 图片 / LaTeX 缺图</td><td>是否仍按旧扩展名拼接路径</td><td>跟随 Markdown/JSON 中的实际路径；LaTeX 包会把 WebP 转 PNG 并更新 <code>.tex</code>，不要混用原 WebP 路径</td></tr>
+    <tr><td>（4.5）Basic 显存/内存升高或并发窗口互相拖慢</td><td><code>MINERU_MAX_CONCURRENT_WINDOWS</code></td><td>默认 <code>auto</code> 在受支持 GPU 上允许两窗，内存不足时自动退回单窗；可设 <code>1</code> 关闭双窗口，CPU 始终单窗</td></tr>
+    <tr><td>（4.5）Basic 表格结构错乱或印章文字混入单元格</td><td>表格模型路由与印章分离</td><td>Basic 依据表线与文字布局选择 UNet/LynxTSR；4.5.3 单独输出印章裁图并淡化红墨。确认 <code>MINERU_TABLE_DEVICE</code> 与实际 EP，必要时用 OCR 档位复核</td></tr>
+    <tr><td>（4.5）Doclib 搜索新文档中文/标题/作者无结果</td><td>FTS v5 迁移与 <code>fts_rebuild_queue</code></td><td>升级启动会分批重建索引；查询词尾可用 <code>*</code> 做前缀匹配；等待迁移完成或有残缺缓存时恢复后重试</td></tr>
+    <tr><td>（4.5.4）Doclib 监听中断后漏文件或同一新文件被注册两次</td><td>watcher 重连与原子登记</td><td>已修复：watcher 出错后重连并重扫一次；文件哈希与初始解析任务原子提交。升级后重启 Doclib</td></tr>
+    <tr><td>（4.5）Windows x64 ONNX 启动警告/初始化慢</td><td><code>onnxruntime-windowsml</code> 与 DirectML/WebGPU 初始化</td><td>Windows 由 DirectML 选卡、检测优先 WebGPU 再 DirectML 再 CPU；Intel DirectML 慢启动可能把 ≥100 MiB shader 缓存改名为 <code>*.mineru.bak</code> 后重试一次；看日志中的 provider 回退原因</td></tr>
   </tbody>
 </table>
 
@@ -80,6 +87,8 @@
   <li>环境快照：<code>mineru-kit hardware info</code>（只读，不发错）。</li>
   <li>（4.4）PDF unicode map 可恢复错误不再淹没日志：<code>pypdf</code> xref 与 <code>fontTools</code> 的可恢复告警已降噪；真正的 unicode map 错误会把对应文本段<strong>路由到后置 OCR</strong>（<code>flash_unicode_repair.py</code>），看到该页文本由 OCR 补出属于预期行为，不是回退失败。</li>
   <li>（4.4）分页相关日志：长页拆分会记录结构与回退原因；计划附件身份不一致时读取路径报 <code>stale_cache</code>，先看 <code>doclib.log</code> 中分页计划摘要是否变化。</li>
+  <li>（4.5）新增阶段/排障线索：<code>pdf.geometry</code>（矫正页逆变换汇总）、<code>pdf.seals</code>（印章检测）、<code>pdf.inline_mfr_fallback</code>（行内公式回退）；页面矫正日志会记录直角旋转或 homography 路径与是否联合矫正；窗口调度日志会显示 Basic 双窗口的分配与内存回退；模型下载/校验日志区分“文件类型与大小检查”（启动/`models show`）与 SHA-256 校验（<code>models verify</code>）。</li>
+  <li>（4.5.2）CLI 列表/状态表在管道或重定向输出时会保留完整路径并去掉行尾空格，<code>--json</code> 保持不变；终端里的左截断路径只是显示层，不要拿截断文本当真实路径。</li>
 </ul>
 
 <h2 id="quiz">4. 检索练习</h2>
@@ -145,7 +154,7 @@
   <a class="next" href="0010-finetune-overview.html">课程 10 · 微调总览：VLM 在哪里、能改什么 →</a>
 </nav>
 
-<p class="footer">MinerU 4.4.4 · 课程 09 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
+<p class="footer">MinerU 4.5.4 · 课程 09 · 参考：<a href="../reference/commands.html">命令速查</a> · <a href="../reference/glossary.html">术语表</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

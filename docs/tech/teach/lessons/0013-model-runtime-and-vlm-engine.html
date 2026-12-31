@@ -83,7 +83,7 @@ def get_vlm_predictor(vlm_config: VlmConfig | None = None) -> tuple[VlmPredictor
 <table>
   <thead><tr><th>层</th><th>负责什么</th><th>单例 / 入口</th><th>典型资源</th></tr></thead>
   <tbody>
-    <tr><td>小模型原子模型</td><td>layout、OCR det/rec、MFR、表格结构/分类、印章</td><td><code>AtomModelSingleton</code>（<code>model/runtime/hybrid.py</code>）</td><td>ONNX Session / Torch 模型 / 权重文件</td></tr>
+    <tr><td>小模型原子模型</td><td>layout（PP-DocLayoutV4）、OCR det/rec（正文按设备 Tiny/Small Det + Small Rec）、MFR（Plus-M Lite）、表格结构（UNet / LynxTSR）、印章（PP-OCRv4）</td><td><code>AtomModelSingleton</code>（<code>model/runtime/hybrid.py</code>）</td><td>ONNX Session / Torch 模型 / 权重文件</td></tr>
     <tr><td>Hybrid 本地上下文</td><td>窗口准备/收尾需要的小模型集合与设备锁</td><td><code>HybridLocalModelContextSingleton</code></td><td>设备、原子模型、<code>local_model_stage</code></td></tr>
     <tr><td>VLM 预测器</td><td>standard/advanced 的块级抽取与文本识别</td><td><code>ModelSingleton</code>（<code>model/vlm/runtime.py</code>）</td><td>llama.cpp / vLLM / LMDeploy / MLX / HTTP 客户端</td></tr>
   </tbody>
@@ -174,6 +174,17 @@ paths={
 if backend not in ["http-client", "llama-cpp-engine"] and not model_path:
     model_path = str(MINERU_2_5_PRO_2605_1_2B.ensure())</code></pre>
 <p class="small">显式 <code>model_path</code> 为空时使用注册仓库；换成微调权重时，走课程 12 的三条路径之一。</p>
+<h3 id="bundles-45">6.1 4.5 模型包、设备与公式解码</h3>
+<table>
+  <thead><tr><th>项</th><th>4.5 变化</th></tr></thead>
+  <tbody>
+    <tr><td>小模型仓库</td><td>改为 <code>MinerU-4.5_models_torch</code> / <code>MinerU-4.5_models_onnx</code>（两者均可从 HF/ModelScope 获取，文件逐字节一致）；保留 <code>model.base_dir</code> 即可独立下载，旧 4.x 目录不变、不读取。<code>MFR/pp_formulanet_plus_m_lite/</code> 是默认公式目录。</td></tr>
+    <tr><td>Basic 包体积</td><td>ONNX 约 433 MB、Torch 约 412 MB（约为 4.4 的一半）；4.5.0 起 Plus-M Lite 为默认公式模型，Torch 四文件约 170 MB（含主权重与 <code>plus_m_draft.safetensors</code>），ONNX 只要 <code>graphs.zip</code> + <code>weights.data</code>（约 202 MB，加载时从压缩包读图，不生成 FP16 派生缓存）；旧 <code>.derived/mfr/</code> 不再读取或创建。</td></tr>
+    <tr><td>就绪与校验</td><td>启动、托管服务预检与 <code>models show</code> 只检查已发布文件的类型与大小；怀疑损坏时用 <code>models verify</code> 只读检查随包清单的 SHA-256，再用 <code>models download</code> 补齐缺失/损坏文件（逐个原子发布、支持续传）；两条命令都不检查本地派生缓存。</td></tr>
+    <tr><td>设备选型</td><td>Windows x64 改用 <code>onnxruntime-windowsml</code>，<code>onnxruntime-ep-webgpu&gt;=0.6.0</code> 全平台安装；Windows 仍由 DirectML 选卡，正文/表格/印章检测优先同卡 WebGPU→DirectML→CPU；Linux 用 Vulkan WebGPU 并保留 Intel 架构白名单。正文检测 CPU 用 PP-OCRv6 Tiny Det、GPU 用 Small Det；表格检测始终 Small Det；表格结构模型（UNet/LynxTSR/合并头）始终走 ONNX Runtime，优先 CUDA EP 且关闭 TF32（<code>MINERU_TABLE_DEVICE=cpu</code> 可跳过）。</td></tr>
+    <tr><td>Plus-M 解码</td><td>ONNX 按原图面积排序、每批最多 8 张公式图；选中 GPU 时完整批与尾批都在 GPU 编码，NVIDIA 解码在 GPU、Intel/AMD 在 CPU；Torch CPU FP32、MPS/CUDA FP16，CUDA 512 步段可捕获 CUDA Graph（Basic 双窗同时活跃时新段跳过录图）。旧散件与旧公式权重不会自动删除。</td></tr>
+  </tbody>
+</table>
 
 <h2 id="remote">7. 远程 VLM 与 <code>vlm-server</code></h2>
 <pre><code># 本机起一个 OpenAI 兼容推理服务（vLLM / LMDeploy / llama.cpp / MLX）
@@ -206,6 +217,8 @@ result = parse("report.pdf", vlm_config=VlmConfig(
   <li>进程退出、服务重启或显式更换引擎后，旧缓存不会跨进程复用。</li>
   <li><strong>引擎健康（4.3）</strong>：解析服务每 5 秒探测本应用已创建的 LMDeploy 运行时，单次探测 5 秒、后端最多一个在途探测；探测不会初始化惰性模型或为 Flash 下载 VLM。确认死亡后锁存 <code>engine_dead</code>，健康/能力/新任务入口返回 503；超时或暂时不可用返回 <code>engine_unavailable</code>，恢复后解除。同一运行时实例的所有 owner 都收到失效状态，缓存命中不能继续交付死亡实例；原实例不会在同一次请求中重建或降级。</li>
   <li><strong>设备快照（4.3）</strong>：自动 tier、llama.cpp 自动模式与默认小模型加载统一调用 <code>resolve_runtime_device()</code>，首次选型后固定本进程的后端、CPU/GPU 模式与具体设备；修改配置或环境不会创建第二份决策，换默认设备需新进程。</li>
+  <li><strong>Basic 双窗口（4.5）</strong>：<code>model/runtime/execution.py</code> 按进程内实际运行设备管理 Basic PDF OCR 的窗口名额；<code>MINERU_MAX_CONCURRENT_WINDOWS=auto</code> 在 Windows/Linux 选中 NVIDIA 或 AMD GPU、或 macOS 选中 Torch MPS（需 ≥16 GiB 统一内存）时允许两窗，内存不足自动退回单窗，CPU 保持原调度；<code>1</code> 关闭、<code>2</code> 显式允许。单份长文档与多个任务共用同一设备的两个名额；VLM 请求并发（<code>max_concurrency</code>）独立。跨引擎/跨会话推理仍需遵守各自执行锁（WebGPU 进程级锁、MPS 共享锁等）。</li>
+  <li><strong>Intel DirectML 慢启动恢复（4.5）</strong>：Windows 自动校准中若 Intel DirectML 会话启动慢，检查 worker 读取的 shader 缓存；≥100 MiB 且满足恢复条件时把缓存重命名为 <code>&lt;原文件名&gt;.mineru.bak</code> 并重试一次，两次共用 15 秒预算。其他程序下次使用该缓存会重新编译 shader。</li>
 </ul>
 <pre><code># 每份文档一个 document scope：模型缓存仍留在进程内
 from mineru.model.runtime.ownership import runtime_document_scope
@@ -228,6 +241,11 @@ with runtime_document_scope():
     <tr><td>并发上不去</td><td><code>max_concurrency</code> 与上游 batch</td><td>两者独立；按显存与输出长度调</td></tr>
     <tr><td>（4.4）版面框在小页/长图上位置偏移</td><td>Torch 与 ONNX 的缩放路径是否一致</td><td>4.4 已统一为 Pillow Lanczos；升级后复测，仍有偏移则查输入尺寸</td></tr>
     <tr><td>（4.4）离线环境启动时尝试访问 Hugging Face hub</td><td>PP-DocLayoutV2 的 hub kernels 加载</td><td>4.4 已默认关闭 transformers hub kernels；确认插件版本与缓存完整</td></tr>
+    <tr><td>（4.4.6）Apple Silicon 上 PP-OCRv6 文字检测首轮很慢或报 MPS 错误</td><td><code>torch</code> 是否 <code>&gt;=2.14</code>、检测器是否走 <code>det_mps</code> 内核</td><td>macOS arm64 升级 <code>torch&gt;=2.14.0</code> 后启用形状无关的 Metal 卷积内核（BN 折叠、避免逐尺寸 pad/pool 图）；低于 2.14 时 PP-OCRv6 检测器自动保留 CPU 路径，其他设备不受影响</td></tr>
+    <tr><td>（4.5）升级后找不到公式模型 / 仍想用旧 4.x 目录</td><td>模型仓库名与清单</td><td>4.5 独立下载 <code>MinerU-4.5_models_torch</code>/<code>_onnx</code>；保留旧目录不动，执行 <code>mineru-kit models download --tier basic</code>（Standard/Advanced 用 <code>--tier standard</code>）；已有早期 4.5 资源时补齐 <code>MFR/pp_formulanet_plus_m_lite/</code>（ONNX 为 <code>graphs.zip</code>+<code>weights.data</code>）</td></tr>
+    <tr><td>（4.5）模型校验报文件缺失/内容损坏</td><td>大小检查 vs SHA-256 检查</td><td>启动/<code>models show</code> 只查类型与大小；用 <code>models verify</code> 复核 SHA-256，再 <code>models download</code> 修复；离线部署需完整复制对应后端的 R4 目录</td></tr>
+    <tr><td>（4.5）表格结构没走 CUDA / Intel 公式解码很慢</td><td><code>MINERU_TABLE_DEVICE</code>、CUDA EP 是否加载、Plus-M 解码厂商策略</td><td>表格结构固定 ONNX Runtime，可用 CUDA EP 时优先并关闭 TF32；<code>cpu</code> 会主动跳过。Plus-M GPU 编码，NVIDIA 解码在 GPU、Intel/AMD 解码在 CPU，属预期</td></tr>
+    <tr><td>（4.5）Basic 双窗导致显存/内存压力或互相等待</td><td><code>MINERU_MAX_CONCURRENT_WINDOWS</code>、实际后端与可用内存</td><td>设 <code>1</code> 关闭双窗口；MPS 双窗需 ≥16 GiB 统一内存；确认没有静默回退到 CPU，内存不足会退回单窗</td></tr>
   </tbody>
 </table>
 <pre><code>mineru-kit models show                 # 有效后端、VLM 引擎、仓库状态
@@ -279,6 +297,8 @@ MINERU_LOG_LEVEL=debug mineru-kit parse sample.pdf -o out.md --tier standard</co
   <li>在 <code>mineru/model/vlm/selector.py</code> 找出“Linux 且装了 vLLM 优先”的那一行，并解释为什么 CPU 永远选 llama.cpp。</li>
   <li>在 <code>mineru/model/vlm/runtime.py</code> 找到 <code>llama-cpp-engine</code> 分支，写出两个必需权重文件名。</li>
   <li>用 <code>mineru-kit vlm-server --engine llama-cpp</code> 起服务，把 <code>server_url</code> 指向它，解析一份 PDF；在服务日志中确认请求到达。</li>
+  <li>（4.5）阅读 <code>mineru/model/runtime/execution.py</code>，说出 <code>auto</code>/<code>1</code>/<code>2</code> 三个取值的调度差异与 MPS 16 GiB 条件。</li>
+  <li>（4.5）在 <code>mineru/model/mfr/plus_m_lite.py</code> 与 <code>onnx_graph.py</code> 找到 R4 文件约定，并说明为什么 ONNX 不再生成旧 <code>.derived/mfr/</code> 缓存。</li>
 </ol>
 
 <h2 id="review">12. 本课小结</h2>
@@ -296,7 +316,7 @@ MINERU_LOG_LEVEL=debug mineru-kit parse sample.pdf -o out.md --tier standard</co
 <ul>
   <li><strong>首选：</strong><a href="../../../../mineru/model/vlm/runtime.py">mineru/model/vlm/runtime.py</a> — 缓存、构造、关闭、异步运行时的唯一事实来源。</li>
   <li>配合阅读：<a href="../../../../mineru/model/vlm/client.py">client.py</a>、<a href="../../../../mineru/model/vlm/selector.py">selector.py</a>、<a href="../../../../mineru/model/vlm/contracts.py">contracts.py</a>。</li>
-  <li>部署语义：<a href="../../../next/model-assets.md">docs/next/model-assets.md</a>、<a href="../../../next/cli/mineru-kit-vlm-server.md">mineru-kit vlm-server</a>、<a href="../../../next/cli/mineru-kit-api-server.md">mineru-kit api-server</a>。</li>
+  <li>部署语义：<a href="../../../next/model-assets.md">docs/next/model-assets.md</a>、<a href="../../../next/onnx-device.md">docs/next/onnx-device.md</a>、<a href="../../../next/cli/mineru-kit-vlm-server.md">mineru-kit vlm-server</a>、<a href="../../../next/cli/mineru-kit-api-server.md">mineru-kit api-server</a>。</li>
 </ul>
 
 <div class="callout">
@@ -309,7 +329,7 @@ MINERU_LOG_LEVEL=debug mineru-kit parse sample.pdf -o out.md --tier standard</co
   <a class="next" href="0014-batch-pipeline-and-field-extraction.html">课程 14 · 批量流水线与字段提取 →</a>
 </nav>
 
-<p class="footer">MinerU 4.4.4 · 课程 13 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
+<p class="footer">MinerU 4.5.4 · 课程 13 · 参考：<a href="../reference/architecture-map.html">架构地图</a> · <a href="../reference/glossary.html">术语表</a> · <a href="../reference/commands.html">命令速查</a></p>
 
 </div>
 <script src="../assets/quiz.js"></script>

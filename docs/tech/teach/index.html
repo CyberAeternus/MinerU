@@ -25,7 +25,7 @@
 
 <p class="eyebrow">Teaching workspace</p>
 <h1>MinerU 4.x 学习工作区</h1>
-<p class="lede">目标：理解 MinerU 4.4.4 的架构与源码，能够安全地扩展这个 fork，并把解析能力交付成可评测、可部署的服务。课程按“先追踪、再决策、再做改动、最后验收上线”的顺序推进。</p>
+<p class="lede">目标：理解 MinerU 4.5.4 的架构与源码，能够安全地扩展这个 fork，并把解析能力交付成可评测、可部署的服务。课程按“先追踪、再决策、再做改动、最后验收上线”的顺序推进。</p>
 
 <div class="grid-2">
   <div class="callout">
@@ -47,11 +47,11 @@
 </div>
 
 <div class="callout">
-  <strong>本版补充：</strong>在原 12 课基础上新增 5 课——模型运行时与 VLM 引擎（13）、批量流水线与字段提取（14）、小图 OCR 扩展（15）、微调验收与量化（16）、部署与运维（17）；并新增<a href="reference/study-plan.html">学习路线与自检</a>、<a href="reference/faq.html">常见问题</a>、<a href="reference/env-setup.html">环境准备</a>、<a href="reference/git-network.html">Git 网络</a>。
+  <strong>本版补充：</strong>在原 12 课基础上新增 8 课——模型运行时与 VLM 引擎（13）、批量流水线与字段提取（14）、小图 OCR 扩展（15）、微调验收与量化（16）、部署与运维（17），以及 Python 基础补充课（18–20：语法、导入与包结构、pyproject 与目录布局）；并新增<a href="reference/study-plan.html">学习路线与自检</a>、<a href="reference/faq.html">常见问题</a>、<a href="reference/env-setup.html">环境准备</a>、<a href="reference/git-network.html">Git 网络</a>、<a href="reference/python-syntax.html">Python 语法速查</a>、<a href="reference/project-layout.html">项目布局速查</a>。
 </div>
 
 <div class="callout">
-  <strong>4.4.0 同步：</strong>课程已按上游 4.4.4 刷新。重点变化：长页与长图<b>分页解析</b>（DocVortex 0.8.x 分页模块、冻结分页计划、<code>coordinate_page_count</code> 与 <code>stale_cache</code>，详见课程 05/15）；PDF unicode map 错误文本段路由到后置 OCR；MFR 公式左右定界符修复；PP-DocLayoutV2 Torch/ONNX 缩放统一为 Pillow Lanczos；Router 租约刷新读期限、httpx 连接池与健康探测隔离；<code>vllm</code> extra 提升到 <code>&gt;=0.29,&lt;0.31</code>。4.3 的既有变化仍保留在各课的“4.3”标注中。
+  <strong>4.5.4 同步：</strong>课程已按上游 4.5.4 刷新（4.4 长页分页、4.4.6 小页自适应放大等既有变化保留在各课）。4.5.0–4.5.4 重点变化：<b>OCR 页自动矫正</b>——OCR 模式默认按 PP-DocLayoutV4 的页级几何矫正旋转/倾斜/透视（<code>model.page_rectification</code>，可设 <code>MINERU_MODEL_PAGE_RECTIFICATION=false</code> 关闭），块坐标以矫正页为准，原文定位使用 Middle JSON 的 <code>extensions.mineru_source_transforms</code>；<b>宽幅折页</b>——自动分页识别至少三个折面后按从左到右拆页（<code>axis="x"</code>），Standard OCR 对明显缩小的宽幅单图优先从原图裁取小正文；<b>模型换代</b>——Torch/ONNX 与 Flash 回落统一使用 PP-DocLayoutV4，默认公式模型改为 PP-FormulaNet Plus-M Lite（R4），4.5 小模型独立下载到 <code>MinerU-4.5_models_torch</code>/<code>_onnx</code>（ONNX 约 433 MB、Torch 约 412 MB，旧目录保留）；Basic 表格按表线与文字布局在 UNet/LynxTSR 间自动选择，<code>MINERU_MAX_CONCURRENT_WINDOWS</code> 默认在受支持 GPU 上启用 Basic OCR 双窗口；<b>WebUI 独立包</b>——界面与 Gradio 依赖迁到 <code>webui/mineru_webui</code>（<code>mineru[webui]</code>，<code>full</code> 只加推理引擎，<code>all</code> = full + webui），新增离线 Office 预览；<b>切图与协议</b>——解析切图统一有损 WebP（<code>quality=90, method=0</code>），LaTeX 包转为 PNG 并更新引用，段内小图可生成 <code>[IMG-1]</code> 页内链接；<b>Doclib</b>——FTS v5 多语种分词并检索标题/作者（自动迁移），并发刷新与监听恢复修复在 4.5.4 补齐；<b>运行时</b>——Windows x64 改用 <code>onnxruntime-windowsml</code>，全平台 <code>onnxruntime-ep-webgpu&gt;=0.6.0</code>，Linux <code>mineru[full]</code> 要求 vLLM <code>&gt;=0.35.0,&lt;0.36.0</code>、<code>transformers&gt;=5.25.1,&lt;6</code>（随 vLLM 0.35 时 <code>&lt;5.26.0</code>），DocVortex 底线 <code>&gt;=0.9.5,&lt;0.10</code>，Docker 基础镜像 vLLM 0.35.0 / CUDA 13.2.1 / Python 3.14。详见课程 03/04/05/06/07/09/13/15/17/20 与命令速查、档位矩阵、术语表。
 </div>
 
 <h2 id="path">学习路径</h2>
@@ -66,6 +66,7 @@
     <tr><td>5 落地应用</td><td>14–15</td><td>做批量解析与字段抽取，处理小图 Layout 盲区</td></tr>
     <tr><td>6 微调</td><td>10–12, 16</td><td>构造数据、接回模型、A/B 验收与量化</td></tr>
     <tr><td>7 上线</td><td>17</td><td>部署进程拓扑、鉴权、容量、升级与回滚</td></tr>
+    <tr><td>Python 基础（补充）</td><td>18–20</td><td>语法、导入系统、pyproject 与模块组织</td></tr>
   </tbody>
 </table>
 <p class="small muted">完整路线、三种目标路线与每课自检标准见 <a href="reference/study-plan.html">学习路线与自检</a>。</p>
@@ -159,8 +160,27 @@
       <td><a href="lessons/0017-deployment-and-operations.html">部署与运维：从能跑到能长期跑</a></td>
       <td>进程拓扑、启动顺序、鉴权、容量、日志、升级与回滚</td><td>60m</td>
     </tr>
+    <tr>
+      <td>Python 基础（补充）</td><td>18</td>
+      <td><a href="lessons/0018-python-syntax-essentials.html">Python 语法速览：读懂本仓库的真实代码</a></td>
+      <td>看懂注解、dataclass、async、上下文管理器与错误码构造</td><td>40m</td>
+    </tr>
+    <tr>
+      <td>Python 基础（补充）</td><td>19</td>
+      <td><a href="lessons/0019-python-imports-and-packages.html">导入系统与包结构：模块从哪里来</a></td>
+      <td>解释任意 import 的解析路径；说清相对导入与 PEP 562 惰性导出</td><td>35m</td>
+    </tr>
+    <tr>
+      <td>Python 基础（补充）</td><td>20</td>
+      <td><a href="lessons/0020-project-layout-and-pyproject.html">解决方案的模块组织：pyproject 与目录布局</a></td>
+      <td>读懂布局、入口点、依赖分组；按清单安全新增模块/命令</td><td>40m</td>
+    </tr>
   </tbody>
 </table>
+
+<div class="callout">
+  <strong>Python 基础线（18–20）：</strong>语言层补充课程，支撑「源码级读改本仓库」的使命。读完 18 → 19 → 20 后可回主线任意课程；语法速查见 <a href="reference/python-syntax.html">Python 语法速查</a>，打包与目录速查见 <a href="reference/project-layout.html">项目布局速查</a>。
+</div>
 
 <h2 id="routes">三条推荐路线</h2>
 <table>
@@ -184,6 +204,8 @@
     <tr><td><a href="reference/faq.html">常见问题</a></td><td>使用、服务、模型、微调、开发高频现象与结论</td></tr>
     <tr><td><a href="reference/env-setup.html">环境准备</a></td><td>conda + uv 环境、版本同步、Git Bash 与排障速查</td></tr>
     <tr><td><a href="reference/git-network.html">Git 网络</a></td><td>受限网络下的取送代码工作流：诊断、拓扑、PAT 凭据、排障矩阵</td></tr>
+    <tr><td><a href="reference/python-syntax.html">Python 语法速查</a></td><td>注解、dataclass、async、上下文管理器、异常与惯用法</td></tr>
+    <tr><td><a href="reference/project-layout.html">项目布局速查</a></td><td>目录职责、pyproject 区块、命令入口点、依赖分组、组织约定</td></tr>
   </tbody>
 </table>
 
@@ -204,7 +226,7 @@
   <li><a href="NOTES.html">NOTES</a> — 教学偏好与工作环境</li>
 </ul>
 
-<p class="footer">MinerU 4.4.4 · 学习工作区 · 参考文档可打印，课程可反复回看。</p>
+<p class="footer">MinerU 4.5.4 · 学习工作区 · 参考文档可打印，课程可反复回看。</p>
 
 </div>
 </body>
