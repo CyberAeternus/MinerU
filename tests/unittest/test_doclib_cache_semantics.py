@@ -1838,7 +1838,7 @@ def test_request_parse_rejects_remote_for_non_pdf_image_inputs(
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize("ext", ["txt", "md", "markdown", "rst", "tex"])
+@pytest.mark.parametrize("ext", ["txt", "md", "markdown", "rst", "adoc"])
 @pytest.mark.parametrize(
     ("tier", "force", "remote"),
     [
@@ -2105,6 +2105,35 @@ def test_request_parse_accepts_legacy_office_formats(tmp_path: Path, ext: str) -
         assert response.tier == "flash"
         assert response.status == "pending"
         assert response.created_parse_ids or response.reused_parse_ids
+
+    asyncio.run(_run())
+
+
+def test_request_parse_reuses_ingested_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """绕过 SDK 直接提交相对路径，入库和排队仍应复用绝对路径对应的记录。"""
+    monkeypatch.chdir(tmp_path)
+    source = Path("scan.png")
+    Image.new("RGB", (32, 32), "white").save(source)
+
+    async def _run() -> None:
+        """使用真实 SQLite 文件表和任务队列检查路径、任务复用与缺失文件错误。"""
+        db = DatabaseManager(str(tmp_path / "doclib.db"))
+        await db.initialize()
+        try:
+            service = create_parse_services(
+                db, FTSManager(db), ConfigService(db), str(tmp_path / "data"), parse_lock_timeout_sec=1800
+            )
+            first = await service.queue.request_parse(str(source), tier="standard")
+            second = await service.queue.request_parse(str(source.absolute()), tier="standard")
+            assert first.wait_parse_ids
+            assert second.reused_parse_ids == first.wait_parse_ids
+            assert not second.created_parse_ids
+            assert await db.fetchall("SELECT path FROM files") == [{"path": str(source.absolute())}]
+            with pytest.raises(InvalidRequestError) as exc:
+                await service.queue.request_parse("missing.png", tier="standard")
+            assert exc.value.code == "file_not_found"
+        finally:
+            await db.close()
 
     asyncio.run(_run())
 
@@ -3646,6 +3675,66 @@ def test_watch_event_skips_new_files_in_hidden_directories_like_scan(tmp_path: P
     asyncio.run(_run())
 
 
+def test_watch_follows_directories_moved_as_a_whole(tmp_path: Path) -> None:
+    """目录改名、移入和移出时系统只上报目录，其中的文件仍须登记或标记删除。"""
+
+    async def _run() -> None:
+        db = DatabaseManager(str(tmp_path / "doclib.db"))
+        await db.initialize()
+        config_svc = ConfigService(db)
+        parse_svc = create_parse_services(
+            db=db, fts=FTSManager(db), config_svc=config_svc, data_dir=str(tmp_path / "data"), parse_lock_timeout_sec=1800
+        )
+        watch_loop = WatchLoop(db=db, config_svc=config_svc, ingest_svc=parse_svc.ingest, scan_interval_sec=300)
+        root = tmp_path / "library"
+        outside = tmp_path / "outside"
+        for path in (
+            root / "old/a.md",
+            root / "old/sub/b.md",
+            root / "leaving/c.md",
+            root / "older/kept.md",
+            outside / "incoming/d.md",
+            outside / "incoming/.drafts/hidden.md",
+            outside / "incoming/.venv/excluded.md",
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(path.name, encoding="utf-8")
+        watch_id = (await config_svc.add_watch(str(root)))["id"]
+        await watch_loop._initial_scan(str(root), watch_id)
+
+        async def active() -> set[str]:
+            rows = await db.fetchall("SELECT path FROM files WHERE status='active'")
+            return {str(Path(row["path"]).relative_to(root)) for row in rows}
+
+        async def wait_until_active(expected: set[str]) -> None:
+            for _ in range(100):
+                if await active() == expected:
+                    return
+                await asyncio.sleep(0.1)
+            assert await active() == expected
+
+        await wait_until_active({"old/a.md", "old/sub/b.md", "leaving/c.md", "older/kept.md"})
+        watch_loop.running = True
+        watcher = asyncio.create_task(watch_loop._watch_one(str(root), watch_id))
+        try:
+            # 文件事件到达说明监听已经就绪。
+            for index in range(50):
+                (root / "ready.md").write_text(str(index), encoding="utf-8")
+                await asyncio.sleep(0.2)
+                if "ready.md" in await active():
+                    break
+            (root / "old").rename(root / "new")
+            (root / "leaving").rename(outside / "leaving")
+            (outside / "incoming").rename(root / "incoming")
+            await wait_until_active({"ready.md", "new/a.md", "new/sub/b.md", "older/kept.md", "incoming/d.md"})
+        finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+            await db.close()
+
+    asyncio.run(_run())
+
+
 def test_scan_service_reuses_pending_scan_for_same_kind_and_path(tmp_path: Path) -> None:
     async def _run() -> None:
         db = DatabaseManager(str(tmp_path / "doclib.db"))
@@ -3881,7 +3970,7 @@ def test_doclib_server_accepts_short_id_for_sha256_doc_inputs(tmp_path: Path) ->
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize("ext", ["txt", "md", "markdown", "rst", "tex"])
+@pytest.mark.parametrize("ext", ["txt", "md", "markdown", "rst", "adoc"])
 def test_doclib_server_reports_text_invalidation_not_required(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -3965,7 +4054,7 @@ def test_doc_content_invalid_after_cursor_returns_invalid_locator(tmp_path: Path
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize("ext", ["txt", "md", "markdown", "rst", "tex"])
+@pytest.mark.parametrize("ext", ["txt", "md", "markdown", "rst", "adoc"])
 def test_read_text_locator_reports_parse_not_required(tmp_path: Path, ext: str) -> None:
     async def _run() -> None:
         db = DatabaseManager(str(tmp_path / "doclib.sqlite"))
@@ -5414,13 +5503,25 @@ def test_doclib_pdf_block_locator_crops_source_pdf(tmp_path: Path) -> None:
         assert image.height > 0
 
 
-def test_doclib_image_block_locator_crops_source_image_at_original_resolution(tmp_path: Path) -> None:
+@pytest.mark.parametrize("with_caption", [False, True])
+def test_doclib_image_block_locator_crops_source_image_at_original_resolution(tmp_path: Path, with_caption: bool) -> None:
+    """一级定位符按原图分辨率裁取主体，外框中的题注不重复出现在截图里。"""
     sha256 = "b" * 64
     tier = "standard"
     source_path = tmp_path / "source.png"
     Image.new("RGB", (1000, 500), color="white").save(source_path)
     page = _image_page("internal/not-persisted.png")
-    page.blocks[0].content[0].bbox = (0.0, 0.0, 1.0, 1.0)  # type: ignore[union-attr]
+    page.blocks[0].content[0].bbox = (0.0, 0.2 if with_caption else 0.0, 1.0, 1.0)  # type: ignore[union-attr]
+    if with_caption:
+        page.blocks[0].content.insert(
+            0,
+            ImageAnnotationBlock(
+                type=BlockType.IMAGE_CAPTION,
+                index=1,
+                bbox=(0.0, 0.0, 1.0, 0.15),
+                content=_inline("Figure"),
+            ),
+        )
     page.blocks[0].bbox = (0.0, 0.0, 1.0, 1.0)
     db = _FakeDB(
         parses=[],
@@ -5450,7 +5551,7 @@ def test_doclib_image_block_locator_crops_source_image_at_original_resolution(tm
     assert asset is not None
     assert asset.mime_type == "image/png"
     with Image.open(asset.path) as image:
-        assert image.size == (1000, 500)
+        assert image.size == (1000, 400 if with_caption else 500)
 
 
 def test_doclib_office_image_asset_transcodes_to_requested_format(tmp_path: Path) -> None:

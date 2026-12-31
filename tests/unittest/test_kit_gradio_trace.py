@@ -54,6 +54,38 @@ def test_trace_frontend_coordination() -> None:
     subprocess.run([node, str(Path(__file__).with_suffix(".cjs"))], check=True)
 
 
+def test_visual_parent_trace_uses_own_box_and_body_number(tmp_path: Path) -> None:
+    """图注排在主体前时，外框仍匹配整组来源，同框的另一页不重复标注。"""
+    from mineru.types import ImageAnnotationBlock
+
+    middle = _middle_json(page_indices=(0, 1))
+    image = middle.pages[0].blocks[1]
+    image.content.insert(
+        0,
+        ImageAnnotationBlock(
+            type="image_caption",
+            bbox=(0.05, 0.2, 0.9, 0.25),
+            content=[{"type": "text", "content": "Caption"}],
+        ),
+    )
+    image.bbox = image.enclosing_bbox()
+    source = tmp_path / "source.pdf"
+    source.write_bytes(_pdf_bytes(2))
+    artifacts = persist_parse_result(ParseResult(middle_json=middle), source, output_root=tmp_path, page_range="")
+    frame = BeautifulSoup(render_html_preview(artifacts, public_base_url="http://testserver"), "html.parser").iframe
+    document = BeautifulSoup(frame["srcdoc"], "html.parser")
+    script = next(s.string for s in document.select("script") if s.string and '"layoutRegions"' in s.string)
+    regions = json.loads(script.rsplit(")(", 1)[1].removesuffix(");"))["layoutRegions"]
+    (parent,) = [region for region in regions if region.get("visual_parent")]
+    body = next(region for region in regions if region["page_idx"] == 0 and region["type"] == "image_body")
+    node = document.select_one('[data-block-type="image"][data-docvortex-sources]')
+    (source_ref,) = json.loads(node["data-docvortex-sources"])
+    assert parent == {**source_ref, "type": "image", "index": body["index"], "color": body["color"], "visual_parent": True}
+    assert parent["bbox"] == list(image.bbox)
+    assert body["child_path"] == [1]
+    assert body["bbox"] == list(image.body.bbox)
+
+
 @pytest.mark.parametrize(
     ("indices", "prepared_count", "sync"), [((0,), 1, False), ((0,), 21, True), ((20,), None, True), ((0, 1), 1, True)]
 )
@@ -98,4 +130,41 @@ def test_rectified_trace_maps_html_and_layout_without_changing_download(tmp_path
     assert regions[0]["bbox"] == source_ref["bbox"]
     assert any(region["child_path"] for region in regions)
     assert all(region["bbox"] == pytest.approx([0.3, 0.2, 0.8, 0.9]) for region in regions[1:])
+    assert artifacts.middle_json_path.read_bytes() == before
+
+
+def test_projected_parent_keeps_visible_caption_without_replacing_body(tmp_path: Path) -> None:
+    """主体回投到页外时只标注可见图注，截图不改用图注，下载仍保留真实主体框。"""
+    from mineru.doclib.services.content_read_svc import _block_image_bbox
+    from mineru.integrations.source_geometry import SOURCE_TRANSFORMS, source_page
+    from mineru.types import ImageAnnotationBlock
+
+    middle = _middle_json(with_image=True)
+    image = middle.pages[0].blocks[1]
+    image.content.insert(
+        0,
+        ImageAnnotationBlock(
+            type="image_caption",
+            bbox=(0.85, 0.1, 0.95, 0.2),
+            content=[{"type": "text", "content": "Caption"}],
+        ),
+    )
+    image.bbox = (0.1, 0.1, 0.95, 0.8)
+    middle.extensions[SOURCE_TRANSFORMS] = {"0": [[1, 0, -0.8], [0, 1, 0], [0, 0, 1]]}
+    view = source_page(middle.pages[0], middle.extensions)
+    projected = view.blocks[1]
+    assert projected.bbox == pytest.approx([0.05, 0.1, 0.15, 0.2])
+    assert projected.body.bbox is None
+    assert _block_image_bbox(projected) is None
+    assert image.body.bbox == (0.1, 0.3, 0.8, 0.8)
+
+    source = tmp_path / "source.pdf"
+    source.write_bytes(_pdf_bytes())
+    artifacts = persist_parse_result(ParseResult(middle_json=middle), source, output_root=tmp_path, page_range="")
+    before = artifacts.middle_json_path.read_bytes()
+    frame = BeautifulSoup(render_html_preview(artifacts, public_base_url="http://testserver"), "html.parser").iframe
+    document = BeautifulSoup(frame["srcdoc"], "html.parser")
+    caption = document.select_one('[data-block-type="image_caption"]')
+    assert json.loads(caption["data-docvortex-sources"])[0]["bbox"] == pytest.approx(projected.bbox)
+    assert not document.select_one('[data-block-type="image_body"][data-docvortex-sources]')
     assert artifacts.middle_json_path.read_bytes() == before

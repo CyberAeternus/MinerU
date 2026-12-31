@@ -85,6 +85,24 @@ def test_api_and_router_all_formats(live_service: _LiveService, tmp_path: Path) 
         assert_clean(app.state.service.store.sources)
 
 
+def test_file_parse_native_inputs(live_service: _LiveService, tmp_path: Path) -> None:
+    """同一包装路径验证真实 Keynote、TeX 输出与密钥上传拦截。"""
+    slides = Path(__file__).parents[1] / "fixtures/native_documents/sample.key"
+    with wrapper(tmp_path / "wrapper", live_service.url, "test-key") as (client, app):
+        for name, data, needle in [
+            ("talk.key", slides.read_bytes(), "演讲者备注"),
+            ("notes.tex", rb"\section{Methods}", "Methods"),
+        ]:
+            response = parse_file(client, Path(name).stem, name, data, ["default", "latex"])
+            assert response.status_code == 200, response.text
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                assert needle in archive.read("markdown.md").decode()
+                assert needle in archive.read("document.tex").decode()
+        response = parse_file(client, "private", "server.key", b"-----BEGIN PRIVATE KEY-----", ["default"])
+        assert response.status_code == 400 and "file_type_unsupported" in response.text
+        assert_clean(app.state.service.store.sources)
+
+
 def test_file_parse_filename_is_metadata_over_tcp(live_service: _LiveService, tmp_path: Path) -> None:
     """带目录的 multipart 名称经真实 API/Router 解析时，只读取上传字节。"""
     sentinel = tmp_path / "outside.csv"
@@ -97,7 +115,8 @@ def test_file_parse_filename_is_metadata_over_tcp(live_service: _LiveService, tm
             assert response.status_code == 200, response.text
             assert 'filename="outside.zip"' in response.headers["content-disposition"]
             with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
-                markdown = archive.read("markdown.md")
+                # 表格 Markdown 会转义下划线，比较还原后的两种来源标记。
+                markdown = archive.read("markdown.md").replace(rb"\_", b"_")
                 assert b"UPLOADED_BYTES" in markdown and b"SERVER_SENTINEL" not in markdown
                 assert json.loads(archive.read("middle_json.json"))["extensions"]["mineru"]["tier"] == "flash"
             assert sentinel.read_bytes() == server_data

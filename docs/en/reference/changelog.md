@@ -2,6 +2,47 @@
 
 This document records the release history of MinerU, including major capability changes, compatibility updates, and notable fixes.
 
+## 4.5.8
+
+- **Scans with mixed orientations.** After rotating a sideways table upright, MinerU checks page numbers that may have turned sideways against the original scan. This helps prevent an upright `089` from being read as `680`. [#6003](https://github.com/opendatalab/MinerU/issues/6003)
+- **PDF tables.** MinerU uses ruling lines, row shading and text positions to recover missed tables, reconnect split sections and bring detached rows back into the table.
+- **Text and headings.** Reduced duplicate text where adjacent paragraphs or columns overlap. On scans, MinerU uses OCR to check for missed paragraphs and subheadings.
+
+If you use the WebUI, upgrade both `mineru` and `mineru-webui` to 4.5.8.
+
+[Full changes](https://github.com/opendatalab/MinerU/compare/mineru-4.5.7-released...mineru-4.5.8-released)
+
+## 4.5.7
+
+Convert modern WPS Office documents, single-file Apple iWork documents and LaTeX source directly to Markdown and structured data without first creating a PDF.
+
+- **New inputs.** Flash reads unencrypted WPS Writer, Spreadsheets and Presentation files (`.wps`, `.et`, `.dps`) compatible with Microsoft Office, along with modern, unencrypted Pages, Numbers and Keynote files saved as single documents. LaTeX input accepts one UTF-8 file (`.tex` or `.latex`) up to 8 MiB. MinerU does not run TeX or load external files. [Input requirements](../usage/tiers.md#native-document-inputs)
+- **Comments and notes.** Links in Word text take you to comments and replies at the end of the page. Keynote parsing skips hidden slides and keeps presenter notes. **Review exports before sharing. They include comment authors, resolved comments and presenter notes by default.** For Word files already in Doclib, run `mineru parse report.docx --force` to refresh comments and the search index.
+- **Scans and multilingual PDFs.** Improved page correction and local crops for text and formulas, reducing spurious cells along table edges after correction. In text mode, Basic prefers visible PDF text when filling table cells so OCR is less likely to overwrite scripts such as Cyrillic. Fixed the order of right-to-left text fragments and prevented clipped form values from appearing in titles. [#5982](https://github.com/opendatalab/MinerU/issues/5982) [#5990](https://github.com/opendatalab/MinerU/issues/5990)
+- **WebUI.** Preview WPS Office and iWork files and LaTeX source offline. Table headers stay visible as you scroll through Markdown results. When a table has no marked header, the preview pins the first row and includes any rows needed to keep merged cells intact.
+- **Doclib and batch parsing.** Fixed relative path lookups, large batch removals and an issue that restored deleted default exclusion rules after a restart. An invalid page range for one file no longer interrupts parsing of other files in the batch.
+
+This release requires `docvortex>=0.11.2,<0.12`. If you use the WebUI, upgrade both `mineru` and `mineru-webui` to 4.5.7.
+
+[Full changes](https://github.com/opendatalab/MinerU/compare/mineru-4.5.6-released...mineru-4.5.7-released)
+
+## 4.5.6
+
+Locate a figure, table, chart or code block together with its captions and footnotes. Doclib screenshots and structured exports keep the original body bounds.
+
+- **Source navigation.** Selecting a group in the WebUI highlights its full extent. Individual panels and captions remain clickable even when several panels share a caption. The header again shows the cached GitHub star count from Shields.io and keeps a project link when offline.
+- **Coordinates.** Middle JSON 2.1 uses the top-level `bbox` for the body and its attached captions and footnotes with coordinates on the same page. This also applies to algorithms. PDF and OFD require a body box. Use `block.body.bbox` for crops. Content List V1/V2, Structured Content and Doclib screenshots retain body coordinates. [Coordinate example](output_files.md#locate-a-group-or-crop-just-the-body)
+- **Upgrade.** Upgrade the SDK, server and WebUI together. This version requires `docvortex>=0.10.0,<0.11`. Doclib reads supported older caches. Regenerate standalone legacy Middle JSON from Model JSON 2.0 and its assets, or parse the source again. [Migration guide](migration_4.md)
+
+[Full changes](https://github.com/opendatalab/MinerU/compare/mineru-4.5.5-released...mineru-4.5.6-released)
+
+## 4.5.5
+
+- **Macs with Apple silicon.** Fixed a deadlock during the first load of the layout model with MPS and `safetensors 0.8.x`. MinerU now warms up the first weight read on Python 3.11 through 3.13 as well as 3.14, preventing document ingestion or parse server startup from hanging. [#5941](https://github.com/opendatalab/MinerU/issues/5941)
+- **Doclib.** When you rename a subfolder or move a folder into or out of a watched directory, Doclib updates the records for the files inside without a manual rescan. [#5940](https://github.com/opendatalab/MinerU/pull/5940)
+
+[Full changes](https://github.com/opendatalab/MinerU/compare/mineru-4.5.4-released...mineru-4.5.5-released)
+
 ## 4.5.4
 
 MinerU now encodes crops from noisy scans faster and produces smaller result packages. This release also fixes cases where Doclib could miss files during concurrent refreshes or after a folder watch was interrupted.
