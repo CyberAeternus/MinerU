@@ -1385,37 +1385,57 @@ def _table_cell_text(fragment: str) -> str:
     return html.unescape(text).strip()
 
 
+_TABLE_CELL_EXTRA_FIELDS = ("localized", "bbox_source", "text_anchored", "cell_source", "signals")
+
+
 def _page_table_cells(cells: list[dict[str, Any]], task: dict[str, Any]) -> list[dict[str, Any]]:
     """把裁图坐标系的单元格框还原到原页归一化坐标，输出可定位的独立单元格记录。"""
     page_width, page_height = task["page_size"]
-    table_x0, table_y0, _table_x1, _table_y1 = task["table_bbox"]
+    table_x0, table_y0 = float(task["table_bbox"][0]), float(task["table_bbox"][1])
     crop_height, crop_width = task["table_img"].shape[:2]
     angle = int(task["angle"]) % 360
     inverse_angle = (360 - angle) % 360
     records: list[dict[str, Any]] = []
     for cell in cells:
-        x0, y0, x1, y1 = (float(value) for value in cell["bbox"])
-        if angle:
-            x0, y0, x1, y1 = _rotate_medium_table_bbox((x0, y0, x1, y1), crop_width, crop_height, inverse_angle)
-        nx0 = min(1.0, max(0.0, (table_x0 + x0) / page_width))
-        ny0 = min(1.0, max(0.0, (table_y0 + y0) / page_height))
-        nx1 = min(1.0, max(0.0, (table_x0 + x1) / page_width))
-        ny1 = min(1.0, max(0.0, (table_y0 + y1) / page_height))
-        bbox = [round(nx0, 4), round(ny0, 4), round(nx1, 4), round(ny1, 4)]
-        if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
-            continue
         fragment = str(cell.get("html") or "")
-        records.append(
-            {
-                "row": int(cell["row"]),
-                "col": int(cell["col"]),
-                "row_span": int(cell["row_span"]),
-                "col_span": int(cell["col_span"]),
-                "bbox": bbox,
-                "text": _table_cell_text(fragment),
-                "html": fragment,
-            }
-        )
+        cell_text = cell.get("text")
+        if not isinstance(cell_text, str):
+            cell_text = _table_cell_text(fragment)
+        record: dict[str, Any] = {
+            "row": int(cell["row"]),
+            "col": int(cell["col"]),
+            "row_span": int(cell["row_span"]),
+            "col_span": int(cell["col_span"]),
+        }
+        bbox: list[float] | None = None
+        raw_bbox = cell.get("bbox")
+        if raw_bbox is not None and len(raw_bbox) == 4:
+            x0, y0, x1, y1 = (float(value) for value in raw_bbox)
+            if angle:
+                x0, y0, x1, y1 = _rotate_medium_table_bbox((x0, y0, x1, y1), crop_width, crop_height, inverse_angle)
+            nx0 = min(1.0, max(0.0, (table_x0 + x0) / page_width))
+            ny0 = min(1.0, max(0.0, (table_y0 + y0) / page_height))
+            nx1 = min(1.0, max(0.0, (table_x0 + x1) / page_width))
+            ny1 = min(1.0, max(0.0, (table_y0 + y1) / page_height))
+            candidate = [round(nx0, 4), round(ny0, 4), round(nx1, 4), round(ny1, 4)]
+            if candidate[2] > candidate[0] and candidate[3] > candidate[1]:
+                bbox = candidate
+        record["bbox"] = bbox
+        record["text"] = cell_text
+        record["html"] = fragment
+        for key in _TABLE_CELL_EXTRA_FIELDS:
+            if key in cell:
+                record[key] = cell[key]
+        if bbox is None:
+            # 仅附加定位记录允许保留未定位单元格；基础档保持原有跳过行为。
+            if "localized" not in record:
+                continue
+            record["localized"] = False
+            records.append(record)
+            continue
+        if "localized" in record:
+            record["localized"] = True
+        records.append(record)
     return records
 
 

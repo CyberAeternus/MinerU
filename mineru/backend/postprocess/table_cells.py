@@ -1,5 +1,5 @@
 # Copyright (c) Opendatalab. All rights reserved.
-"""把表格结构识别收集的单元格几何投影为 MiddleJson 扩展块。"""
+"""把表格单元格几何投影为 MiddleJson 扩展块与独立附加产出块。"""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from ...types import MiddleJson
 TABLE_CELLS_EXTENSION = "mineru_table_cells"
 
 _BBOX_TOLERANCE = 1e-3
+_STANDARD_CELL_FIELDS = ("row", "col", "row_span", "col_span", "bbox", "text", "html")
 
 
 def _bbox_close(first: object, second: object, tolerance: float = _BBOX_TOLERANCE) -> bool:
@@ -36,11 +37,11 @@ def _match_table_block(blocks: list[Any], raw_bbox: object) -> Any | None:
     return None
 
 
-def attach_table_cells(middle_json: MiddleJson, table_cells: dict[tuple[int, int], dict[str, Any]]) -> None:
-    """在扩展中写入可定位的独立单元格块，不修改原有表格块与页面结构。"""
-    if not table_cells:
-        return
-    exported: list[dict[str, Any]] = []
+def build_table_cell_blocks(
+    middle_json: MiddleJson, table_cells: dict[tuple[int, int], dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """把按页/块记录的单元格转换成带页号与父表格索引的独立块，不修改原始文档。"""
+    blocks: list[dict[str, Any]] = []
     for (page_pos, _raw_index), payload in sorted(table_cells.items()):
         if not 0 <= page_pos < len(middle_json.pages):
             continue
@@ -49,22 +50,25 @@ def attach_table_cells(middle_json: MiddleJson, table_cells: dict[tuple[int, int
         if target is None or target.index is None:
             continue
         for cell in payload.get("cells", []):
-            exported.append(
-                {
-                    "type": "table_cell",
-                    "page_idx": page.page_idx,
-                    "table_index": target.index,
-                    "row": cell["row"],
-                    "col": cell["col"],
-                    "row_span": cell["row_span"],
-                    "col_span": cell["col_span"],
-                    "bbox": cell["bbox"],
-                    "text": cell["text"],
-                    "html": cell["html"],
-                }
-            )
+            block: dict[str, Any] = {
+                "type": "table_cell",
+                "page_idx": page.page_idx,
+                "table_index": target.index,
+            }
+            for field_name in _STANDARD_CELL_FIELDS:
+                block[field_name] = cell.get(field_name)
+            for field_name, value in cell.items():
+                if field_name not in _STANDARD_CELL_FIELDS:
+                    block[field_name] = value
+            blocks.append(block)
+    return blocks
+
+
+def attach_table_cells(middle_json: MiddleJson, table_cells: dict[tuple[int, int], dict[str, Any]]) -> None:
+    """在扩展中写入可定位的独立单元格块，不修改原有表格块与页面结构。"""
+    exported = build_table_cell_blocks(middle_json, table_cells)
     if exported:
         middle_json.extensions = {**middle_json.extensions, TABLE_CELLS_EXTENSION: exported}
 
 
-__all__ = ["TABLE_CELLS_EXTENSION", "attach_table_cells"]
+__all__ = ["TABLE_CELLS_EXTENSION", "attach_table_cells", "build_table_cell_blocks"]

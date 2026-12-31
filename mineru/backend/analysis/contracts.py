@@ -36,3 +36,4 @@ class AnalysisResult:
     inline_images: dict[tuple[int, int], InlineImageGroup] = field(default_factory=dict)
     source_transforms: dict[str, list[list[float]]] = field(default_factory=dict)
     table_cells: dict[tuple[int, int], dict[str, Any]] = field(default_factory=dict)
+    enhanced_table_cells: dict[tuple[int, int], dict[str, Any]] = field(default_factory=dict)

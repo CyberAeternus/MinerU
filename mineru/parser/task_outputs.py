@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..task_types import TASK_OUTPUT_FORMATS, TaskOutputFormat
 from .base import ParseResult
+from .table_cells import TABLE_CELLS_FILE, table_cells_json
 
 
 def build_task_output(
@@ -34,6 +35,8 @@ def build_task_output(
                 ),
             }
         )
+        if result.table_cells:
+            entries[TABLE_CELLS_FILE] = table_cells_json(result.table_cells).encode("utf-8", errors="replace")
         if (result.derived_pdf_bytes is None) != (result.pagination_plan_json is None):
             raise ValueError("Default output requires both pagination attachments")
         if result.derived_pdf_bytes is not None and result.pagination_plan_json is not None:
